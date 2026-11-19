@@ -20,6 +20,7 @@ type cliSummary struct {
 	Edit     []string `json:"edit"`
 	Routes   []string `json:"routes"`
 	Next     []string `json:"next"`
+	Warnings []string `json:"warnings"`
 }
 
 // runJSON roda o comando e decodifica o stdout, que deve ter só o objeto JSON.

@@ -224,6 +224,7 @@ func runAddEndpoint(args []string, stdout, _ io.Writer) error {
 	}
 	routes := endpointRoutes(root, m.TemplateEndpoint.Register, opts.Name)
 	report := endpointSummary("add endpoint", root, m, result.Created, nil, result.Modified, routes)
+	report.Warnings = notes
 	if !asJSON {
 		fmt.Fprintf(stdout, "\nEndpoint %s criado.\n", opts.Name)
 	}

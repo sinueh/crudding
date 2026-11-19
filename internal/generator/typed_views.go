@@ -56,8 +56,8 @@ type fieldView struct {
 	Nullable   bool
 	Required   bool
 	IsRef      bool
-	RefString  bool // ref para users: o id é texto (UUID), não inteiro
-	IsOwner    bool // coluna do proprietário (--owner): vem do usuário autenticado, não do corpo
+	RefString  bool   // ref para users: o id é texto (UUID), não inteiro
+	IsOwner    bool   // coluna do proprietário (--owner): vem do usuário autenticado, não do corpo
 	Ref        string // tabela referenciada
 	MaxLen     int    // tamanho máximo de str (0 = sem limite)
 	IsDate     bool
@@ -193,6 +193,9 @@ func (t *typedEndpoint) addFieldData() {
 			Update:    quote(queries.Update),
 			Delete:    quote(queries.Delete),
 			Returning: queries.Returning,
+		}
+		if t.m.ORM != "" && t.m.ORM != "none" && t.m.Language == "go" {
+			t.notes = append(t.notes, fmt.Sprintf("o endpoint %s usa database/sql: o ORM %s do projeto não é usado pelos endpoints gerados", t.name, t.m.ORM))
 		}
 	} else if t.m.Database != "" {
 		t.notes = append(t.notes, fmt.Sprintf("o banco %s ainda não tem acesso a dados gerado: o endpoint %s usa armazenamento em memória (veja o TODO no código gerado)", t.m.Database, t.name))

@@ -59,7 +59,7 @@ rota:     /product
 próximo:  uvicorn src.app.main:app --reload
 ```
 
-`editar` lists the files you are expected to fill in, `rota` the HTTP routes and `próximo` the next commands. Add `--json` (or `json:true`) to any of these commands to get a single JSON object on stdout instead, with `command`, `project`, `created`, `modified`, `removed`, `edit`, `routes` and `next` (paths relative to the project root). `crudding info --json` prints the project's name, stack, databases, endpoints, routes and `template_endpoint`. In JSON mode nothing else is written to stdout, errors go to stderr and commands that would prompt fail instead, so pass the names as arguments.
+`editar` lists the files you are expected to fill in, `rota` the HTTP routes and `próximo` the next commands. Add `--json` (or `json:true`) to any of these commands to get a single JSON object on stdout instead, with `command`, `project`, `created`, `modified`, `removed`, `edit`, `routes`, `next` and `warnings` (paths relative to the project root; `warnings` holds the same notices printed as `aviso` in text mode). `crudding info --json` prints the project's name, stack, databases, endpoints, routes and `template_endpoint`. In JSON mode nothing else is written to stdout, errors go to stderr and commands that would prompt fail instead, so pass the names as arguments.
 
 ## Add an Endpoint
 

@@ -227,7 +227,7 @@ func TestSummaryJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(b.String()), &got); err != nil {
 		t.Fatalf("JSON inválido %q: %v", b.String(), err)
 	}
-	for _, key := range []string{"command", "project", "created", "modified", "removed", "edit", "routes", "next"} {
+	for _, key := range []string{"command", "project", "created", "modified", "removed", "edit", "routes", "next", "warnings"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("chave %q ausente em %s", key, b.String())
 		}
