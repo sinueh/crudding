@@ -2,8 +2,12 @@ package handlers
 
 import (
 	"database/sql"
+{{- if or (eq .Framework "chi") (eq .Framework "raw") }}
 	"encoding/json"
+{{- end }}
+{{- if not (eq .Framework "fiber") }}
 	"net/http"
+{{- end }}
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +47,7 @@ func NewAuthHandler(tokens *security.TokenService, middleware *middlewares.AuthM
 func (h *AuthHandler) saveUser(u *models.User) error {
 	if h.db != nil {
 		_, err := h.db.Exec(
-			"INSERT INTO users (id, email, password_hash, role, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)",
+			"INSERT INTO users (id, email, password_hash, role, created_at, updated_at) VALUES ({{if eq .Database "mysql"}}?, ?, ?, ?, ?, ?{{else}}$1, $2, $3, $4, $5, $6{{end}})",
 			u.ID, u.Email, u.PasswordHash, u.Role, u.CreatedAt, u.UpdatedAt,
 		)
 		if err == nil {
@@ -58,7 +62,7 @@ func (h *AuthHandler) saveUser(u *models.User) error {
 
 func (h *AuthHandler) findUserByEmail(email string) (*models.User, bool) {
 	if h.db != nil {
-		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE email = $1", email)
+		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE email = {{if eq .Database "mysql"}}?{{else}}$1{{end}}", email)
 		var u models.User
 		if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt); err == nil {
 			return &u, true
@@ -72,7 +76,7 @@ func (h *AuthHandler) findUserByEmail(email string) (*models.User, bool) {
 
 func (h *AuthHandler) findUserByID(id string) (*models.User, bool) {
 	if h.db != nil {
-		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE id = $1", id)
+		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE id = {{if eq .Database "mysql"}}?{{else}}$1{{end}}", id)
 		var u models.User
 		if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt); err == nil {
 			return &u, true

@@ -11,6 +11,7 @@ import (
 	"{{.GoModule}}/internal/types"
 {{else if or (eq .Architecture "hexagonal") (eq .Architecture "clean_arch")}}	"{{.GoModule}}/internal/domain"
 	"{{.GoModule}}/internal/ports"
+{{end}}{{if .Endpoint.OwnerAware}}	authmiddlewares "{{.GoModule}}/{{.AuthDir}}/middlewares"
 {{end}}	"github.com/go-chi/chi/v5"
 )
 
@@ -49,7 +50,25 @@ func (h *{{$h}}) id(w http.ResponseWriter, r *http.Request) (uint, bool) {
 	return uint(id), true
 }
 
+{{ if .Endpoint.OwnerAware -}}
+// owner é o usuário autenticado (RequireAuth): os registros são só dele.
+func (h *{{$h}}) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
+	owner, _ := r.Context().Value(authmiddlewares.UserIDKey).(string)
+	if owner == "" {
+		h.write(w, http.StatusUnauthorized, map[string]string{"error": "não autenticado"})
+		return "", false
+	}
+	return owner, true
+}
+
+{{ end -}}
 func (h *{{$h}}) Create(w http.ResponseWriter, r *http.Request) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end }}
 	var req {{$tq}}Create{{.Class}}Request
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		h.write(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -59,7 +78,7 @@ func (h *{{$h}}) Create(w http.ResponseWriter, r *http.Request) {
 		h.write(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	res, err := h.svc.Create(req)
+	res, err := h.svc.Create({{ template "oa" . }}req)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -68,7 +87,13 @@ func (h *{{$h}}) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *{{$h}}) List(w http.ResponseWriter, r *http.Request) {
-	res, err := h.svc.List()
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end }}
+	res, err := h.svc.List({{ template "oa1" . }})
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -77,11 +102,17 @@ func (h *{{$h}}) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *{{$h}}) GetByID(w http.ResponseWriter, r *http.Request) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end }}
 	id, ok := h.id(w, r)
 	if !ok {
 		return
 	}
-	res, err := h.svc.GetByID(id)
+	res, err := h.svc.GetByID({{ template "oa" . }}id)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -90,6 +121,12 @@ func (h *{{$h}}) GetByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *{{$h}}) Update(w http.ResponseWriter, r *http.Request) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end }}
 	id, ok := h.id(w, r)
 	if !ok {
 		return
@@ -103,7 +140,7 @@ func (h *{{$h}}) Update(w http.ResponseWriter, r *http.Request) {
 		h.write(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	res, err := h.svc.Update(id, req)
+	res, err := h.svc.Update({{ template "oa" . }}id, req)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -112,11 +149,17 @@ func (h *{{$h}}) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *{{$h}}) Delete(w http.ResponseWriter, r *http.Request) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end }}
 	id, ok := h.id(w, r)
 	if !ok {
 		return
 	}
-	if err := h.svc.Delete(id); err != nil {
+	if err := h.svc.Delete({{ template "oa" . }}id); err != nil {
 		h.fail(w, err)
 		return
 	}

@@ -6,7 +6,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sinueh/crudding/internal/generator/common"
@@ -326,69 +328,135 @@ func (r endpointRecipe) registerLinesWithOptions(root string, m manifest.Manifes
 	if err != nil {
 		return nil, err
 	}
-	if !protected && len(roles) == 0 {
-		return updated, nil
-	}
 	return protectRegisteredContent(updated, m, name, protected, roles), nil
 }
 
+// protectRegisteredContent ajusta as linhas de registro do endpoint name: tira
+// a proteção que veio da linha copiada (de outro endpoint) e aplica a pedida
+// (--protected/--roles/--owner), no formato do framework.
 func protectRegisteredContent(content []byte, m manifest.Manifest, name string, protected bool, roles []string) []byte {
-	text := string(content)
-	lines := strings.Split(text, "\n")
-	roleArgs := `"` + strings.Join(roles, `", "`) + `"`
-
 	switch m.Language {
-	case "python":
-		// FastAPI: include_router(name_router, ..., tags=[...])
-		for i, line := range lines {
-			if strings.Contains(line, name+"_router") && strings.Contains(line, "include_router") {
-				if len(roles) > 0 {
-					lines[i] = strings.TrimSuffix(line, ")") + fmt.Sprintf(", dependencies=[Depends(get_current_user), Depends(require_roles([%s]))])", roleArgs)
-				} else if protected {
-					lines[i] = strings.TrimSuffix(line, ")") + ", dependencies=[Depends(get_current_user)])"
-				}
-			}
-		}
-		res := strings.Join(lines, "\n")
-		authDir := "src.app.auth"
-		if m.Architecture == "flat" || m.Architecture == "clean_arch" {
-			authDir = "src.auth"
-		}
-		if !strings.Contains(res, "get_current_user") {
-			importAuth := fmt.Sprintf("from %s.middlewares.auth import get_current_user, require_roles\nfrom fastapi import Depends", authDir)
-			res = importAuth + "\n" + res
-		}
-		return []byte(res)
-
 	case "go":
-		// Gin / Fiber: api.POST("/" + name, ...
-		for i, line := range lines {
-			if (strings.Contains(line, `"/`+name+`"`) || strings.Contains(line, `"/`+name+`/:id"`)) &&
-				(strings.Contains(line, ".POST(") || strings.Contains(line, ".GET(") || strings.Contains(line, ".PATCH(") || strings.Contains(line, ".DELETE(")) {
-				if len(roles) > 0 {
-					line = strings.Replace(line, name+"Handler.", fmt.Sprintf("authMiddleware.RequireAuth(), authMiddleware.RequireRoles(%s), %sHandler.", roleArgs, name), 1)
-				} else if protected {
-					line = strings.Replace(line, name+"Handler.", fmt.Sprintf("authMiddleware.RequireAuth(), %sHandler.", name), 1)
-				}
-				lines[i] = line
-			}
-		}
-		return []byte(strings.Join(lines, "\n"))
-
+		return []byte(protectGoRoutes(string(content), m.Framework, name, protected, roles))
+	case "python":
+		return protectPythonRoutes(content, m, name, protected, roles)
 	case "node":
-		for i, line := range lines {
-			if strings.Contains(line, `"/`+name+`"`) && strings.Contains(line, "use(") {
+		return protectNodeRoutes(content, name, protected, roles)
+	}
+	return content
+}
+
+func quotedRoles(roles []string) string {
+	quoted := make([]string, len(roles))
+	for index, role := range roles {
+		quoted[index] = strconv.Quote(role)
+	}
+	return strings.Join(quoted, ", ")
+}
+
+var (
+	goMiddlewareArg = regexp.MustCompile(`authMiddleware\.Require\w+\([^()]*\),\s*`)
+	goChiWith       = regexp.MustCompile(`\.With\((?:[^()]|\([^()]*\))*authMiddleware(?:[^()]|\([^()]*\))*\)\.`)
+	goRawProtected  = regexp.MustCompile(`^(\s*)(\w+)\.Handle\(("[^"]*"),\s*.*http\.HandlerFunc\(([\w.]+)\)\)+\s*$`)
+	goRouteMethod   = regexp.MustCompile(`\b(\w+)\.(Get|Post|Put|Patch|Delete)\(`)
+	goRawRoute      = regexp.MustCompile(`^(\s*)(\w+)\.HandleFunc\(("[^"]*"),\s*([\w.]+)\)\s*$`)
+)
+
+// protectGoRoutes protege as rotas do handler <camelCase>Handler: gin e fiber
+// recebem os middlewares antes do handler, chi usa With(...) e net/http embrulha
+// o handler.
+func protectGoRoutes(text, framework, name string, protected bool, roles []string) string {
+	forms := endpointForms(name)
+	handler := regexp.MustCompile(`\b` + regexp.QuoteMeta(forms[len(forms)-1]) + `Handler\.(Create|List|GetByID|Update|Delete)\b`)
+	protected = protected || len(roles) > 0
+	lines := strings.Split(text, "\n")
+	for index, line := range lines {
+		if !handler.MatchString(line) {
+			continue
+		}
+		switch framework {
+		case "chi":
+			line = goChiWith.ReplaceAllString(line, ".")
+			if protected {
+				middlewares := "authMiddleware.RequireAuth"
 				if len(roles) > 0 {
-					lines[i] = strings.Replace(line, name+"Router", fmt.Sprintf("requireAuth, requireRoles([%s]), %sRouter", roleArgs, name), 1)
-				} else if protected {
-					lines[i] = strings.Replace(line, name+"Router", fmt.Sprintf("requireAuth, %sRouter", name), 1)
+					middlewares += ", authMiddleware.RequireRoles(" + quotedRoles(roles) + ")"
+				}
+				if loc := goRouteMethod.FindStringSubmatchIndex(line); loc != nil {
+					line = line[:loc[3]] + ".With(" + middlewares + ")" + line[loc[3]:]
 				}
 			}
+		case "raw":
+			line = goRawProtected.ReplaceAllString(line, "${1}${2}.HandleFunc(${3}, ${4})")
+			if protected {
+				if match := goRawRoute.FindStringSubmatch(line); match != nil {
+					inner := "http.HandlerFunc(" + match[4] + ")"
+					if len(roles) > 0 {
+						inner = "authMiddleware.RequireRoles(" + quotedRoles(roles) + ")(" + inner + ")"
+					}
+					line = match[1] + match[2] + ".Handle(" + match[3] + ", authMiddleware.RequireAuth(" + inner + "))"
+				}
+			}
+		default: // gin e fiber
+			line = goMiddlewareArg.ReplaceAllString(line, "")
+			if protected {
+				middlewares := "authMiddleware.RequireAuth(), "
+				if len(roles) > 0 {
+					middlewares += "authMiddleware.RequireRoles(" + quotedRoles(roles) + "), "
+				}
+				loc := handler.FindStringIndex(line)
+				line = line[:loc[0]] + middlewares + line[loc[0]:]
+			}
 		}
-		return []byte(strings.Join(lines, "\n"))
+		lines[index] = line
 	}
+	return strings.Join(lines, "\n")
+}
 
-	return content
+func protectPythonRoutes(content []byte, m manifest.Manifest, name string, protected bool, roles []string) []byte {
+	if !protected && len(roles) == 0 {
+		return content
+	}
+	lines := strings.Split(string(content), "\n")
+	roleArgs := `"` + strings.Join(roles, `", "`) + `"`
+	// FastAPI: include_router(name_router, ..., tags=[...])
+	for i, line := range lines {
+		if strings.Contains(line, name+"_router") && strings.Contains(line, "include_router") {
+			if len(roles) > 0 {
+				lines[i] = strings.TrimSuffix(line, ")") + fmt.Sprintf(", dependencies=[Depends(get_current_user), Depends(require_roles([%s]))])", roleArgs)
+			} else if protected {
+				lines[i] = strings.TrimSuffix(line, ")") + ", dependencies=[Depends(get_current_user)])"
+			}
+		}
+	}
+	res := strings.Join(lines, "\n")
+	authDir := "src.app.auth"
+	if m.Architecture == "flat" || m.Architecture == "clean_arch" {
+		authDir = "src.auth"
+	}
+	if !strings.Contains(res, "get_current_user") {
+		importAuth := fmt.Sprintf("from %s.middlewares.auth import get_current_user, require_roles\nfrom fastapi import Depends", authDir)
+		res = importAuth + "\n" + res
+	}
+	return []byte(res)
+}
+
+func protectNodeRoutes(content []byte, name string, protected bool, roles []string) []byte {
+	if !protected && len(roles) == 0 {
+		return content
+	}
+	lines := strings.Split(string(content), "\n")
+	roleArgs := `"` + strings.Join(roles, `", "`) + `"`
+	for i, line := range lines {
+		if strings.Contains(line, `"/`+name+`"`) && strings.Contains(line, "use(") {
+			if len(roles) > 0 {
+				lines[i] = strings.Replace(line, name+"Router", fmt.Sprintf("requireAuth, requireRoles([%s]), %sRouter", roleArgs, name), 1)
+			} else if protected {
+				lines[i] = strings.Replace(line, name+"Router", fmt.Sprintf("requireAuth, %sRouter", name), 1)
+			}
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
 }
 
 // registerLines registra o novo endpoint em target: usa as linhas do exemplo

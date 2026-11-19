@@ -90,24 +90,15 @@ func AddAuth(root string, m manifest.Manifest, opts AuthOptions, templates fs.FS
 	data["HasRefresh"] = opts.HasRefresh
 	data["UserEntity"] = "users"
 
+	data["AuthDir"] = AuthDir(m.Language, m.Architecture)
 	switch m.Language {
 	case "go":
 		data["MiddlewareIdentifier"] = "RequireAuth"
-		if m.Architecture == "flat" {
-			data["AuthDir"] = "auth"
-		} else {
-			data["AuthDir"] = "internal/auth"
-		}
 		if mod := goModule(root); mod != "" {
 			data["GoModule"] = mod
 		}
 	case "python":
 		data["MiddlewareIdentifier"] = "get_current_user"
-		if m.Architecture == "flat" || m.Architecture == "clean_arch" {
-			data["AuthDir"] = "src/auth"
-		} else {
-			data["AuthDir"] = "src/app/auth"
-		}
 		data["AuthModule"] = strings.ReplaceAll(data["AuthDir"].(string), "/", ".")
 	case "node":
 		data["MiddlewareIdentifier"] = "requireAuth"
@@ -148,6 +139,24 @@ func AddAuth(root string, m manifest.Manifest, opts AuthOptions, templates fs.FS
 	}
 
 	return result, nil
+}
+
+// AuthDir é a pasta do módulo de autenticação gerado pelo add auth.
+func AuthDir(language, architecture string) string {
+	switch language {
+	case "go":
+		if architecture == "flat" {
+			return "auth"
+		}
+		return "internal/auth"
+	case "python":
+		if architecture == "flat" || architecture == "clean_arch" {
+			return "src/auth"
+		}
+		return "src/app/auth"
+	default:
+		return "src/auth"
+	}
 }
 
 func buildAuthPatch(root string, m manifest.Manifest, templates fs.FS, data map[string]any, opts AuthOptions) (common.Patch, error) {
@@ -206,38 +215,49 @@ func injectAuthRoutes(patch *common.Patch, root string, m manifest.Manifest, dat
 		if !exists(root, routesFile) {
 			return nil
 		}
-		importLine := fmt.Sprintf(`	"%s/%s/handlers"`+"\n"+`	"%s/%s/middlewares"`+"\n"+`	"%s/%s/security"`, goMod, authDir, goMod, authDir, goMod, authDir)
-		if m.Architecture == "flat" {
-			importLine = ""
+		// Aliases evitam colisão com os pacotes do projeto (ex.: internal/handlers).
+		importLines := fmt.Sprintf("\tauthhandlers \"%[1]s/%[2]s/handlers\"\n\tauthmiddlewares \"%[1]s/%[2]s/middlewares\"\n\tauthsecurity \"%[1]s/%[2]s/security\"\n", goMod, authDir)
+		// O middleware precisa existir antes das rotas que o usam.
+		setupLines := "\ttokenService := authsecurity.NewTokenService()\n" +
+			"\tauthMiddleware := authmiddlewares.NewAuthMiddleware(tokenService)\n" +
+			"\tauthHandler := authhandlers.NewAuthHandler(tokenService, authMiddleware, dbs...)\n"
+		router := "api"
+		switch m.Framework {
+		case "chi":
+			router = "r"
+		case "raw":
+			router = "mux"
 		}
-		authSetupLines := []string{
-			"\ttokenService := security.NewTokenService()",
-			"\tauthMiddleware := middlewares.NewAuthMiddleware(tokenService)",
-			"\tauthHandler := handlers.NewAuthHandler(tokenService, authMiddleware, dbs...)",
-			"\tauthHandler.RegisterRoutes(api)",
-		}
-		if m.Framework == "chi" {
-			authSetupLines[3] = "\tauthHandler.RegisterRoutes(r)"
-		} else if m.Framework == "raw" {
-			authSetupLines[3] = "\tauthHandler.RegisterRoutes(mux)"
-		}
+		registerLine := "\tauthHandler.RegisterRoutes(" + router + ")\n\n"
 
 		return addRewrite(patch, root, routesFile, func(content []byte) ([]byte, error) {
 			text := string(content)
 			if strings.Contains(text, "authHandler") {
 				return content, nil
 			}
-			if importLine != "" && !strings.Contains(text, goMod+"/"+authDir+"/handlers") {
-				if idx := strings.Index(text, "import ("); idx != -1 {
-					insertPos := idx + len("import (\n")
-					text = text[:insertPos] + importLine + "\n" + text[insertPos:]
-				}
+			idx := strings.Index(text, "import (\n")
+			if idx == -1 {
+				return nil, fmt.Errorf("%s: bloco import ( ... ) não encontrado", routesFile)
 			}
-			retPos := strings.LastIndex(text, "return ")
-			if retPos != -1 {
-				insertion := strings.Join(authSetupLines, "\n") + "\n\n\t"
-				text = text[:retPos] + insertion + text[retPos:]
+			text = text[:idx+len("import (\n")] + importLines + text[idx+len("import (\n"):]
+
+			setup := strings.Index(text, "func SetupRouter(")
+			if setup == -1 {
+				return nil, fmt.Errorf("%s: func SetupRouter não encontrada", routesFile)
 			}
+			// Logo depois da criação do roteador (r :=, app := ou mux :=).
+			declared := strings.Index(text[setup:], " := ")
+			if declared == -1 {
+				return nil, fmt.Errorf("%s: criação do roteador não encontrada em SetupRouter", routesFile)
+			}
+			lineEnd := setup + declared + strings.Index(text[setup+declared:], "\n") + 1
+			text = text[:lineEnd] + setupLines + text[lineEnd:]
+
+			retPos := strings.LastIndex(text, "\treturn ")
+			if retPos == -1 {
+				return nil, fmt.Errorf("%s: return de SetupRouter não encontrado", routesFile)
+			}
+			text = text[:retPos] + registerLine + text[retPos:]
 			return []byte(text), nil
 		})
 

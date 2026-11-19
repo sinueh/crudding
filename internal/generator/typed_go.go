@@ -71,7 +71,7 @@ func (g goLang) completeField(field fields.Field, view *fieldView) {
 	column := field.Column()
 	name := g.FieldName(field)
 	goType := g.Type(field)
-	if field.Type == "ref" && (field.Ref() == "user" || field.Ref() == "users") {
+	if field.Type == "ref" && isUserRef(field) {
 		goType = "string"
 	}
 	modelType := goType
@@ -107,7 +107,7 @@ func (goLang) completeEndpoint(root string, list []fields.Field, view *endpointV
 		case "uuid":
 			typesImports["strings"] = true
 		}
-		if fv.Required || !fv.IsRef {
+		if !fv.IsOwner && (fv.Required || !fv.IsRef) {
 			sample[field.Column()] = json.RawMessage(fv.SampleJSON)
 		}
 	}

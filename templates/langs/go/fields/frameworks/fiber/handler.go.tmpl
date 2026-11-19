@@ -36,6 +36,12 @@ func badRequest{{.Class}}(c *fiber.Ctx, err error) error {
 }
 
 func (h *{{$h}}) Create(c *fiber.Ctx) error {
+{{- if .Endpoint.OwnerAware }}
+	owner, _ := c.Locals("userID").(string)
+	if owner == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "não autenticado"})
+	}
+{{- end }}
 	var req {{$tq}}Create{{.Class}}Request
 	if err := c.BodyParser(&req); err != nil {
 		return badRequest{{.Class}}(c, err)
@@ -43,7 +49,7 @@ func (h *{{$h}}) Create(c *fiber.Ctx) error {
 	if err := req.Validate(); err != nil {
 		return badRequest{{.Class}}(c, err)
 	}
-	res, err := h.svc.Create(req)
+	res, err := h.svc.Create({{ template "oa" . }}req)
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -51,7 +57,13 @@ func (h *{{$h}}) Create(c *fiber.Ctx) error {
 }
 
 func (h *{{$h}}) List(c *fiber.Ctx) error {
-	res, err := h.svc.List()
+{{- if .Endpoint.OwnerAware }}
+	owner, _ := c.Locals("userID").(string)
+	if owner == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "não autenticado"})
+	}
+{{- end }}
+	res, err := h.svc.List({{ template "oa1" . }})
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -59,11 +71,17 @@ func (h *{{$h}}) List(c *fiber.Ctx) error {
 }
 
 func (h *{{$h}}) GetByID(c *fiber.Ctx) error {
+{{- if .Endpoint.OwnerAware }}
+	owner, _ := c.Locals("userID").(string)
+	if owner == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "não autenticado"})
+	}
+{{- end }}
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "id inválido"})
 	}
-	res, err := h.svc.GetByID(uint(id))
+	res, err := h.svc.GetByID({{ template "oa" . }}uint(id))
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -71,6 +89,12 @@ func (h *{{$h}}) GetByID(c *fiber.Ctx) error {
 }
 
 func (h *{{$h}}) Update(c *fiber.Ctx) error {
+{{- if .Endpoint.OwnerAware }}
+	owner, _ := c.Locals("userID").(string)
+	if owner == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "não autenticado"})
+	}
+{{- end }}
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "id inválido"})
@@ -82,7 +106,7 @@ func (h *{{$h}}) Update(c *fiber.Ctx) error {
 	if err := req.Validate(); err != nil {
 		return badRequest{{.Class}}(c, err)
 	}
-	res, err := h.svc.Update(uint(id), req)
+	res, err := h.svc.Update({{ template "oa" . }}uint(id), req)
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -90,11 +114,17 @@ func (h *{{$h}}) Update(c *fiber.Ctx) error {
 }
 
 func (h *{{$h}}) Delete(c *fiber.Ctx) error {
+{{- if .Endpoint.OwnerAware }}
+	owner, _ := c.Locals("userID").(string)
+	if owner == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "não autenticado"})
+	}
+{{- end }}
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "id inválido"})
 	}
-	if err := h.svc.Delete(uint(id)); err != nil {
+	if err := h.svc.Delete({{ template "oa" . }}uint(id)); err != nil {
 		return h.fail(c, err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)

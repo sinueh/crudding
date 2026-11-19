@@ -29,7 +29,7 @@ var (
 
 func (pythonLang) Name() string                      { return "python" }
 func (pythonLang) Type(f fields.Field) string {
-	if f.Type == "ref" && (f.Ref() == "user" || f.Ref() == "users") {
+	if f.Type == "ref" && isUserRef(f) {
 		return "str"
 	}
 	return pyTypes[f.Type]

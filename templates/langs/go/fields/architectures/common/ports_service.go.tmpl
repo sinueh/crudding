@@ -5,9 +5,9 @@ import (
 )
 
 type {{.Class}}Service interface {
-	Create(req domain.Create{{.Class}}Request) (domain.{{.Class}}Response, error)
-	List() ([]domain.{{.Class}}Response, error)
-	GetByID(id uint) (domain.{{.Class}}Response, error)
-	Update(id uint, req domain.Update{{.Class}}Request) (domain.{{.Class}}Response, error)
-	Delete(id uint) error
+	Create({{ template "op" . }}req domain.Create{{.Class}}Request) (domain.{{.Class}}Response, error)
+	List({{ template "op1" . }}) ([]domain.{{.Class}}Response, error)
+	GetByID({{ template "op" . }}id uint) (domain.{{.Class}}Response, error)
+	Update({{ template "op" . }}id uint, req domain.Update{{.Class}}Request) (domain.{{.Class}}Response, error)
+	Delete({{ template "op" . }}id uint) error
 }

@@ -223,6 +223,8 @@ func newTypedEndpointWithOptions(root string, m manifest.Manifest, opts Endpoint
 	for key, value := range archManifest.Vars {
 		data[key] = value
 	}
+	data["AuthDir"] = AuthDir(m.Language, m.Architecture)
+	data["AuthModule"] = strings.ReplaceAll(AuthDir(m.Language, m.Architecture), "/", ".")
 
 	typed := &typedEndpoint{root: root, m: m, lang: lang, name: opts.Name, fields: list, opts: opts, langFS: langFS, sources: sources, data: data, rename: rename}
 	typed.addFieldData()

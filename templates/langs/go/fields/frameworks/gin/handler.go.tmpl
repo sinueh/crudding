@@ -42,7 +42,25 @@ func (h *{{$h}}) id(c *gin.Context) (uint, bool) {
 	return uint(id), true
 }
 
+{{ if .Endpoint.OwnerAware -}}
+// owner é o usuário autenticado (RequireAuth): os registros são só dele.
+func (h *{{$h}}) owner(c *gin.Context) (string, bool) {
+	owner := c.GetString("userID")
+	if owner == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "não autenticado"})
+		return "", false
+	}
+	return owner, true
+}
+
+{{ end -}}
 func (h *{{$h}}) Create(c *gin.Context) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end }}
 	var req {{$tq}}Create{{.Class}}Request
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -53,7 +71,7 @@ func (h *{{$h}}) Create(c *gin.Context) {
 		return
 	}
 
-	res, err := h.svc.Create(req)
+	res, err := h.svc.Create({{ template "oa" . }}req)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -62,7 +80,13 @@ func (h *{{$h}}) Create(c *gin.Context) {
 }
 
 func (h *{{$h}}) List(c *gin.Context) {
-	res, err := h.svc.List()
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end }}
+	res, err := h.svc.List({{ template "oa1" . }})
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -71,11 +95,17 @@ func (h *{{$h}}) List(c *gin.Context) {
 }
 
 func (h *{{$h}}) GetByID(c *gin.Context) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end }}
 	id, ok := h.id(c)
 	if !ok {
 		return
 	}
-	res, err := h.svc.GetByID(id)
+	res, err := h.svc.GetByID({{ template "oa" . }}id)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -84,6 +114,12 @@ func (h *{{$h}}) GetByID(c *gin.Context) {
 }
 
 func (h *{{$h}}) Update(c *gin.Context) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end }}
 	id, ok := h.id(c)
 	if !ok {
 		return
@@ -98,7 +134,7 @@ func (h *{{$h}}) Update(c *gin.Context) {
 		return
 	}
 
-	res, err := h.svc.Update(id, req)
+	res, err := h.svc.Update({{ template "oa" . }}id, req)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -107,11 +143,17 @@ func (h *{{$h}}) Update(c *gin.Context) {
 }
 
 func (h *{{$h}}) Delete(c *gin.Context) {
+{{- if .Endpoint.OwnerAware }}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end }}
 	id, ok := h.id(c)
 	if !ok {
 		return
 	}
-	if err := h.svc.Delete(id); err != nil {
+	if err := h.svc.Delete({{ template "oa" . }}id); err != nil {
 		h.fail(c, err)
 		return
 	}

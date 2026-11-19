@@ -11,13 +11,13 @@ import (
 
 // Create{{.Class}}Request é o corpo do POST: campos obrigatórios não podem faltar.
 type Create{{.Class}}Request struct {
-{{- range .Fields }}
+{{- range .Fields }}{{ if not .IsOwner }}
 	{{.InDecl}}
-{{- end }}
+{{- end }}{{ end }}
 }
 
 func (r Create{{.Class}}Request) Validate() error {
-{{- range .Fields }}{{ if .Required }}
+{{- range .Fields }}{{ if and .Required (not .IsOwner) }}
 	if r.{{.Name}} == nil {
 		return errors.New("{{.Column}} é obrigatório")
 	}
@@ -28,9 +28,9 @@ func (r Create{{.Class}}Request) Validate() error {
 
 // Update{{.Class}}Request é o corpo do PATCH: só os campos enviados mudam.
 type Update{{.Class}}Request struct {
-{{- range .Fields }}
+{{- range .Fields }}{{ if not .IsOwner }}
 	{{.PatchDecl}}
-{{- end }}
+{{- end }}{{ end }}
 }
 
 func (r Update{{.Class}}Request) Validate() error {
