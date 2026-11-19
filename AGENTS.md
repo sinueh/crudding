@@ -122,7 +122,7 @@ crudding add auth jwt --roles "admin,user" --hasher argon2id --refresh-token --j
   - Modelos de domínio `User` (com `id: uuid`, `email`, `password_hash`, `role`, timestamps) e `RefreshToken` (se `--refresh-token`).
   - Schemas de validação e DTOs (`RegisterRequest`, `LoginRequest`, `AuthResponse`, etc.).
   - Camada de segurança com hashing protegido contra *timing attacks* e emissor de tokens JWT.
-  - Endpoints prontos: `/auth/register`, `/auth/login`, `/auth/refresh` e `/auth/me`.
+  - Endpoints prontos: `/auth/register`, `/auth/login`, `/auth/refresh` e `/auth/me`. O cadastro sempre cria o usuário com papel `user` (outros papéis são atribuídos direto no banco), e o refresh token é guardado como hash e trocado a cada uso (o antigo é revogado).
   - Middlewares e guards de autenticação e RBAC (`RequireAuth`, `RequireRoles`, `get_current_user`).
   - Variáveis de ambiente em `.env.example` e migrações em `migrations/`.
   - Atualização automática de dependências (`go.mod`, `requirements.txt` ou `package.json`).
