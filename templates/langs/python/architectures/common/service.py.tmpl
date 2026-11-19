@@ -44,8 +44,8 @@ def delete(item_id: str) -> None:
             db.delete(item)
             db.commit()
 {{- else }}
-from dataclasses import asdict
-from {{.Modules.model}} import {{.Class}}
+# TODO: implemente o acesso a dados com {{.Class}} (de {{.Modules.model}}),
+# ou recrie o endpoint com campos tipados: crudding add endpoint <nome> campo:tipo...
 
 
 def list_all() -> list[dict]:

@@ -154,7 +154,7 @@ func (t *typedEndpoint) addFieldData() {
 			view.OwnerName = fv.Name
 		}
 		view.Fields = append(view.Fields, fv)
-		if fv.Required {
+		if fv.Required && !fv.IsOwner {
 			required = append(required, fmt.Sprintf("%q", field.Column()))
 			view.HasRequired = true
 			if fv.IsRef {

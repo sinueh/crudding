@@ -1,8 +1,19 @@
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, {{ if .Endpoint.OwnerAware }}Depends, {{ end }}HTTPException, Response, status
 import {{.Modules.service}} as service
 from {{.Modules.model}} import {{.Class}}ConflictError, {{.Class}}In, {{.Class}}Out, {{.Class}}Patch
 
+{{- if .Endpoint.OwnerAware }}
+from {{.AuthModule}}.middlewares.auth import get_current_user
+{{- end }}
+
 router = APIRouter()
+{{- if .Endpoint.OwnerAware }}
+
+
+def _owner(current_user: dict = Depends(get_current_user)) -> str:
+    """Os registros são do usuário autenticado."""
+    return current_user["user_id"]
+{{- end }}
 
 
 def _not_found(item_id: int) -> HTTPException:
@@ -14,30 +25,30 @@ def _conflict(exc: {{.Class}}ConflictError) -> HTTPException:
 
 
 @router.get("/", response_model=list[{{.Class}}Out])
-def list_all():
-    return service.list_all()
+def list_all({{ if .Endpoint.OwnerAware }}owner: str = Depends(_owner){{ end }}):
+    return service.list_all({{ template "pa1" . }})
 
 
 @router.get("/{item_id}", response_model={{.Class}}Out)
-def get_by_id(item_id: int):
-    item = service.get(item_id)
+def get_by_id(item_id: int{{ if .Endpoint.OwnerAware }}, owner: str = Depends(_owner){{ end }}):
+    item = service.get({{ template "pa" . }}item_id)
     if item is None:
         raise _not_found(item_id)
     return item
 
 
 @router.post("/", response_model={{.Class}}Out, status_code=status.HTTP_201_CREATED)
-def create(payload: {{.Class}}In):
+def create(payload: {{.Class}}In{{ if .Endpoint.OwnerAware }}, owner: str = Depends(_owner){{ end }}):
     try:
-        return service.create(payload.model_dump())
+        return service.create({{ template "pa" . }}payload.model_dump())
     except {{.Class}}ConflictError as exc:
         raise _conflict(exc) from exc
 
 
 @router.patch("/{item_id}", response_model={{.Class}}Out)
-def update(item_id: int, payload: {{.Class}}Patch):
+def update(item_id: int, payload: {{.Class}}Patch{{ if .Endpoint.OwnerAware }}, owner: str = Depends(_owner){{ end }}):
     try:
-        item = service.update(item_id, payload.model_dump(exclude_unset=True))
+        item = service.update({{ template "pa" . }}item_id, payload.model_dump(exclude_unset=True))
     except {{.Class}}ConflictError as exc:
         raise _conflict(exc) from exc
     if item is None:
@@ -46,9 +57,9 @@ def update(item_id: int, payload: {{.Class}}Patch):
 
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete(item_id: int):
+def delete(item_id: int{{ if .Endpoint.OwnerAware }}, owner: str = Depends(_owner){{ end }}):
     try:
-        deleted = service.delete(item_id)
+        deleted = service.delete({{ template "pa" . }}item_id)
     except {{.Class}}ConflictError as exc:
         raise _conflict(exc) from exc
     if not deleted:

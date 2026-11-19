@@ -9,13 +9,13 @@ class {{.Class}}Repository(ABC):
         """Insere (id None) ou atualiza o registro e devolve o item com id."""
 
     @abstractmethod
-    def find_by_id(self, item_id: int) -> {{.Class}} | None:
+    def find_by_id(self, {{ template "pp" . }}item_id: int) -> {{.Class}} | None:
         """Devolve o registro ou None se ele não existe."""
 
     @abstractmethod
-    def find_all(self) -> list[{{.Class}}]:
+    def find_all(self{{ template "spp1" . }}) -> list[{{.Class}}]:
         """Devolve todos os registros, ordenados por id."""
 
     @abstractmethod
-    def delete(self, item_id: int) -> bool:
+    def delete(self, {{ template "pp" . }}item_id: int) -> bool:
         """Remove o registro; False se ele não existe."""

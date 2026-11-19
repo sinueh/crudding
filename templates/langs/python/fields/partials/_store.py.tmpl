@@ -1,3 +1,9 @@
+{{- /* Parâmetro e argumento do proprietário (--owner) nas assinaturas. */ -}}
+{{- define "pa" }}{{ if .Endpoint.OwnerAware }}owner, {{ end }}{{ end -}}
+{{- define "pa1" }}{{ if .Endpoint.OwnerAware }}owner{{ end }}{{ end -}}
+{{- define "pp" }}{{ if .Endpoint.OwnerAware }}owner: str, {{ end }}{{ end -}}
+{{- define "pp1" }}{{ if .Endpoint.OwnerAware }}owner: str{{ end }}{{ end -}}
+{{- define "spp1" }}{{ if .Endpoint.OwnerAware }}, owner: str{{ end }}{{ end -}}
 {{- define "py-store-imports" -}}
 {{- if eq .Endpoint.Store "sql" -}}
 from contextlib import closing
@@ -49,13 +55,13 @@ def _params(data: dict) -> tuple:
     return tuple(str(data[column]) if isinstance(data[column], UUID) else data[column] for column in _COLUMNS)
 
 
-def _select_all() -> list[dict]:
-    rows, _, _ = _execute(_SELECT, fetch=True)
+def _select_all({{ template "pp1" . }}) -> list[dict]:
+    rows, _, _ = _execute(_SELECT{{ if .Endpoint.OwnerAware }}, (owner,){{ end }}, fetch=True)
     return rows
 
 
-def _select_one(item_id: int) -> dict | None:
-    rows, _, _ = _execute(_SELECT_ONE, (item_id,), fetch=True)
+def _select_one({{ template "pp" . }}item_id: int) -> dict | None:
+    rows, _, _ = _execute(_SELECT_ONE, (item_id,{{ if .Endpoint.OwnerAware }} owner{{ end }}), fetch=True)
     return rows[0] if rows else None
 
 
@@ -69,12 +75,12 @@ def _insert(data: dict) -> int:
 {{- end }}
 
 
-def _update(item_id: int, data: dict) -> None:
-    _execute(_UPDATE, _params(data) + (item_id,))
+def _update({{ template "pp" . }}item_id: int, data: dict) -> None:
+    _execute(_UPDATE, _params(data) + (item_id,{{ if .Endpoint.OwnerAware }} owner{{ end }}))
 
 
-def _delete(item_id: int) -> bool:
-    _, count, _ = _execute(_DELETE, (item_id,))
+def _delete({{ template "pp" . }}item_id: int) -> bool:
+    _, count, _ = _execute(_DELETE, (item_id,{{ if .Endpoint.OwnerAware }} owner{{ end }}))
     return count > 0
 {{- else -}}
 {{ if .Database }}# TODO: o crudding ainda não gera acesso a dados para {{.Database}}; troque este armazenamento em memória.
@@ -86,15 +92,15 @@ _items: dict[int, dict] = {}
 _ids = itertools.count(1)
 
 
-def _select_all() -> list[dict]:
+def _select_all({{ template "pp1" . }}) -> list[dict]:
     with _lock:
-        return [dict(row) for _, row in sorted(_items.items())]
+        return [dict(row) for _, row in sorted(_items.items()){{ if .Endpoint.OwnerAware }} if row["{{.Endpoint.OwnerColumn}}"] == owner{{ end }}]
 
 
-def _select_one(item_id: int) -> dict | None:
+def _select_one({{ template "pp" . }}item_id: int) -> dict | None:
     with _lock:
         row = _items.get(item_id)
-        return dict(row) if row is not None else None
+        return dict(row) if row is not None{{ if .Endpoint.OwnerAware }} and row["{{.Endpoint.OwnerColumn}}"] == owner{{ end }} else None
 
 
 def _insert(data: dict) -> int:
@@ -104,14 +110,18 @@ def _insert(data: dict) -> int:
         return item_id
 
 
-def _update(item_id: int, data: dict) -> None:
+def _update({{ template "pp" . }}item_id: int, data: dict) -> None:
     with _lock:
-        if item_id in _items:
+        if item_id in _items{{ if .Endpoint.OwnerAware }} and _items[item_id]["{{.Endpoint.OwnerColumn}}"] == owner{{ end }}:
             _items[item_id] = {"id": item_id, **{column: data[column] for column in _COLUMNS}}
 
 
-def _delete(item_id: int) -> bool:
+def _delete({{ template "pp" . }}item_id: int) -> bool:
     with _lock:
+{{- if .Endpoint.OwnerAware }}
+        if item_id not in _items or _items[item_id]["{{.Endpoint.OwnerColumn}}"] != owner:
+            return False
+{{- end }}
         return _items.pop(item_id, None) is not None
 {{- end }}
 {{- end }}

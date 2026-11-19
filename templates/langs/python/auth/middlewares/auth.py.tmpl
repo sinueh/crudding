@@ -1,7 +1,10 @@
+{{- if eq .Framework "fastapi" -}}
 from typing import List
+
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from {{replace .AuthDir "/" "."}}.security.security import decode_access_token
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from {{.AuthModule}}.security.security import decode_access_token
 
 security_scheme = HTTPBearer(auto_error=False)
 
@@ -36,3 +39,92 @@ def require_roles(allowed_roles: List[str]):
         return current_user
 
     return role_checker
+{{- else -}}
+{{- if eq .Framework "flask" }}
+from flask import g, jsonify, request
+{{- else if eq .Framework "django" }}
+import functools
+
+from django.http import JsonResponse
+from django.urls import URLPattern
+{{- end }}
+
+from {{.AuthModule}}.security.security import decode_access_token
+
+
+def authenticate(authorization: str | None, roles: list[str] | None = None) -> tuple[dict | None, tuple[int, str] | None]:
+    """Valida o cabeçalho "Authorization: Bearer <token>" e os papéis exigidos.
+
+    Devolve (payload do token, None) ou (None, (status HTTP, mensagem)).
+    """
+    if not authorization or not authorization.startswith("Bearer "):
+        return None, (401, "Cabeçalho de autorização ausente ou inválido")
+    payload = decode_access_token(authorization.removeprefix("Bearer ").strip())
+    if not payload:
+        return None, (401, "Token inválido ou expirado")
+    if roles and payload.get("role") not in roles:
+        return None, (403, "Acesso negado: permissões insuficientes")
+    return payload, None
+{{- if eq .Framework "flask" }}
+
+
+def protect(blueprint, roles: list[str] | None = None):
+    """Exige autenticação (e os papéis em roles) em todas as rotas do blueprint.
+
+    O usuário autenticado fica em flask.g.current_user.
+    """
+
+    @blueprint.before_request
+    def _require_auth():
+        user, error = authenticate(request.headers.get("Authorization"), roles)
+        if error:
+            return jsonify({"detail": error[1]}), error[0]
+        g.current_user = user
+        return None
+
+    return blueprint
+{{- else if eq .Framework "django" }}
+
+
+def login_required(view, roles: list[str] | None = None):
+    """Exige autenticação na view; o usuário fica em request.current_user."""
+
+    @functools.wraps(view)
+    def wrapper(request, *args, **kwargs):
+        user, error = authenticate(request.headers.get("Authorization"), roles)
+        if error:
+            return JsonResponse({"detail": error[1]}, status=error[0])
+        request.current_user = user
+        return view(request, *args, **kwargs)
+
+    return wrapper
+
+
+def protect(patterns: list, roles: list[str] | None = None) -> list:
+    """Exige autenticação (e os papéis em roles) em todas as rotas de patterns."""
+    protected = []
+    for pattern in patterns:
+        if isinstance(pattern, URLPattern):
+            pattern = URLPattern(pattern.pattern, login_required(pattern.callback, roles), pattern.default_args, pattern.name)
+        protected.append(pattern)
+    return protected
+{{- else }}
+
+
+def protect(handle, roles: list[str] | None = None):
+    """Exige autenticação (e os papéis em roles) antes de handle(handler, method, parts).
+
+    O usuário autenticado fica em handler.current_user.
+    """
+
+    def guarded(handler, method: str, parts: list[str]):
+        user, error = authenticate(handler.headers.get("Authorization"), roles)
+        if error:
+            handler.send_json(error[0], {"detail": error[1]})
+            return
+        handler.current_user = user
+        handle(handler, method, parts)
+
+    return guarded
+{{- end }}
+{{- end }}

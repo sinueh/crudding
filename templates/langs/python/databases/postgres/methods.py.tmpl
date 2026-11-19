@@ -28,14 +28,20 @@ def get_db():
 
 
 def init_db(migrations_dir: str = "migrations") -> None:
-    """Aplica os arquivos *.up.sql de migrations_dir e cria as tabelas do ORM."""
+    """Aplica, em ordem alfabética, os *.up.sql de migrations_dir que ainda não
+    estão na tabela schema_migrations (cada um roda uma vez só) e cria as
+    tabelas do ORM."""
     path = Path(migrations_dir)
     if path.is_dir():
         with engine.begin() as conn:
-            for sql_file in sorted(path.glob("*.up.sql")):
-                for stmt in sql_file.read_text(encoding="utf-8").split(";"):
-                    if stmt.strip():
-                        conn.execute(text(stmt.strip()))
+            conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(255) PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        for sql_file in sorted(path.glob("*.up.sql")):
+            with engine.begin() as conn:
+                applied = conn.execute(text("SELECT 1 FROM schema_migrations WHERE version = :version"), {"version": sql_file.name}).first()
+                if applied:
+                    continue
+                conn.exec_driver_sql(sql_file.read_text(encoding="utf-8"))
+                conn.execute(text("INSERT INTO schema_migrations (version) VALUES (:version)"), {"version": sql_file.name})
     Base.metadata.create_all(bind=engine)
 
 
@@ -66,18 +72,26 @@ get_connection = get_postgres_connection
 
 
 def run_migrations(migrations_dir: str = "migrations") -> None:
-    """Aplica os arquivos *.up.sql de migrations_dir em ordem alfabética."""
+    """Aplica, em ordem alfabética, os *.up.sql de migrations_dir que ainda não
+    estão na tabela schema_migrations e registra cada um: nada roda duas vezes."""
     path = Path(migrations_dir)
     if not path.is_dir():
         return
     conn = get_connection()
     try:
         with conn.cursor() as cur:
+            cur.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(255) PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            conn.commit()
             for sql_file in sorted(path.glob("*.up.sql")):
-                for stmt in sql_file.read_text(encoding="utf-8").split(";"):
-                    if stmt.strip():
-                        cur.execute(stmt.strip())
-        conn.commit()
+                cur.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (sql_file.name,))
+                if cur.fetchone():
+                    continue
+                cur.execute(sql_file.read_text(encoding="utf-8"))
+                cur.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (sql_file.name,))
+                conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

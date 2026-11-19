@@ -1,0 +1,211 @@
+"""Regras de autenticação, independentes do framework web.
+
+Os usuários ficam na tabela users{{if .HasRefresh}} (e os refresh tokens em refresh_tokens){{end}}
+quando o projeto tem postgres ou mysql; sem banco, ficam em memória.
+"""
+import hashlib
+import uuid
+{{- if or (eq .Database "postgres") (eq .Database "mysql") }}
+from contextlib import closing
+{{- else }}
+import threading
+{{- end }}
+from datetime import datetime, {{ if .HasRefresh }}timedelta, {{ end }}timezone
+
+from {{.AuthModule}}.security.security import (
+    create_access_token,
+{{- if .HasRefresh }}
+    REFRESH_TOKEN_EXPIRE_DAYS,
+    generate_refresh_token,
+{{- end }}
+    hash_password,
+    verify_password,
+)
+{{- if or (eq .Database "postgres") (eq .Database "mysql") }}
+{{- if eq .ORM "sqlalchemy" }}
+from {{.ConfigModule}} import engine
+{{- else }}
+from {{.ConfigModule}} import get_connection
+{{- end }}
+{{- end }}
+
+# Papel de quem se cadastra pelo /auth/register. Outros papéis (ex.: admin)
+# são atribuídos direto no banco, nunca pelo próprio usuário.
+DEFAULT_ROLE = "user"
+
+
+class AuthError(Exception):
+    """Falha de autenticação com o status HTTP da resposta."""
+
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+{{- if or (eq .Database "postgres") (eq .Database "mysql") }}
+
+
+def _connect():
+    return {{ if eq .ORM "sqlalchemy" }}engine.raw_connection(){{ else }}get_connection(){{ end }}
+
+
+def _query(sql: str, params: tuple = (), fetch: bool = False) -> list[dict]:
+    with closing(_connect()) as connection:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(sql, params)
+            rows = []
+            if fetch:
+                columns = [column[0] for column in cursor.description]
+                rows = [row if isinstance(row, dict) else dict(zip(columns, row)) for row in cursor.fetchall()]
+            connection.commit()
+            return rows
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            cursor.close()
+
+
+def _find_user(column: str, value: str) -> dict | None:
+    rows = _query(f"SELECT id, email, password_hash, role, created_at FROM users WHERE {column} = %s", (value,), fetch=True)
+    return rows[0] if rows else None
+
+
+def _save_user(user: dict) -> None:
+    _query(
+        "INSERT INTO users (id, email, password_hash, role, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s)",
+        (user["id"], user["email"], user["password_hash"], user["role"], user["created_at"], user["created_at"]),
+    )
+{{- if .HasRefresh }}
+
+
+def _save_refresh(token_hash: str, user_id: str, expires_at: datetime) -> None:
+    _query(
+        "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (%s, %s, %s, %s, %s)",
+        (str(uuid.uuid4()), user_id, token_hash, expires_at, _now()),
+    )
+
+
+def _take_refresh(token_hash: str) -> str | None:
+    """Revoga o refresh token e devolve o id do usuário, se ele for válido."""
+    rows = _query(
+        "SELECT user_id, expires_at FROM refresh_tokens WHERE token_hash = %s AND revoked_at IS NULL",
+        (token_hash,),
+        fetch=True,
+    )
+    if not rows:
+        return None
+    _query("UPDATE refresh_tokens SET revoked_at = %s WHERE token_hash = %s", (_now(), token_hash))
+    expires_at = rows[0]["expires_at"]
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return rows[0]["user_id"] if expires_at > _now() else None
+{{- end }}
+{{- else }}
+
+
+_lock = threading.Lock()
+_users: dict[str, dict] = {}
+{{- if .HasRefresh }}
+_refresh_tokens: dict[str, tuple[str, datetime]] = {}
+{{- end }}
+
+
+def _find_user(column: str, value: str) -> dict | None:
+    with _lock:
+        return next((dict(user) for user in _users.values() if user[column] == value), None)
+
+
+def _save_user(user: dict) -> None:
+    with _lock:
+        _users[user["id"]] = dict(user)
+{{- if .HasRefresh }}
+
+
+def _save_refresh(token_hash: str, user_id: str, expires_at: datetime) -> None:
+    with _lock:
+        _refresh_tokens[token_hash] = (user_id, expires_at)
+
+
+def _take_refresh(token_hash: str) -> str | None:
+    """Revoga o refresh token e devolve o id do usuário, se ele for válido."""
+    with _lock:
+        entry = _refresh_tokens.pop(token_hash, None)
+    if entry is None or entry[1] <= _now():
+        return None
+    return entry[0]
+{{- end }}
+{{- end }}
+
+
+def _public(user: dict) -> dict:
+    created_at = user.get("created_at")
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "role": user["role"],
+        "created_at": created_at.isoformat() if isinstance(created_at, datetime) else created_at,
+    }
+
+
+def _tokens(user: dict) -> dict:
+    token, expires_in = create_access_token(user["id"], user["email"], user["role"])
+    response = {"access_token": token, "token_type": "Bearer", "expires_in": expires_in}
+{{- if .HasRefresh }}
+    refresh_token = generate_refresh_token()
+    _save_refresh(_hash(refresh_token), user["id"], _now() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS))
+    response["refresh_token"] = refresh_token
+{{- end }}
+    return response
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def register(email: str, password: str) -> dict:
+    email = (email or "").strip().lower()
+    if "@" not in email or len(password or "") < 8:
+        raise AuthError(400, "email inválido ou senha com menos de 8 caracteres")
+    if _find_user("email", email) is not None:
+        raise AuthError(409, "email já cadastrado")
+    user = {
+        "id": str(uuid.uuid4()),
+        "email": email,
+        "password_hash": hash_password(password),
+        "role": DEFAULT_ROLE,
+        "created_at": _now(),
+    }
+    _save_user(user)
+    return _public(user)
+
+
+def login(email: str, password: str) -> dict:
+    user = _find_user("email", (email or "").strip().lower())
+    if user is None or not verify_password(password or "", user["password_hash"]):
+        raise AuthError(401, "credenciais inválidas")
+    return _tokens(user)
+{{- if .HasRefresh }}
+
+
+def refresh(refresh_token: str) -> dict:
+    """Troca um refresh token válido por novos tokens (o antigo é revogado)."""
+    if not refresh_token:
+        raise AuthError(400, "refresh_token obrigatório")
+    user_id = _take_refresh(_hash(refresh_token))
+    user = _find_user("id", user_id) if user_id else None
+    if user is None:
+        raise AuthError(401, "refresh token inválido ou expirado")
+    return _tokens(user)
+{{- end }}
+
+
+def me(current_user: dict) -> dict:
+    user = _find_user("id", current_user.get("user_id", ""))
+    if user is None:
+        raise AuthError(404, "usuário não encontrado")
+    return _public(user)

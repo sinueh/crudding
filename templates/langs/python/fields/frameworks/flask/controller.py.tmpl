@@ -1,6 +1,6 @@
 import json
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, {{ if .Endpoint.OwnerAware }}g, {{ end }}jsonify, request
 from pydantic import ValidationError
 import {{.Modules.service}} as service
 from {{.Modules.model}} import {{.Class}}ConflictError
@@ -18,12 +18,18 @@ def _invalid(exc: ValidationError):
 
 @router.get("/")
 def list_all():
-    return jsonify(service.list_all())
+{{- if .Endpoint.OwnerAware }}
+    owner = g.current_user["user_id"]
+{{- end }}
+    return jsonify(service.list_all({{ template "pa1" . }}))
 
 
 @router.get("/<int:item_id>")
 def get_by_id(item_id: int):
-    item = service.get(item_id)
+{{- if .Endpoint.OwnerAware }}
+    owner = g.current_user["user_id"]
+{{- end }}
+    item = service.get({{ template "pa" . }}item_id)
     if item is None:
         return _not_found(item_id)
     return jsonify(item)
@@ -31,9 +37,12 @@ def get_by_id(item_id: int):
 
 @router.post("/")
 def create():
+{{- if .Endpoint.OwnerAware }}
+    owner = g.current_user["user_id"]
+{{- end }}
     payload = request.get_json(silent=True) or {}
     try:
-        return jsonify(service.create(payload)), 201
+        return jsonify(service.create({{ template "pa" . }}payload)), 201
     except ValidationError as exc:
         return _invalid(exc)
     except {{.Class}}ConflictError as exc:
@@ -42,9 +51,12 @@ def create():
 
 @router.patch("/<int:item_id>")
 def update(item_id: int):
+{{- if .Endpoint.OwnerAware }}
+    owner = g.current_user["user_id"]
+{{- end }}
     payload = request.get_json(silent=True) or {}
     try:
-        item = service.update(item_id, payload)
+        item = service.update({{ template "pa" . }}item_id, payload)
     except ValidationError as exc:
         return _invalid(exc)
     except {{.Class}}ConflictError as exc:
@@ -56,8 +68,11 @@ def update(item_id: int):
 
 @router.delete("/<int:item_id>")
 def delete(item_id: int):
+{{- if .Endpoint.OwnerAware }}
+    owner = g.current_user["user_id"]
+{{- end }}
     try:
-        deleted = service.delete(item_id)
+        deleted = service.delete({{ template "pa" . }}item_id)
     except {{.Class}}ConflictError as exc:
         return jsonify({"detail": str(exc)}), 409
     if not deleted:

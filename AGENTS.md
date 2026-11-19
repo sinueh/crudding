@@ -101,6 +101,7 @@ crudding add db <postgres|mysql|mongo>
   - **Go**: `MigratePostgres` / `MigrateMySQL` em `config/config.go` (ou `internal/config/config.go`), executadas automaticamente ao iniciar a API em `main.go`.
   - **Python**: `run_migrations()` em `src/app/config/config.py` (ou `src/config/config.py` em `flat`), executável diretamente via `python -m src.app.config.config` (e chamada automaticamente nos testes gerados).
   - **Node**: `runMigrations()` exportado em `src/database.{js,ts}`.
+- As migrações aplicadas ficam registradas na tabela `schema_migrations` (Go e Python): cada arquivo roda uma vez só, então migrações novas não precisam de `IF NOT EXISTS`.
 - Atualiza `go.mod`, `requirements.txt` ou `package.json`.
 
 ### 4. Adicionando Autenticação (`add auth`)

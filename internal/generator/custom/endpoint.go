@@ -413,32 +413,82 @@ func protectGoRoutes(text, framework, name string, protected bool, roles []strin
 	return strings.Join(lines, "\n")
 }
 
+var (
+	pyFastAPIDependencies = regexp.MustCompile(`,\s*dependencies=\[.*\]\)\s*$`)
+	pyProtectCall         = regexp.MustCompile(`protect\((\w+)(?:,\s*roles=\[[^\]]*\])?\)`)
+)
+
+// protectPythonRoutes protege o registro do endpoint em main.py: FastAPI usa
+// dependencies=[...] no include_router; Flask, Django e o servidor raw
+// embrulham o blueprint, as urlpatterns ou o handler com protect(...).
 func protectPythonRoutes(content []byte, m manifest.Manifest, name string, protected bool, roles []string) []byte {
-	if !protected && len(roles) == 0 {
-		return content
+	protected = protected || len(roles) > 0
+	var target *regexp.Regexp
+	switch m.Framework {
+	case "fastapi":
+		target = regexp.MustCompile(`\binclude_router\(` + name + `_router\b`)
+	case "flask":
+		target = regexp.MustCompile(`\bregister_blueprint\((?:protect\()?` + name + `_router\b`)
+	case "django":
+		target = regexp.MustCompile(`\binclude\((?:protect\()?` + name + `_urls\b`)
+	default:
+		target = regexp.MustCompile(`:\s*(?:protect\()?handle_` + name + `\b`)
 	}
 	lines := strings.Split(string(content), "\n")
-	roleArgs := `"` + strings.Join(roles, `", "`) + `"`
-	// FastAPI: include_router(name_router, ..., tags=[...])
-	for i, line := range lines {
-		if strings.Contains(line, name+"_router") && strings.Contains(line, "include_router") {
+	for index, line := range lines {
+		if !target.MatchString(line) {
+			continue
+		}
+		if m.Framework == "fastapi" {
+			line = pyFastAPIDependencies.ReplaceAllString(line, ")")
 			if len(roles) > 0 {
-				lines[i] = strings.TrimSuffix(line, ")") + fmt.Sprintf(", dependencies=[Depends(get_current_user), Depends(require_roles([%s]))])", roleArgs)
+				line = strings.TrimSuffix(line, ")") + ", dependencies=[Depends(get_current_user), Depends(require_roles([" + quotedRoles(roles) + "]))])"
 			} else if protected {
-				lines[i] = strings.TrimSuffix(line, ")") + ", dependencies=[Depends(get_current_user)])"
+				line = strings.TrimSuffix(line, ")") + ", dependencies=[Depends(get_current_user)])"
+			}
+		} else {
+			line = pyProtectCall.ReplaceAllString(line, "$1")
+			if protected {
+				variable := name + "_router"
+				switch m.Framework {
+				case "django":
+					variable = name + "_urls"
+				case "raw":
+					variable = "handle_" + name
+				}
+				call := "protect(" + variable + ")"
+				if len(roles) > 0 {
+					call = "protect(" + variable + ", roles=[" + quotedRoles(roles) + "])"
+				}
+				line = regexp.MustCompile(`\b`+variable+`\b`).ReplaceAllString(line, call)
 			}
 		}
+		lines[index] = line
 	}
-	res := strings.Join(lines, "\n")
-	authDir := "src.app.auth"
-	if m.Architecture == "flat" || m.Architecture == "clean_arch" {
-		authDir = "src.auth"
+	text := strings.Join(lines, "\n")
+	if !protected {
+		return []byte(text)
 	}
-	if !strings.Contains(res, "get_current_user") {
-		importAuth := fmt.Sprintf("from %s.middlewares.auth import get_current_user, require_roles\nfrom fastapi import Depends", authDir)
-		res = importAuth + "\n" + res
+
+	authModule := "src.app.auth"
+	if m.Architecture == "flat" {
+		authModule = "src.auth"
 	}
-	return []byte(res)
+	importLine := "from " + authModule + ".middlewares.auth import protect"
+	if m.Framework == "fastapi" {
+		importLine = "from fastapi import Depends\nfrom " + authModule + ".middlewares.auth import get_current_user, require_roles"
+	}
+	if strings.Contains(text, authModule+".middlewares.auth import") {
+		return []byte(text)
+	}
+	if m.Framework == "django" {
+		// Depois do django.setup(): o middleware importa django.urls.
+		if idx := strings.Index(text, "django.setup()\n"); idx != -1 {
+			idx += len("django.setup()\n")
+			return []byte(text[:idx] + "\n" + importLine + "\n" + text[idx:])
+		}
+	}
+	return []byte(importLine + "\n" + text)
 }
 
 func protectNodeRoutes(content []byte, name string, protected bool, roles []string) []byte {

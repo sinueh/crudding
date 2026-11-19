@@ -1,5 +1,5 @@
 {{ template "py-store-imports" . }}
-from {{.Modules.model}} import {{.Class}}ConflictError, {{.Class}}In, {{.Class}}Out, {{.Class}}Patch
+from {{.Modules.model}} import {{ if eq .Endpoint.Store "sql" }}{{.Class}}ConflictError, {{ end }}{{.Class}}In, {{.Class}}Out, {{.Class}}Patch
 
 
 {{ template "py-store" . }}
@@ -9,29 +9,32 @@ def _present(row: dict) -> dict:
     return {{.Class}}Out.model_validate(row).model_dump(mode="json")
 
 
-def list_all() -> list[dict]:
-    return [_present(row) for row in _select_all()]
+def list_all({{ template "pp1" . }}) -> list[dict]:
+    return [_present(row) for row in _select_all({{ template "pa1" . }})]
 
 
-def get(item_id: int) -> dict | None:
-    row = _select_one(item_id)
+def get({{ template "pp" . }}item_id: int) -> dict | None:
+    row = _select_one({{ template "pa" . }}item_id)
     return _present(row) if row is not None else None
 
 
-def create(payload: dict) -> dict:
+def create({{ template "pp" . }}payload: dict) -> dict:
     data = {{.Class}}In.model_validate(payload).model_dump()
-    return get(_insert(data))
+{{- if .Endpoint.OwnerAware }}
+    data["{{.Endpoint.OwnerColumn}}"] = owner
+{{- end }}
+    return get({{ template "pa" . }}_insert(data))
 
 
-def update(item_id: int, payload: dict) -> dict | None:
+def update({{ template "pp" . }}item_id: int, payload: dict) -> dict | None:
     changes = {{.Class}}Patch.model_validate(payload).model_dump(exclude_unset=True)
-    row = _select_one(item_id)
+    row = _select_one({{ template "pa" . }}item_id)
     if row is None:
         return None
     row.update(changes)
-    _update(item_id, row)
-    return get(item_id)
+    _update({{ template "pa" . }}item_id, row)
+    return get({{ template "pa" . }}item_id)
 
 
-def delete(item_id: int) -> bool:
-    return _delete(item_id)
+def delete({{ template "pp" . }}item_id: int) -> bool:
+    return _delete({{ template "pa" . }}item_id)

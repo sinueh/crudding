@@ -16,22 +16,22 @@ class {{.Class}}Controller:
         self.update_uc = Update{{.Class}}(repository)
         self.delete_uc = Delete{{.Class}}(repository)
 
-    def list_all(self) -> list[dict]:
-        return [present_{{.Name}}(item) for item in self.list_uc.execute()]
+    def list_all(self{{ template "spp1" . }}) -> list[dict]:
+        return [present_{{.Name}}(item) for item in self.list_uc.execute({{ template "pa1" . }})]
 
-    def get(self, item_id: int) -> dict | None:
-        item = self.get_uc.execute(item_id)
+    def get(self, {{ template "pp" . }}item_id: int) -> dict | None:
+        item = self.get_uc.execute({{ template "pa" . }}item_id)
         return present_{{.Name}}(item) if item is not None else None
 
-    def create(self, payload: dict) -> dict:
-        return present_{{.Name}}(self.create_uc.execute(payload))
+    def create(self, {{ template "pp" . }}payload: dict) -> dict:
+        return present_{{.Name}}(self.create_uc.execute({{ template "pa" . }}payload))
 
-    def update(self, item_id: int, payload: dict) -> dict | None:
-        item = self.update_uc.execute(item_id, payload)
+    def update(self, {{ template "pp" . }}item_id: int, payload: dict) -> dict | None:
+        item = self.update_uc.execute({{ template "pa" . }}item_id, payload)
         return present_{{.Name}}(item) if item is not None else None
 
-    def delete(self, item_id: int) -> bool:
-        return self.delete_uc.execute(item_id)
+    def delete(self, {{ template "pp" . }}item_id: int) -> bool:
+        return self.delete_uc.execute({{ template "pa" . }}item_id)
 
 
 _controller = {{.Class}}Controller()

@@ -100,6 +100,7 @@ func AddAuth(root string, m manifest.Manifest, opts AuthOptions, templates fs.FS
 	case "python":
 		data["MiddlewareIdentifier"] = "get_current_user"
 		data["AuthModule"] = strings.ReplaceAll(data["AuthDir"].(string), "/", ".")
+		data["ConfigModule"] = pythonModule(m.Architecture, "config.config")
 	case "node":
 		data["MiddlewareIdentifier"] = "requireAuth"
 		data["AuthDir"] = "src/auth"
@@ -150,13 +151,22 @@ func AuthDir(language, architecture string) string {
 		}
 		return "internal/auth"
 	case "python":
-		if architecture == "flat" || architecture == "clean_arch" {
+		if architecture == "flat" {
 			return "src/auth"
 		}
 		return "src/app/auth"
 	default:
 		return "src/auth"
 	}
+}
+
+// pythonModule devolve o módulo Python de rel (ex.: "config.config") no
+// pacote da arquitetura: src.<rel> no flat e src.app.<rel> nas demais.
+func pythonModule(architecture, rel string) string {
+	if architecture == "flat" {
+		return "src." + rel
+	}
+	return "src.app." + rel
 }
 
 func buildAuthPatch(root string, m manifest.Manifest, templates fs.FS, data map[string]any, opts AuthOptions) (common.Patch, error) {
@@ -265,26 +275,41 @@ func injectAuthRoutes(patch *common.Patch, root string, m manifest.Manifest, dat
 		mainFile := "src/app/main.py"
 		if m.Architecture == "flat" {
 			mainFile = "src/main.py"
-		} else if m.Architecture == "clean_arch" {
-			mainFile = "src/main.py"
 		}
 		if !exists(root, mainFile) {
 			return nil
 		}
-		authModule := strings.ReplaceAll(authDir, "/", ".") + ".handlers.auth"
-		importLine := fmt.Sprintf("from %s import router as auth_router", authModule)
-		mountLine := "app.include_router(auth_router)"
+		module := strings.ReplaceAll(authDir, "/", ".") + ".handlers.auth"
+		var importLine, mountLine string
+		switch m.Framework {
+		case "fastapi":
+			importLine = "from " + module + " import router as auth_router"
+			mountLine = "app.include_router(auth_router)"
+		case "flask":
+			importLine = "from " + module + " import router as auth_router"
+			mountLine = "app.register_blueprint(auth_router)"
+		case "django":
+			// Depois do django.setup(): as views importam django.http.
+			importLine = "from " + module + " import urlpatterns as auth_urls"
+			mountLine = `urlpatterns.append(path("auth/", include(auth_urls)))`
+		default: // raw
+			importLine = "from " + module + " import handle as handle_auth"
+			mountLine = `ROUTES["auth"] = handle_auth`
+		}
 
 		return addRewrite(patch, root, mainFile, func(content []byte) ([]byte, error) {
 			text := string(content)
-			if strings.Contains(text, "auth_router") {
+			if strings.Contains(text, module) {
 				return content, nil
 			}
-			text = importLine + "\n" + text
-			if idx := strings.Index(text, `if __name__ == "__main__":`); idx != -1 {
-				text = text[:idx] + mountLine + "\n\n" + text[idx:]
+			main := strings.Index(text, `if __name__ == "__main__":`)
+			if main == -1 {
+				main = len(text)
+			}
+			if m.Framework == "django" {
+				text = text[:main] + importLine + "\n" + mountLine + "\n\n" + text[main:]
 			} else {
-				text += "\n" + mountLine + "\n"
+				text = importLine + "\n" + text[:main] + mountLine + "\n\n" + text[main:]
 			}
 			return []byte(text), nil
 		})
