@@ -130,38 +130,24 @@ func TestMigrationSQL(t *testing.T) {
 	}
 }
 
-// Manifestos antigos (sem endpoint_fields) continuam válidos e os campos são
-// gravados por endpoint.
-func TestManifestEndpointFields(t *testing.T) {
-	old := []byte(`{"version": 1, "name": "app", "language": "go", "framework": "gin", "architecture": "layered", "endpoints": ["template", "invoice"], "ignore": [], "directories": [], "files": []}`)
-	m, err := manifest.Parse(old, "project.crud")
+// O project.crud não guarda os campos tipados: manifestos antigos com
+// endpoint_fields continuam válidos e a chave some ao regravar.
+func TestManifestLegacyEndpointFields(t *testing.T) {
+	legacy := []byte(`{"version": 1, "name": "app", "language": "go", "framework": "gin", "architecture": "layered", "endpoints": ["template", "product"], "endpoint_fields": {"product": ["name:str"]}, "ignore": [], "directories": [], "files": []}`)
+	m, err := manifest.Parse(legacy, "project.crud")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(m.Endpoints, []string{"template", "invoice"}) || m.EndpointFields != nil {
+	if !slices.Equal(m.Endpoints, []string{"template", "product"}) {
 		t.Fatalf("Parse(antigo) = %+v", m)
 	}
-
 	root := t.TempDir()
-	m.AddEndpoint("product")
-	m.SetEndpointFields("product", []string{"name:str", "price:decimal"})
 	if err := manifest.Write(root, m); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, manifest.FileName))
-	if !strings.Contains(string(content), `"endpoint_fields": {`) {
-		t.Errorf("project.crud sem endpoint_fields:\n%s", content)
-	}
-	read, err := manifest.Read(filepath.Join(root, manifest.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(read.EndpointFields["product"], []string{"name:str", "price:decimal"}) {
-		t.Errorf("EndpointFields = %v", read.EndpointFields)
-	}
-	read.RemoveEndpoint("product")
-	if read.EndpointFields != nil || read.HasEndpoint("product") {
-		t.Errorf("RemoveEndpoint não limpou os campos: %+v", read)
+	if strings.Contains(string(content), "endpoint_fields") {
+		t.Errorf("project.crud ainda tem endpoint_fields:\n%s", content)
 	}
 }
 
@@ -204,10 +190,10 @@ func TestTypedEndpointAllCombinations(t *testing.T) {
 					t.Errorf("AddTypedEndpoint(%s) sem migração: %v", endpoint.name, result.Created)
 				}
 			}
-			after := assertStructureInSync(t, root)
-			if !slices.Equal(after.EndpointFields["cart_item"], cartItemFields) || !slices.Equal(after.EndpointFields["product"], productFields) {
-				t.Errorf("EndpointFields = %v", after.EndpointFields)
+			if content, _ := os.ReadFile(filepath.Join(root, manifest.FileName)); strings.Contains(string(content), "endpoint_fields") {
+				t.Errorf("project.crud guardou os campos:\n%s", content)
 			}
+			assertStructureInSync(t, root)
 
 			tree := readTree(t, root)
 			model := ""
@@ -245,17 +231,16 @@ func TestTypedEndpointAllCombinations(t *testing.T) {
 				}
 			}
 
-			if _, err := generator.RemoveTypedEndpoint(root, m, "product", templates); err == nil || !strings.Contains(err.Error(), "referenciado") {
-				t.Errorf("RemoveTypedEndpoint(product) referenciado: err = %v", err)
-			}
+			// Remover tira tudo do endpoint, mesmo referenciado por outro (a FK
+			// no banco continua protegendo os dados).
 			before := readTree(t, root)
-			for _, name := range []string{"cart_item", "cart", "product"} {
+			for _, name := range []string{"product", "cart_item", "cart"} {
 				if _, err := generator.RemoveTypedEndpoint(root, m, name, templates); err != nil {
 					t.Fatalf("RemoveTypedEndpoint(%s) error = %v", name, err)
 				}
 			}
 			final := assertStructureInSync(t, root)
-			if len(final.EndpointFields) != 0 || !slices.Equal(final.Endpoints, []string{m.TemplateEndpoint.Name}) {
+			if !slices.Equal(final.Endpoints, []string{m.TemplateEndpoint.Name}) {
 				t.Errorf("manifesto depois do remove = %+v", final)
 			}
 			for file := range readTree(t, root) {
@@ -308,7 +293,7 @@ func TestTypedEndpointRejections(t *testing.T) {
 		specs []string
 		want  string
 	}{
-		{pythonRoot, pythonManifest, "cart_item", []string{"cart:ref"}, `o endpoint "cart" não tem tabela`},
+		{pythonRoot, pythonManifest, "cart_item", []string{"cart:ref"}, `o endpoint "cart" não existe`},
 		{pythonRoot, pythonManifest, "product", []string{"price:money"}, "desconhecido"},
 		{pythonRoot, pythonManifest, "template", []string{"name:str"}, "já existe"},
 		{pythonRoot, pythonManifest, "class", []string{"name:str"}, "palavra reservada"},

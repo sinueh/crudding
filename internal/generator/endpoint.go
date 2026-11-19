@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"slices"
 
 	"github.com/sinueh/crudding/internal/generator/common"
 	"github.com/sinueh/crudding/internal/generator/custom"
-	"github.com/sinueh/crudding/internal/generator/fields"
 	"github.com/sinueh/crudding/internal/manifest"
 )
 
@@ -75,7 +73,7 @@ func RemoveEndpoint(root string, m manifest.Manifest, name string) (common.Remov
 // RemoveTypedEndpoint é o RemoveEndpoint que também apaga os arquivos extras
 // (ex.: testes) de um endpoint criado com campos tipados, listados pelos
 // templates da linguagem. As migrações ficam: não dá para saber se já foram
-// aplicadas. Recusa remover um endpoint referenciado por campos ref de outro.
+// aplicadas.
 func RemoveTypedEndpoint(root string, m manifest.Manifest, name string, templates fs.FS) (common.RemoveResult, error) {
 	m = current(root, m)
 	if err := CheckEndpointSupport(m); err != nil {
@@ -84,23 +82,11 @@ func RemoveTypedEndpoint(root string, m manifest.Manifest, name string, template
 	if !m.HasEndpoint(name) {
 		return common.RemoveResult{}, fmt.Errorf("endpoint %q não encontrado em %s", name, manifest.FileName)
 	}
-	for other, specs := range m.EndpointFields {
-		if other == name {
-			continue
-		}
-		if list, err := fields.Parse(specs); err == nil && slices.Contains(fields.Refs(list), name) {
-			return common.RemoveResult{}, fmt.Errorf("o endpoint %q é referenciado pelo campo %s:ref do endpoint %q; remova %q antes", name, name, other, other)
-		}
-	}
 	plan, err := custom.EndpointRemovalPlan(root, m, name)
 	if err != nil {
 		return common.RemoveResult{}, err
 	}
-	extras, err := typedEndpointExtras(root, m, name, templates)
-	if err != nil {
-		return common.RemoveResult{}, err
-	}
-	plan.Files = append(plan.Files, extras...)
+	plan.Files = append(plan.Files, typedEndpointExtras(root, m, name, templates)...)
 	if name == m.TemplateEndpoint.Name {
 		if err := custom.BackupRegister(root, &m); err != nil {
 			return common.RemoveResult{}, err

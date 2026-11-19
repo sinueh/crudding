@@ -328,10 +328,11 @@ func TestAddEndpointWithAuthFlags(t *testing.T) {
 	if !mUpdated.IsOwnerEndpoint("profile") {
 		t.Errorf("profile endpoint not marked owner in manifest: %v", mUpdated.OwnerEndpoints)
 	}
-	// profile deve conter user:ref automaticamente
-	profileFields := mUpdated.EndpointFields["profile"]
-	if !slices.Contains(profileFields, "user:ref") {
-		t.Errorf("profile fields = %v, want to contain user:ref", profileFields)
+	// profile deve conter user:ref automaticamente (coluna user_id na migração)
+	if migrations := generator.EndpointMigrations(root, "profile"); len(migrations) == 0 {
+		t.Errorf("profile sem migração de criação")
+	} else if content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(migrations[len(migrations)-1]))); err != nil || !strings.Contains(string(content), "user_id") {
+		t.Errorf("migração de profile sem user_id (err = %v):\n%s", err, content)
 	}
 
 	// Verifica remoção de endpoint limpa metadados de auth

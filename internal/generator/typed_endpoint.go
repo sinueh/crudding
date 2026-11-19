@@ -109,11 +109,11 @@ func AddTypedEndpointWithOptions(root string, m manifest.Manifest, opts Endpoint
 		return common.Result{}, nil, fmt.Errorf("endpoint %q já existe no %s", opts.Name, manifest.FileName)
 	}
 	for _, ref := range fields.Refs(list) {
-		if ref != opts.Name && len(m.EndpointFields[ref]) == 0 {
+		if ref != opts.Name && !m.HasEndpoint(ref) {
 			if m.HasAuth() && (ref == "user" || ref == "users" || (m.Auth != nil && ref == m.Auth.UserEntity)) {
 				continue
 			}
-			return common.Result{}, nil, fmt.Errorf("campo %s:ref: o endpoint %q não tem tabela gerada pelo crudding; crie-o antes com campos (crudding add endpoint %s campo:tipo...)", ref, ref, ref)
+			return common.Result{}, nil, fmt.Errorf("campo %s:ref: o endpoint %q não existe no %s; crie-o antes (crudding add endpoint %s campo:tipo...)", ref, ref, manifest.FileName, ref)
 		}
 	}
 
@@ -131,7 +131,6 @@ func AddTypedEndpointWithOptions(root string, m manifest.Manifest, opts Endpoint
 	}
 
 	m.AddEndpoint(opts.Name)
-	m.SetEndpointFields(opts.Name, fields.Specs(list))
 	m.SetEndpointAuth(opts.Name, opts.Protected, opts.Roles, opts.Owner)
 	if err := common.RecordCreated(&m, result.Created); err != nil {
 		return common.Result{}, nil, err
@@ -142,31 +141,42 @@ func AddTypedEndpointWithOptions(root string, m manifest.Manifest, opts Endpoint
 	return result, typed.notes, nil
 }
 
-// typedEndpointExtras lista os arquivos extras (ex.: testes) que o
-// AddTypedEndpoint criou para name, para o remove endpoint apagá-los também.
+// typedEndpointExtras lista os caminhos dos arquivos extras (ex.: testes) que
+// o AddTypedEndpoint cria para name, segundo o fields.crud.tmpl da linguagem.
+// Os caminhos não dependem dos campos, então servem para qualquer endpoint: o
+// remove endpoint apaga só os que existirem no disco. Numa stack sem
+// campos tipados (arquitetura custom, linguagem sem templates de campos,
+// template_endpoint diferente do da arquitetura) não há extras.
 // Migrações ficam de fora: não dá para saber se já foram aplicadas.
-func typedEndpointExtras(root string, m manifest.Manifest, name string, templates fs.FS) ([]string, error) {
-	specs := m.EndpointFields[name]
-	if len(specs) == 0 || templates == nil {
-		return nil, nil
+func typedEndpointExtras(root string, m manifest.Manifest, name string, templates fs.FS) []string {
+	if templates == nil {
+		return nil
 	}
-	var reserved []string
-	if lang, ok := TypedLanguageFor(m.Language); ok {
-		reserved = lang.Reserved()
-	}
-	list, err := fields.Parse(specs, reserved...)
+	typed, err := newTypedEndpoint(root, m, name, nil, templates)
 	if err != nil {
-		return nil, fmt.Errorf("endpoint_fields.%s do %s: %w", name, manifest.FileName, err)
-	}
-	typed, err := newTypedEndpoint(root, m, name, list, templates)
-	if err != nil {
-		return nil, err
+		return nil
 	}
 	var extras []string
 	for _, file := range typed.recipe.Files {
 		extras = append(extras, typed.rename(file.To))
 	}
-	return extras, nil
+	return extras
+}
+
+// EndpointMigrations lista as migrações migrations/*_create_<name>.{up,down}.sql
+// que o add endpoint com campos tipados gerou para name.
+func EndpointMigrations(root, name string) []string {
+	var found []string
+	for _, suffix := range []string{".up.sql", ".down.sql"} {
+		matches, _ := filepath.Glob(filepath.Join(root, "migrations", "*_create_"+name+suffix))
+		for _, match := range matches {
+			if rel, err := filepath.Rel(root, match); err == nil {
+				found = append(found, filepath.ToSlash(rel))
+			}
+		}
+	}
+	slices.Sort(found)
+	return found
 }
 
 func newTypedEndpoint(root string, m manifest.Manifest, name string, list []fields.Field, templates fs.FS) (*typedEndpoint, error) {
