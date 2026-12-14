@@ -37,6 +37,10 @@ func AddEndpoint(root string, m manifest.Manifest, name string) (common.Result, 
 
 // AddEndpointWithOptions cria o endpoint com opções de proteção de autenticação.
 func AddEndpointWithOptions(root string, m manifest.Manifest, opts EndpointOptions) (common.Result, error) {
+	return addEndpoint(root, m, opts, nil)
+}
+
+func addEndpoint(root string, m manifest.Manifest, opts EndpointOptions, journal *common.Journal) (common.Result, error) {
 	m = current(root, m)
 	if err := CheckEndpointSupport(m); err != nil {
 		return common.Result{}, err
@@ -48,7 +52,7 @@ func AddEndpointWithOptions(root string, m manifest.Manifest, opts EndpointOptio
 	if err != nil {
 		return common.Result{}, err
 	}
-	result, err := common.Apply(root, nil, patch)
+	result, err := common.ApplyJournaled(root, nil, patch, journal)
 	if err != nil {
 		return common.Result{}, err
 	}

@@ -28,9 +28,13 @@ func AddEndpointUsage() string {
 	b.WriteString("  - Com argumento, cria o endpoint diretamente.\n")
 	b.WriteString("  - Com campos (nome:tipo, \"?\" no fim = opcional), gera model, schemas, acesso\n")
 	b.WriteString("    ao banco (postgres/mysql; sem banco, em memória), controller, migração e teste.\n")
-	b.WriteString("    Tipos: " + strings.Join(fields.Types, ", ") + " (ref = chave estrangeira para <nome>, coluna <nome>_id).\n\n")
+	b.WriteString("    Tipos: " + strings.Join(fields.Types, ", ") + " (ref = chave estrangeira para <nome>, coluna <nome>_id).\n")
+	b.WriteString("  - Lote: separe vários endpoints com \"--\". Eles são criados numa operação só,\n")
+	b.WriteString("    os citados em ref primeiro; se um falhar, nenhum é criado. Flags valem só\n")
+	b.WriteString("    para o endpoint da parte em que aparecem; --json vale para o lote.\n\n")
 	b.WriteString("uso:\n")
-	b.WriteString("  crudding add endpoint [<nome> | name:<nome> | n:<nome>] [campo:tipo[?] ...] [--protected] [--roles <roles>] [--owner] [--json]\n\n")
+	b.WriteString("  crudding add endpoint [<nome> | name:<nome> | n:<nome>] [campo:tipo[?] ...] [--protected] [--roles <roles>] [--owner] [--json]\n")
+	b.WriteString("  crudding add endpoint <nome> [campo:tipo[?] ...] [flags] -- <nome> [campo:tipo[?] ...] [flags] ... [--json]\n\n")
 	b.WriteString("flags:\n")
 	b.WriteString("  --protected      exige autenticação para acessar as rotas do endpoint\n")
 	b.WriteString("  --roles          restringe o endpoint a papéis específicos (RBAC, separados por vírgula)\n")
@@ -46,6 +50,7 @@ func AddEndpointUsage() string {
 	b.WriteString("  crudding add endpoint order total:decimal status:str --protected\n")
 	b.WriteString("  crudding add endpoint audit_log action:str details:text --roles \"admin\"\n")
 	b.WriteString("  crudding add endpoint profile bio:text avatar_url:str? --owner\n")
+	b.WriteString("  crudding add endpoint cart_item cart:ref product:ref quantity:int -- cart customer:str -- product name:str price:decimal\n")
 	return b.String()
 }
 
@@ -183,13 +188,29 @@ func runAddEndpoint(args []string, stdout, _ io.Writer) error {
 	if err != nil {
 		return err
 	}
-	opts, hasArg, showHelp, err := parseTypedEndpointOptions(args)
-	if err != nil {
-		return err
+	segments := splitBatch(args)
+	batch := make([]generator.EndpointOptions, 0, len(segments))
+	hasArg := false
+	for _, segment := range segments {
+		opts, segmentHasArg, showHelp, err := parseTypedEndpointOptions(segment)
+		if err != nil {
+			if len(segments) > 1 {
+				return fmt.Errorf("%s: %w", strings.Join(segment, " "), err)
+			}
+			return err
+		}
+		if showHelp {
+			fmt.Fprint(stdout, AddEndpointUsage())
+			return nil
+		}
+		if !segmentHasArg && len(segments) > 1 {
+			return fmt.Errorf("%s: falta o nome do endpoint (cada parte do lote separada por -- começa pelo nome)", strings.Join(segment, " "))
+		}
+		hasArg = segmentHasArg
+		batch = append(batch, opts)
 	}
-	if showHelp {
-		fmt.Fprint(stdout, AddEndpointUsage())
-		return nil
+	if len(batch) == 0 {
+		batch = append(batch, generator.EndpointOptions{})
 	}
 
 	workingDirectory, err := os.Getwd()
@@ -215,26 +236,55 @@ func runAddEndpoint(args []string, stdout, _ io.Writer) error {
 		if err != nil {
 			return err
 		}
-		opts.Name = name
+		batch[0].Name = name
 	}
 
-	result, notes, err := generator.AddTypedEndpointWithOptions(root, m, opts, crudding.Templates)
+	result, err := generator.AddTypedEndpoints(root, m, batch, crudding.Templates)
 	if err != nil {
 		return err
 	}
-	routes := endpointRoutes(root, m.TemplateEndpoint.Register, opts.Name)
+	var routes []string
+	for _, name := range result.Names {
+		routes = append(routes, endpointRoutes(root, m.TemplateEndpoint.Register, name)...)
+	}
 	report := endpointSummary("add endpoint", root, m, result.Created, nil, result.Modified, routes)
-	report.Warnings = notes
+	report.Warnings = result.Notes
 	if !asJSON {
-		fmt.Fprintf(stdout, "\nEndpoint %s criado.\n", opts.Name)
+		if len(result.Names) == 1 {
+			fmt.Fprintf(stdout, "\nEndpoint %s criado.\n", result.Names[0])
+		} else {
+			fmt.Fprintf(stdout, "\nEndpoints criados, nesta ordem: %s.\n", strings.Join(result.Names, ", "))
+		}
 	}
 	if err := report.write(stdout, asJSON); err != nil {
 		return err
 	}
 	if !asJSON {
-		for _, note := range notes {
+		for _, note := range result.Notes {
 			fmt.Fprintf(stdout, "  aviso      %s\n", note)
 		}
 	}
 	return nil
+}
+
+// splitBatch separa os argumentos de "add endpoint" em um lote de endpoints
+// separados por "--" (ex.: "store name:str -- product store:ref"), ignorando
+// partes vazias.
+func splitBatch(args []string) [][]string {
+	var segments [][]string
+	var current []string
+	for _, token := range args {
+		if token == "--" {
+			if len(current) > 0 {
+				segments = append(segments, current)
+			}
+			current = nil
+			continue
+		}
+		current = append(current, token)
+	}
+	if len(current) > 0 {
+		segments = append(segments, current)
+	}
+	return segments
 }

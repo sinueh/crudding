@@ -78,6 +78,10 @@ func AddTypedEndpoint(root string, m manifest.Manifest, name string, specs []str
 
 // AddTypedEndpointWithOptions cria o endpoint tipado com opções adicionais de proteção e propriedade.
 func AddTypedEndpointWithOptions(root string, m manifest.Manifest, opts EndpointOptions, templates fs.FS) (common.Result, []string, error) {
+	return addTypedEndpoint(root, m, opts, templates, nil)
+}
+
+func addTypedEndpoint(root string, m manifest.Manifest, opts EndpointOptions, templates fs.FS, journal *common.Journal) (common.Result, []string, error) {
 	if (opts.Protected || len(opts.Roles) > 0 || opts.Owner) && !m.HasAuth() {
 		return common.Result{}, nil, fmt.Errorf("o projeto não possui autenticação configurada; use 'crudding add auth' antes de usar --protected, --roles ou --owner")
 	}
@@ -90,7 +94,7 @@ func AddTypedEndpointWithOptions(root string, m manifest.Manifest, opts Endpoint
 		}
 	}
 	if len(opts.Specs) == 0 {
-		result, err := AddEndpointWithOptions(root, m, opts)
+		result, err := addEndpoint(root, m, opts, journal)
 		return result, nil, err
 	}
 	m = current(root, m)
@@ -125,7 +129,7 @@ func AddTypedEndpointWithOptions(root string, m manifest.Manifest, opts Endpoint
 	if err != nil {
 		return common.Result{}, nil, err
 	}
-	result, err := common.Apply(root, nil, patch)
+	result, err := common.ApplyJournaled(root, nil, patch, journal)
 	if err != nil {
 		return common.Result{}, nil, err
 	}

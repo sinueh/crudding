@@ -27,7 +27,18 @@ Disponível em Go e Python. Cada `nome:tipo` vira coluna, campo do model, campo 
 
 ## Ordem e relações
 
-O endpoint citado em `ref` precisa já existir: crie os referenciados antes (ex.: `cart` e `product` antes de `cart_item`), para que as chaves estrangeiras apontem para tabelas que já existem.
+O endpoint citado em `ref` precisa já existir ou vir no mesmo lote. Num lote (endpoints separados por `--`), a CLI cria primeiro os referenciados, e a numeração das migrações segue essa ordem, então as chaves estrangeiras sempre apontam para tabelas que já existem:
+
+```sh
+crudding add endpoint \
+  cart_item cart:ref product:ref quantity:int -- \
+  cart customer:str -- \
+  product store:ref name:str price:decimal -- \
+  store name:str
+# cria cart, store, product e cart_item, nessa ordem
+```
+
+O lote é atômico: se um endpoint falhar (nome repetido, tipo inválido, `ref` inexistente ou circular), nenhum é criado e o projeto fica como estava.
 
 Com autenticação configurada, `user:ref` aponta para a tabela de usuários do `add auth`, e `--owner` já adiciona esse campo.
 

@@ -47,20 +47,20 @@ crudding add endpoint <nome> [campo:tipo[?] ...] [--protected] [--roles <r1,r2>]
 crudding remove endpoint <nome>
 ```
 
-Para criar vários endpoints, encadeie os comandos numa execução só do shell, criando antes os citados em `ref`:
+**Crie vários endpoints num comando só**, separando-os com `--`. O lote é atômico: os citados em `ref` são criados primeiro, em qualquer ordem que você passar, e se um falhar nenhum é criado. As flags valem para o endpoint da parte em que aparecem.
 
 ```sh
-crudding remove endpoint template && \
-  crudding add endpoint store name:str && \
-  crudding add endpoint product store:ref name:str price:decimal stock:int image_url:str? && \
-  crudding add endpoint cart customer:str --owner && \
-  crudding add endpoint cart_item cart:ref product:ref quantity:int
+crudding remove endpoint template && crudding add endpoint \
+  store name:str -- \
+  product store:ref name:str price:decimal stock:int image_url:str? -- \
+  cart customer:str --owner -- \
+  cart_item cart:ref product:ref quantity:int --json
 ```
 
 - Tipos (Go e Python): `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref`. `?` no fim torna o campo opcional. `store:ref` gera a coluna `store_id` com FK para `store.id`.
 - Gera model, DTOs, acesso ao banco, handler, rotas, migração e teste. Sem campos, só copia o endpoint de exemplo trocando o nome.
 - Disponível em Go e Python. Projetos Node ainda não têm `add/remove endpoint`: crie os endpoints à mão seguindo o exemplo gerado.
-- O endpoint citado em `ref` precisa já existir.
+- O endpoint citado em `ref` precisa já existir ou estar no mesmo lote. `ref` circular no lote (`a` cita `b` e `b` cita `a`) é recusado.
 - Os campos não ficam guardados no `project.crud`: para mudar um campo depois, edite model, schemas e crie uma migração nova à mão.
 - `--protected` exige login, `--roles` restringe a papéis (RBAC) e `--owner` adiciona `user:ref` e filtra leitura e escrita pelo usuário logado. Os três exigem `crudding add auth` antes.
 - `crudding remove endpoint template` limpa a rota `/template` de exemplo. Os moldes em `.crudding/template/` nunca são removidos, e o nome `template` não pode ser reusado.

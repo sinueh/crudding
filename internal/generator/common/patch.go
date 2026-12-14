@@ -55,7 +55,14 @@ type Result struct {
 // existir, todo marker aparece uma única vez, todos os templates renderizam e
 // todas as reescritas funcionam). Se a gravação falhar no meio, desfaz o que
 // já tinha sido feito.
-func Apply(root string, templates fs.FS, patch Patch) (result Result, err error) {
+func Apply(root string, templates fs.FS, patch Patch) (Result, error) {
+	return ApplyJournaled(root, templates, patch, nil)
+}
+
+// ApplyJournaled é o Apply que, se der certo, registra em journal (quando não
+// for nil) os arquivos criados e o conteúdo anterior dos alterados, para que
+// uma operação em lote possa desfazer vários Apply de uma vez.
+func ApplyJournaled(root string, templates fs.FS, patch Patch, journal *Journal) (result Result, err error) {
 	writes := make([]RawFile, 0, len(patch.Files)+len(patch.Raw))
 	for _, file := range patch.Files {
 		content, err := Render(templates, file.TemplatePath, patch.Data)
@@ -155,7 +162,63 @@ func Apply(root string, templates fs.FS, patch Patch) (result Result, err error)
 		}
 	}
 	result.Modified = editOrder
+	if journal != nil {
+		for _, rel := range editOrder {
+			journal.keep(filepath.Join(root, filepath.FromSlash(rel)), originals[rel])
+		}
+		journal.created = append(journal.created, created...)
+	}
 	return result, nil
+}
+
+// Journal junta o que vários Apply (via ApplyJournaled) gravaram, para desfazer
+// tudo de uma vez com Rollback quando uma operação em lote falha no meio.
+type Journal struct {
+	originals map[string][]byte // caminho absoluto -> conteúdo antes da primeira alteração
+	edited    []string          // caminhos absolutos, na ordem da primeira alteração
+	created   []string          // caminhos absolutos (arquivos e pastas), na ordem de criação
+}
+
+// Keep guarda o conteúdo atual de path (absoluto) para o Rollback. Use para
+// arquivos gravados fora do Apply, como o project.crud.
+func (j *Journal) Keep(path string) error {
+	if _, ok := j.originals[path]; ok {
+		return nil
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("ler %s: %w", path, err)
+	}
+	j.keep(path, content)
+	return nil
+}
+
+func (j *Journal) keep(path string, content []byte) {
+	if _, ok := j.originals[path]; ok {
+		return
+	}
+	if j.originals == nil {
+		j.originals = map[string][]byte{}
+	}
+	j.originals[path] = content
+	j.edited = append(j.edited, path)
+}
+
+// Rollback restaura os arquivos alterados e apaga os criados (os mais novos
+// primeiro; pastas só se ficarem vazias), devolvendo os erros que encontrar.
+func (j *Journal) Rollback() error {
+	var errs []error
+	for _, path := range j.edited {
+		if err := os.WriteFile(path, j.originals[path], 0644); err != nil {
+			errs = append(errs, fmt.Errorf("restaurar %s: %w", path, err))
+		}
+	}
+	for _, path := range slices.Backward(j.created) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("apagar %s: %w", path, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func ensureAbsent(root, rel string) error {

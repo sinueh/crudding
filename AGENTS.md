@@ -57,7 +57,7 @@ crudding/
 │   │   │   ├── files.go         # Utilitários de escrita de arquivos e template parsing
 │   │   │   ├── scaffold.go      # Criação do projeto (Plan) e gravação do project.crud
 │   │   │   ├── structure.go     # ListStructure (walk com ignore) e RecordCreated/RecordRemoved para directories/files
-│   │   │   ├── patch.go         # Alterações em projeto existente (Patch): arquivos novos, pacotes Python e inserções em markers, com rollback
+│   │   │   ├── patch.go         # Alterações em projeto existente (Patch): arquivos novos, pacotes Python e inserções em markers, com rollback (Journal para lotes)
 │   │   │   └── remove.go        # Remoção de endpoint (RemovalPlan): exclusão de arquivos, limpeza de linhas e diretórios vazios
 │   │   ├── custom/
 │   │   │   ├── init.go          # Init: grava/atualiza directories e files no project.crud
@@ -76,6 +76,7 @@ crudding/
 │   │   ├── generator.go         # Dispatcher central do gerador (motor orientado a manifests)
 │   │   ├── endpoint.go          # Dispatcher de "crudding add endpoint" e "crudding remove endpoint"
 │   │   ├── typed_endpoint.go    # Motor agnóstico de geração de endpoints com campos tipados
+│   │   ├── endpoint_batch.go    # Lote atômico de "add endpoint" (AddTypedEndpoints): ordem pelos ref e rollback via common.Journal
 │   │   ├── typed_views.go       # Interface TypedLanguage, registro de linguagens e views genéricas (fieldView/endpointView)
 │   │   ├── typed_python.go      # Implementação de TypedLanguage para Python
 │   │   └── typed_go.go          # Implementação de TypedLanguage para Go
@@ -128,6 +129,8 @@ crudding/
 3. `project.ReadEndpointName` lê o nome (snake_case).
 4. `custom.EndpointPatch` monta um `common.Patch` copiando o endpoint de exemplo (`Raw`) e duplicando as linhas dele nos arquivos de `register` (`Rewrites`).
 5. `common.Apply` valida tudo antes de gravar (nada pode ser sobrescrito, todo arquivo de `register` menciona o exemplo) e desfaz as alterações se a gravação falhar.
+
+**Lote** (`crudding add endpoint a ... -- b ... -- c ...`): `splitBatch` (`internal/cli/add_endpoint.go`) separa os argumentos em `--`, e cada parte é um `EndpointOptions` com flags próprias. Até um endpoint só passa por `generator.AddTypedEndpoints` (`internal/generator/endpoint_batch.go`), que recusa nomes repetidos, ordena pelos `ref` do lote (`orderByRefs`, recusando ciclos) e cria um endpoint por vez sobre o disco, para que cada um veja o `project.crud`, as rotas e a numeração de migrações do anterior. Cada `Apply` é chamado como `common.ApplyJournaled`, que registra num `common.Journal` os arquivos criados e o conteúdo original dos alterados; o `project.crud` entra no journal via `Journal.Keep`. Se um endpoint falhar, `Journal.Rollback` desfaz o lote inteiro. Um efeito em disco novo no fluxo de `add endpoint` precisa passar pelo journal, senão o rollback do lote deixa sobras.
 
 ### `crudding remove endpoint`
 
