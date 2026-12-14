@@ -100,4 +100,4 @@ crudding stacks        # stacks suportadas
 
 ## Templates de projeto
 
-Qualquer projeto pode virar um template reutilizável: [references/templates.md](references/templates.md).
+Qualquer projeto, local ou num repositório git (`crudding template pull <url>`), pode virar um template reutilizável: [references/templates.md](references/templates.md).

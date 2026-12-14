@@ -29,7 +29,11 @@ func TemplateUsage() string {
 	b.WriteString("  crudding template export <template> [destino]\n")
 	b.WriteString("    Empacota um template salvo em um arquivo .zip (padrão: ./<template>.zip).\n")
 	b.WriteString("  crudding template import <arquivo.zip>\n")
-	b.WriteString("    Extrai um arquivo .zip e instala o template em ~/.crudding/templates.\n\n")
+	b.WriteString("    Extrai um arquivo .zip e instala o template em ~/.crudding/templates.\n")
+	b.WriteString("  crudding template pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]\n")
+	b.WriteString("    Clona um repositório git e salva o projeto dele como template, guardando a origem.\n")
+	b.WriteString("  crudding template update <template>\n")
+	b.WriteString("    Baixa de novo um template trazido por pull e troca pela versão nova.\n\n")
 	b.WriteString("exemplos:\n")
 	b.WriteString("  crudding add template ./meu-projeto\n")
 	b.WriteString("  crudding add template ./meu-projeto meu-template\n")
@@ -37,6 +41,8 @@ func TemplateUsage() string {
 	b.WriteString("  crudding template use meu-template minha-api\n")
 	b.WriteString("  crudding template export meu-template\n")
 	b.WriteString("  crudding template import meu-template.zip\n")
+	b.WriteString("  crudding template pull https://github.com/acme/api-base.git\n")
+	b.WriteString("  crudding template update api-base\n")
 	return b.String()
 }
 
@@ -122,6 +128,10 @@ func runTemplate(args []string, stdout, stderr io.Writer) error {
 		return runTemplateExport(args[1:], stdout, stderr)
 	case "import":
 		return runTemplateImport(args[1:], stdout, stderr)
+	case "pull":
+		return runTemplatePull(args[1:], stdout, stderr)
+	case "update":
+		return runTemplateUpdate(args[1:], stdout, stderr)
 	}
 
 	// Atalho: crudding template meu-template minha-api gera o projeto a partir do template salvo.
@@ -150,13 +160,23 @@ func runTemplateList(args []string, stdout, _ io.Writer) error {
 		fmt.Fprintf(stdout, "Nenhum template salvo em %s.\n\nPara salvar um template:\n  crudding add template <pasta> [nome]\n", templatesDir)
 		return nil
 	}
+	remotes, err := custom.Remotes()
+	if err != nil {
+		return err
+	}
 	fmt.Fprintf(stdout, "Templates salvos em %s (%d):\n\n", templatesDir, len(list))
 	for _, item := range list {
-		stack := item.Manifest.Stack()
-		if stack == "" {
-			stack = "personalizado"
+		fmt.Fprintf(stdout, "  - %-20s (%s) - %d pastas, %d arquivos\n", item.Name, stackOrCustom(item.Manifest.Stack()), len(item.Manifest.Directories), len(item.Manifest.Files))
+		if remote, ok := remotes[item.Name]; ok {
+			origin := remote.URL
+			if remote.Ref != "" {
+				origin += " @ " + remote.Ref
+			}
+			if remote.Path != "" {
+				origin += " (" + remote.Path + ")"
+			}
+			fmt.Fprintf(stdout, "      remoto: %s, commit %s, baixado em %s\n", origin, shortCommit(remote.Commit), remote.PulledAt.Format("2006-01-02 15:04"))
 		}
-		fmt.Fprintf(stdout, "  - %-20s (%s) - %d pastas, %d arquivos\n", item.Name, stack, len(item.Manifest.Directories), len(item.Manifest.Files))
 	}
 	fmt.Fprint(stdout, "\nPara gerar um projeto a partir de um template:\n  crudding template use <template> <nome-do-projeto>\n")
 	return nil

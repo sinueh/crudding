@@ -50,6 +50,7 @@ crudding/
 │   │   ├── init.go              # Comando "crudding init" (runInit)
 │   │   ├── add_template.go      # Comando "crudding add template" (runAddTemplate)
 │   │   ├── template.go          # Comandos "crudding template list|use|export|import" (runTemplate)
+│   │   ├── template_remote.go   # Comandos "crudding template pull|update" (templates vindos de repositórios git)
 │   │   ├── remove_endpoint.go   # Comando "crudding remove endpoint" (runRemoveEndpoint)
 │   │   └── summary.go           # Resumo pós-comando (criado/alterado/editar/rota/próximo/aviso) e saída --json
 │   ├── generator/
@@ -160,7 +161,7 @@ crudding/
 
 O `TestEndpointRoundTripAllCombinations` confere isso em todas as combinações. Node ainda não gera o campo. Os markers `crudding:db-*`, `crudding:compose-*` e `crudding:env` são do `add db` e não podem ser removidos dos templates.
 
-### `crudding add template <pasta> [nome]` e `crudding template list|use|export|import` (projetos-template)
+### `crudding add template <pasta> [nome]` e `crudding template list|use|export|import|pull|update` (projetos-template)
 
 Caminho paralelo ao registry: qualquer projeto vira template, e os templates são salvos em `~/.crudding/templates/`.
 
@@ -169,8 +170,9 @@ Caminho paralelo ao registry: qualquer projeto vira template, e os templates sã
 3. `crudding template use <template> <nome>` gera um novo projeto a partir de um template salvo (usando `generator.GenerateFromTemplate`).
 4. `crudding template export <template> [destino]` empacota um template salvo em `.zip` (`custom.Export`), com o conteúdo sob a pasta `<template>/`; padrão `./<template>.zip`, nunca sobrescreve e recusa symlinks.
 5. `crudding template import <arquivo.zip>` extrai um `.zip` e instala o template diretamente em `~/.crudding/templates/<template>` (`custom.Import`), sem perguntas interativas, validando caminhos/symlinks e sem sobrescrever templates existentes.
-6. `custom.Init` grava (ou atualiza) o `project.crud` do diretório atual. Num manifesto novo: `name` = nome da pasta, `architecture: "custom"` e `ignore` vazio. Em seguida chama `common.ListStructure`, que aplica o `ignore` e grava `directories` e `files`.
-7. `add db` recusa `architecture: "custom"` (`AddDatabase`). `add/remove endpoint` dependem só do campo `template_endpoint`, como em qualquer projeto.
+6. `crudding template pull <url> [nome] [--ref r] [--path p]` (`custom.Pull`, `internal/generator/custom/remote.go`) roda `git clone --depth 1` do git da máquina numa pasta temporária (sem prompts: `GIT_TERMINAL_PROMPT=0`; `--` antes da URL, URL/ref começando com `-` e o transporte `ext::` recusados), apaga o `.git`, confere que `--path` não escapa do clone (nem via symlink) e instala com `custom.Save`. A origem (`url`, `ref`, `path`, `commit`, `pulled_at`) fica em `~/.crudding/templates/.remotes.json` (`custom.RemotesFile`), fora da pasta do template para não ir para os projetos gerados nem para o `.zip` do `export`. `crudding template update <nome>` (`custom.Update`) clona de novo; se o commit for o mesmo não mexe em nada, senão move o template atual para `.<nome>.old`, roda o `Save` e restaura o antigo se falhar. `custom.List` ignora pastas ocultas, e `custom.Remove` apaga também a origem.
+7. `custom.Init` grava (ou atualiza) o `project.crud` do diretório atual. Num manifesto novo: `name` = nome da pasta, `architecture: "custom"` e `ignore` vazio. Em seguida chama `common.ListStructure`, que aplica o `ignore` e grava `directories` e `files`.
+8. `add db` recusa `architecture: "custom"` (`AddDatabase`). `add/remove endpoint` dependem só do campo `template_endpoint`, como em qualquer projeto.
 
 ### Campo `template_endpoint` (endpoints personalizados)
 

@@ -61,8 +61,18 @@ var commands = []Command{
 		Run:     runTemplateImport,
 	},
 	{
+		Args:    "template pull",
+		Summary: "baixa um template de um repositório git e guarda a origem (crudding template pull <url> [nome] [--ref r] [--path p])",
+		Run:     runTemplatePull,
+	},
+	{
+		Args:    "template update",
+		Summary: "atualiza um template baixado por pull a partir do mesmo remoto (crudding template update <template>)",
+		Run:     runTemplateUpdate,
+	},
+	{
 		Args:    "template",
-		Summary: "mostra os comandos de template (list, use, export, import)",
+		Summary: "mostra os comandos de template (list, use, export, import, pull, update)",
 		Run:     runTemplate,
 	},
 	{
