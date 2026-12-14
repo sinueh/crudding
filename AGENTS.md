@@ -1,175 +1,8 @@
----
-name: crudding
-description: >-
-  Use this skill when scaffolding projects, adding or removing CRUD endpoints,
-  adding database infrastructure, inspecting architectures, or managing custom
-  project templates (.crud / .zip) with the crudding CLI, or when developing and
-  extending the crudding codebase itself.
----
-
 # AGENTS.md
 
-Guia completo de instruções para agentes de IA sobre **como utilizar a CLI `crudding`** em projetos e sobre a arquitetura interna do repositório **crudding**.
+Instruções para agentes de IA que **desenvolvem o crudding** (este repositório).
 
-> **Importante para Agentes de IA:**
-> 1. Sempre passe argumentos e flags explícitos (`crudding new ...`, `crudding add endpoint <name>`, `crudding add db <db>`) em vez de rodar comandos interativos (TUI) sem argumentos.
-> 2. **Anti-Viés de Scaffold:** O `crudding` gera apenas o esqueleto CRUD básico por tabela. Ao construir um sistema para o usuário:
->    - **Modele todas as tabelas relacionais e associativas (1:N e N:N)** usando `<entidade>:ref` (ex.: não crie apenas `cart` e `order`; crie também `product`, `cart_item` e `order_item`).
->    - **Não pare após rodar a CLI:** depois de gerar o scaffold em lote, leia e edite os arquivos de domínio (`service`, `handler`/`controller`) para implementar todas as regras de negócio, cálculos de totais, validações de estoque, JOINs, transações e autenticação pedidas no prompt.
-
----
-
-## Guia de Uso da CLI `crudding` (Para Agentes de IA)
-
-### 1. Criando um Novo Projeto (`crudding new`)
-
-Gere um projeto de forma não-interativa passando pares `chave:valor` (ou `-flag valor`):
-
-```sh
-crudding new n:<nome> l:<lang> [r:<runtime>] f:<framework> a:<arch> [d:<db>] [o:<orm>]
-```
-
-#### Stacks Suportadas (`crudding stacks`)
-
-| Linguagem (`l:`) | Runtimes (`r:`) | Frameworks (`f:`) | Arquiteturas (`a:`) | ORMs (`o:`) | Bancos de Dados (`d:`) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `go` | *(nenhum)* | `raw`, `gin`, `fiber`, `chi` | `flat`, `layered`, `modular`, `hexagonal`, `clean_arch` | `none`, `gorm` | `none`, `postgres`, `mysql`, `mongo` |
-| `python` | *(nenhum)* | `raw`, `fastapi`, `django`, `flask` | `flat`, `layered`, `modular`, `hexagonal`, `clean_arch` | `none`, `sqlalchemy` | `none`, `postgres`, `mysql`, `mongo` |
-| `node` | `js`, `ts` | `raw`, `express`, `fastify`, `nest` | `flat`, `layered`, `modular`, `hexagonal`, `clean_arch` | `none`, `prisma`, `typeorm` | `none`, `postgres`, `mysql`, `mongo` |
-
-**Exemplos:**
-```sh
-# Go + Gin + Hexagonal + Postgres + GORM
-crudding new n:minha-api l:go f:gin a:hexagonal d:postgres o:gorm
-
-# Python + FastAPI + Clean Architecture
-crudding new n:core-service l:python f:fastapi a:clean_arch
-
-# Node (TypeScript) + Fastify + Modular
-crudding new n:TsApi l:node r:ts f:fastify a:modular
-```
-
-### 2. Gerenciando Endpoints CRUD (`add endpoint` / `remove endpoint`)
-
-Execute dentro do diretório do projeto (onde existe o arquivo `project.crud`):
-
-```sh
-# Adicionar um novo endpoint CRUD (cópia simples ou com campos tipados)
-crudding add endpoint <nome> [campo:tipo[?] ...]
-
-# Remover um endpoint CRUD existente (inclusive o endpoint "template" da estrutura do projeto)
-crudding remove endpoint <nome>
-
-# Dica de performance (lote): encadeie múltiplos comandos em uma única execução shell
-crudding remove endpoint template && \
-  crudding add endpoint store name:str && \
-  crudding add endpoint product store:ref name:str price:decimal image_url:str?
-
-# Integração com Autenticação:
-# 1. Endpoint protegido (exige autenticação para as rotas)
-crudding add endpoint order total:decimal status:str --protected
-
-# 2. Endpoint restrito a papéis específicos (RBAC)
-crudding add endpoint audit_log action:str details:text --roles "admin"
-
-# 3. Endpoint associado ao proprietário (Owner-aware: adiciona user_id:ref e filtra queries)
-crudding add endpoint profile bio:text avatar_url:str? --owner
-```
-
-- **Tipos suportados em campos tipados (Go e Python):** `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref` (`store:ref` gera FK `store_id` para `store.id`); sufixo `?` torna o campo opcional (`NULL`).
-- **Flags de Autenticação (`--protected`, `--roles`, `--owner`):**
-  - `--protected`: injeta os middlewares de autenticação nas rotas geradas.
-  - `--roles <roles>`: restringe as rotas aos papéis informados (RBAC).
-  - `--owner`: adiciona automaticamente a coluna `user_id:ref` (chave estrangeira para `users.id`) e protege contra IDOR/BOLA filtrando as buscas e modificações no banco de dados (`WHERE user_id = currentUser.id`).
-- **Como funciona:** Copia o molde definido em `"template_endpoint"` no `project.crud` (`name`, `files`, `register`, guardado em `.crudding/template/*`), substituindo identificadores em `snake_case`, `kebab-case`, `camelCase` e `PascalCase`, e duplica/remove as linhas de registro (rotas, imports, injeção de dependência) nos arquivos de `register`.
-- **Campos tipados só valem na criação:** eles geram model, DTOs, SQL e teste no lugar certo, mas não ficam guardados no `project.crud`. Depois, edite models e schemas à mão.
-- **Remover:** apaga arquivos, linhas de registro e o teste gerado, mesmo que outro endpoint referencie o removido via `ref`. As migrações são mantidas.
-- **Restrições:**
-  - Você **pode** remover o endpoint `template` que fica na estrutura do projeto (`crudding remove endpoint template`) para limpar a rota `/template` residual; o que **não** pode ser removido são os arquivos de molde dentro de `.crudding/template/*` (nem readicionar o nome reservado `template` via `add endpoint`).
-  - Palavras reservadas da linguagem são recusadas.
-
-### 3. Adicionando Infraestrutura de Banco de Dados (`add db`)
-
-Execute dentro de um projeto gerado (`go`, `python` ou `node`, com arquitetura diferente de `custom`):
-
-```sh
-crudding add db <postgres|mysql|mongo>
-```
-
-- Cria ou atualiza `docker-compose.yml` (já mapeando `./migrations:/docker-entrypoint-initdb.d:ro`), `.env.example` e a pasta `migrations/` (`000001_init.up.sql`/`.down.sql` ou `.js` criando a tabela/coleção `template`).
-- Injeta a configuração, conexão e função nativa de execução de migrações:
-  - **Go**: `MigratePostgres` / `MigrateMySQL` em `config/config.go` (ou `internal/config/config.go`), executadas automaticamente ao iniciar a API em `main.go`.
-  - **Python**: `run_migrations()` em `src/app/config/config.py` (ou `src/config/config.py` em `flat`), executável diretamente via `python -m src.app.config.config` (e chamada automaticamente nos testes gerados).
-  - **Node**: `runMigrations()` exportado em `src/database.{js,ts}`.
-- As migrações aplicadas ficam registradas na tabela `schema_migrations` (Go e Python): cada arquivo roda uma vez só, então migrações novas não precisam de `IF NOT EXISTS`.
-- Atualiza `go.mod`, `requirements.txt` ou `package.json`.
-
-### 4. Adicionando Autenticação (`add auth`)
-
-Execute dentro de um projeto gerado (`go`, `python` ou `node`):
-
-```sh
-# Uso padrão (estratégia JWT)
-crudding add auth jwt
-
-# Uso avançado com flags de personalização
-crudding add auth jwt --roles "admin,user" --hasher argon2id --refresh-token --json
-```
-
-- **Estratégias suportadas:** `jwt` (padrão), `session`, `api-key`.
-- **Algoritmos de hash:** `bcrypt` (padrão) ou `argon2id`.
-- **O que gera:**
-  - Modelos de domínio `User` (com `id: uuid`, `email`, `password_hash`, `role`, timestamps) e `RefreshToken` (se `--refresh-token`).
-  - Schemas de validação e DTOs (`RegisterRequest`, `LoginRequest`, `AuthResponse`, etc.).
-  - Camada de segurança com hashing protegido contra *timing attacks* e emissor de tokens JWT.
-  - Endpoints prontos: `/auth/register`, `/auth/login`, `/auth/refresh` e `/auth/me`. O cadastro sempre cria o usuário com papel `user` (outros papéis são atribuídos direto no banco), e o refresh token é guardado como hash e trocado a cada uso (o antigo é revogado).
-  - Middlewares e guards de autenticação e RBAC (`RequireAuth`, `RequireRoles`, `get_current_user`).
-  - Variáveis de ambiente em `.env.example` e migrações em `migrations/`.
-  - Atualização automática de dependências (`go.mod`, `requirements.txt` ou `package.json`).
-  - Registro de configuração no manifesto `project.crud` (`"auth"`).
-
-### 5. Inspecionando o Projeto (`info` / `info draw`)
-
-```sh
-# Exibe nome do projeto, stack e endpoints registrados no project.crud
-crudding info
-
-# Desenha em ASCII a arquitetura do projeto atual (ou de qualquer stack informada)
-crudding info draw
-crudding info draw a:hexagonal l:go
-```
-
-### 6. Templates Customizados (`init`, `add template`, `template`)
-
-Qualquer diretório de projeto pode ser transformado em um template reutilizável salvo em `~/.crudding/templates/` (ou `$CRUDDING_TEMPLATES_DIR`):
-
-```sh
-# 1. (Opcional) Inicializar ou atualizar o project.crud no diretório atual
-crudding init
-
-# 2. Salvar um diretório de projeto como template nomeado
-crudding add template ./meu-projeto meu-template
-
-# 3. Listar templates salvos
-crudding template list
-
-# 4. Gerar um novo projeto a partir de um template salvo
-crudding template use meu-template novo-projeto
-
-# 5. Exportar um template salvo para arquivo .zip
-crudding template export meu-template [destino]
-
-# 6. Importar um arquivo .zip de template diretamente para ~/.crudding/templates/
-crudding template import ./meu-template.zip
-```
-
-### 7. Instalando ou Atualizando a Skill do `crudding` (`add skill`)
-
-Baixa o `AGENTS.md` oficial da raiz do repositório no GitHub e grava em `.agents/skills/crudding/SKILL.md` no diretório atual:
-
-```sh
-crudding add skill
-```
+O guia de **uso** da CLI (comandos, flags, tipos de campo, regras para quem gera projetos) fica na skill [`.agents/skills/crudding/SKILL.md`](.agents/skills/crudding/SKILL.md), com detalhes em `references/`. Esses arquivos são embutidos no binário (`crudding.Skill` em `assets.go`) e instalados em outros projetos por `crudding add skill`. Ao mudar o comportamento de um comando, atualize a skill junto: ela é a documentação que os agentes dos usuários leem.
 
 ---
 
@@ -213,7 +46,7 @@ crudding/
 │   │   ├── new.go               # Comando padrão de criação de projeto (runNew)
 │   │   ├── add_endpoint.go      # Comando "crudding add endpoint" (runAddEndpoint)
 │   │   ├── add_db.go            # Comando "crudding add db" (runAddDB)
-│   │   ├── add_skill.go         # Comando "crudding add skill" (runAddSkill)
+│   │   ├── add_skill.go         # Comando "crudding add skill" (runAddSkill): instala a skill embutida
 │   │   ├── init.go              # Comando "crudding init" (runInit)
 │   │   ├── add_template.go      # Comando "crudding add template" (runAddTemplate)
 │   │   ├── template.go          # Comandos "crudding template list|use|export|import" (runTemplate)
@@ -256,7 +89,7 @@ crudding/
 │   └── tui/
 │       └── menu.go              # Menu Bubble Tea para seleção interativa
 ├── templates/                   # Arquivos de template (.tmpl) para cada stack
-├── assets.go                    # Declaração do embed.FS para a pasta templates/
+├── assets.go                    # embed.FS de templates/ (Templates) e de .agents/skills/crudding (Skill)
 ├── go.mod                       # Definição de módulo e dependências
 ├── go.sum
 ├── LICENSE
