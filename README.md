@@ -184,6 +184,32 @@ Fill in the `template_endpoint` field of `project.crud` to make `crudding add en
 
 The name replacement is plain text, so choose a distinctive model name: with `user` as the model, `username` would also become `invoicename`.
 
+## Project Commands
+
+A project can define its own commands. Each recipe in `.crudding/commands/<command>.crud` becomes `crudding add <command>`, with its templates in `.crudding/commands/<command>/`:
+
+```json
+{
+  "summary": "creates a queue worker",
+  "args": [
+    { "name": "name", "type": "name", "help": "worker name" },
+    { "name": "queue", "default": "default" }
+  ],
+  "files": [{ "from": "worker.go.tmpl", "to": "internal/workers/{{.name.Snake}}/worker.go" }],
+  "inserts": [{ "into": "cmd/api/main.go", "marker": "// crudding:workers", "lines": ["go workers.Start{{.name.Pascal}}(ctx, \"{{.queue}}\")"] }],
+  "append": [{ "into": "go.mod", "lines": ["require github.com/hibiken/asynq v0.24.1"] }],
+  "next": ["go mod tidy"]
+}
+```
+
+```sh
+crudding commands                               # lists the project's commands and their recorded runs
+crudding add worker email_sender queue:emails   # positional args in declared order, or <arg>:<value>
+crudding remove worker email_sender             # deletes the created files and the inserted lines
+```
+
+Recipes use the same engine as `add db`: `files` (new files from templates), `inserts` (lines before a marker), `append` (missing lines at the end of a file) and `merge` (JSON merge). Templates get the arguments (`{{.queue}}`, and `{{.name.Snake}}`/`.Kebab`/`.Pascal`/`.Camel` for the `name` argument) and the project data in `.Project`. Everything is validated before writing and rolled back on failure. Every run is recorded under `commands` in `project.crud`, which is what `remove` uses to undo it (`append`/`merge` changes are kept, with a warning). Built-in commands win over recipes with the same name, and recipes travel with templates. Full reference: [`.agents/skills/crudding/references/commands.md`](.agents/skills/crudding/references/commands.md).
+
 ## Project Structure
 
 ```text

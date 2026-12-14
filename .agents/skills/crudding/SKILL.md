@@ -101,3 +101,13 @@ crudding stacks        # stacks suportadas
 ## Templates de projeto
 
 Qualquer projeto, local ou num repositório git (`crudding template pull <url>`), pode virar um template reutilizável: [references/templates.md](references/templates.md).
+
+## Comandos do projeto
+
+Receitas em `.crudding/commands/<comando>.crud` viram comandos próprios do projeto (`crudding add <comando>`). Antes de escrever código repetitivo à mão, rode `crudding commands` para ver se o projeto já tem um: [references/commands.md](references/commands.md).
+
+```sh
+crudding commands
+crudding add worker email_sender queue:emails --json
+crudding remove worker email_sender
+```

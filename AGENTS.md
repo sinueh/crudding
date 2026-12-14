@@ -52,6 +52,7 @@ crudding/
 │   │   ├── template.go          # Comandos "crudding template list|use|export|import" (runTemplate)
 │   │   ├── template_remote.go   # Comandos "crudding template pull|update" (templates vindos de repositórios git)
 │   │   ├── remove_endpoint.go   # Comando "crudding remove endpoint" (runRemoveEndpoint)
+│   │   ├── project_command.go   # "crudding commands" e o despacho de "add/remove <comando>" para as receitas do projeto
 │   │   └── summary.go           # Resumo pós-comando (criado/alterado/editar/rota/próximo/aviso) e saída --json
 │   ├── generator/
 │   │   ├── common/
@@ -74,6 +75,7 @@ crudding/
 │   │   │   └── python/
 │   │   │       └── generate.go   # Opções Python (frameworks, arquiteturas, ORMs)
 │   │   ├── database.go          # Dispatcher de "crudding add db"
+│   │   ├── command.go           # Comandos do projeto (.crudding/commands/<comando>.crud): receita -> common.Patch, registro e remoção
 │   │   ├── generator.go         # Dispatcher central do gerador (motor orientado a manifests)
 │   │   ├── endpoint.go          # Dispatcher de "crudding add endpoint" e "crudding remove endpoint"
 │   │   ├── typed_endpoint.go    # Motor agnóstico de geração de endpoints com campos tipados
@@ -173,6 +175,17 @@ Caminho paralelo ao registry: qualquer projeto vira template, e os templates sã
 6. `crudding template pull <url> [nome] [--ref r] [--path p]` (`custom.Pull`, `internal/generator/custom/remote.go`) roda `git clone --depth 1` do git da máquina numa pasta temporária (sem prompts: `GIT_TERMINAL_PROMPT=0`; `--` antes da URL, URL/ref começando com `-` e o transporte `ext::` recusados), apaga o `.git`, confere que `--path` não escapa do clone (nem via symlink) e instala com `custom.Save`. A origem (`url`, `ref`, `path`, `commit`, `pulled_at`) fica em `~/.crudding/templates/.remotes.json` (`custom.RemotesFile`), fora da pasta do template para não ir para os projetos gerados nem para o `.zip` do `export`. `crudding template update <nome>` (`custom.Update`) clona de novo; se o commit for o mesmo não mexe em nada, senão move o template atual para `.<nome>.old`, roda o `Save` e restaura o antigo se falhar. `custom.List` ignora pastas ocultas, e `custom.Remove` apaga também a origem.
 7. `custom.Init` grava (ou atualiza) o `project.crud` do diretório atual. Num manifesto novo: `name` = nome da pasta, `architecture: "custom"` e `ignore` vazio. Em seguida chama `common.ListStructure`, que aplica o `ignore` e grava `directories` e `files`.
 8. `add db` recusa `architecture: "custom"` (`AddDatabase`). `add/remove endpoint` dependem só do campo `template_endpoint`, como em qualquer projeto.
+9. Em `custom.Plan`, os arquivos sob `.crudding/commands/` (`isCommandAsset`) não perdem o `.tmpl` nem são renderizados: são os templates das receitas dos comandos do projeto. Os registros do campo `commands` são renomeados junto com o projeto (`renameCommandRuns`).
+
+### Comandos do projeto (`crudding commands`, `add <comando>`, `remove <comando>`)
+
+Receitas em `.crudding/commands/<comando>.crud` (`manifest.CommandsDir`), com templates em `.crudding/commands/<comando>/`. Formato e regras para usuários em `.agents/skills/crudding/references/commands.md`.
+
+1. `cli.Run` só tenta uma receita quando `findCommand` não acha um comando embutido (`runProjectCommandArgs`): os embutidos sempre ganham. `add` exige a receita; `remove` também funciona só com o registro no `project.crud`.
+2. `generator.LoadProjectCommand` lê a receita por um `os.Root` (symlinks não saem do projeto), decodifica com `DisallowUnknownFields` e valida `args` (no máximo um do tipo `name`), `files`, `inserts`, `append` e `merge`. `ProjectCommand.Bind` lê posicionais e `<arg>:<valor>`.
+3. `RunProjectCommand` traduz a receita num `common.Patch` (o mesmo formato do `database.crud.tmpl` do `add db`, reaproveitando `fileWithMarker`, `withoutExisting`, `appendMissingLines`, `mergeJSON` e `addRewrite`), aplica com `common.Apply` usando a pasta do comando como `fs.FS` e grava a execução em `Manifest.Commands` (`CommandRun`: arquivos e pastas criados, blocos inseridos em arquivos que já existiam e arquivos alterados por append/merge).
+4. Todo caminho renderizado passa por `renderPath`: relativo, dentro do projeto, fora do `project.crud` e de `.crudding/commands/`. Não relaxe essa verificação: receitas vêm de templates de terceiros.
+5. `RemoveProjectCommand` usa só o `CommandRun`: apaga os arquivos, as pastas vazias e o primeiro bloco igual a cada inserção (`common.RemoveBlock`, via `LineRemoval.Block`, para não apagar linhas comuns como `}` em outros lugares). Blocos alterados e mudanças de append/merge viram avisos, não erros.
 
 ### Campo `template_endpoint` (endpoints personalizados)
 

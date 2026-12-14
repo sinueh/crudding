@@ -15,6 +15,10 @@ import (
 type LineRemoval struct {
 	Path  string   // relativo à raiz do projeto, com "/"
 	Lines []string // linhas a serem removidas (correspondência sem espaços nas pontas)
+	// Block remove só a primeira sequência de linhas consecutivas igual a
+	// Lines, em vez de toda linha igual a alguma delas (seguro para blocos
+	// com linhas comuns como "}" ou vazias).
+	Block bool
 }
 
 // RemovalPlan descreve os arquivos, diretórios e linhas a serem removidos de
@@ -51,7 +55,13 @@ func Remove(root string, plan RemovalPlan) (result RemoveResult, err error) {
 			originals[removal.Path] = current
 			editOrder = append(editOrder, removal.Path)
 		}
-		newContent, modified := removeLines(current, removal.Lines)
+		var newContent []byte
+		var modified bool
+		if removal.Block {
+			newContent, modified = RemoveBlock(current, removal.Lines)
+		} else {
+			newContent, modified = removeLines(current, removal.Lines)
+		}
 		if modified {
 			edited[removal.Path] = newContent
 		}
@@ -103,6 +113,29 @@ func Remove(root string, plan RemovalPlan) (result RemoveResult, err error) {
 	}
 
 	return result, nil
+}
+
+// RemoveBlock tira de content a primeira sequência de linhas consecutivas
+// igual a block (comparando sem espaços nas pontas) e diz se achou.
+func RemoveBlock(content []byte, block []string) ([]byte, bool) {
+	if len(block) == 0 {
+		return content, false
+	}
+	lines := strings.Split(string(content), "\n")
+	for start := 0; start+len(block) <= len(lines); start++ {
+		matches := true
+		for offset, line := range block {
+			if strings.TrimSpace(lines[start+offset]) != strings.TrimSpace(line) {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			lines = slices.Delete(lines, start, start+len(block))
+			return []byte(strings.Join(lines, "\n")), true
+		}
+	}
+	return content, false
 }
 
 func removeLines(content []byte, toRemove []string) ([]byte, bool) {

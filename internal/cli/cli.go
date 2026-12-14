@@ -6,6 +6,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/sinueh/crudding/internal/generator"
 )
 
 // errCancelled sinaliza que o usuário saiu do menu; não é tratado como falha.
@@ -116,6 +118,11 @@ var commands = []Command{
 		Run:     runAddSkill,
 	},
 	{
+		Args:    "commands",
+		Summary: "lista os comandos próprios do projeto atual (" + generator.CommandsDir + "/<comando>" + generator.CommandExt + "), usados com crudding add/remove <comando>",
+		Run:     runCommands,
+	},
+	{
 		Args:    "remove endpoint",
 		Summary: "remove um endpoint CRUD do projeto atual (lê o project.crud)",
 		Run:     runRemoveEndpoint,
@@ -151,6 +158,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	cmd, cmdArgs, ok := findCommand(args)
 	if !ok {
+		if handled, code := runProjectCommandArgs(args, stdout, stderr); handled {
+			return code
+		}
 		fmt.Fprintf(stderr, "comando desconhecido: %s\n\n%s", input, Usage())
 		return 2
 	}
