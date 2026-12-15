@@ -56,7 +56,12 @@ func Plan(templates fs.FS, m manifest.Manifest, projectName string, data ...any)
 	sources := map[string]string{} // saída -> origem, para achar colisões
 	for index, mapping := range mappings {
 		source := mapping.From
-		output := strings.TrimSuffix(rename.Replace(mapping.To), ".tmpl")
+		output := rename.Replace(mapping.To)
+		// Os templates dos comandos do projeto continuam templates no projeto novo.
+		commandAsset := isCommandAsset(output)
+		if !commandAsset {
+			output = strings.TrimSuffix(output, ".tmpl")
+		}
 		if err := checkPaths(source, output); err != nil {
 			return common.Plan{}, fmt.Errorf("files: %w", err)
 		}
@@ -79,7 +84,7 @@ func Plan(templates fs.FS, m manifest.Manifest, projectName string, data ...any)
 		if err != nil {
 			return common.Plan{}, fmt.Errorf("files: %w", err)
 		}
-		if len(data) > 0 && data[0] != nil && strings.HasSuffix(source, ".tmpl") && !isBinary(content) {
+		if len(data) > 0 && data[0] != nil && !commandAsset && strings.HasSuffix(source, ".tmpl") && !isBinary(content) {
 			tmpl, err := template.New(source).Option("missingkey=error").Parse(string(content))
 			if err != nil {
 				return common.Plan{}, fmt.Errorf("interpretar template %s: %w", source, err)
@@ -108,6 +113,7 @@ func Plan(templates fs.FS, m manifest.Manifest, projectName string, data ...any)
 	// Caminhos do campo template_endpoint podem conter o nome do projeto (ex.: src/<pacote>).
 	generated.TemplateEndpoint.Files = stripTmplAll(renameAll(rename, m.TemplateEndpoint.Files))
 	generated.TemplateEndpoint.Register = stripTmplAll(renameAll(rename, m.TemplateEndpoint.Register))
+	generated.Commands = renameCommandRuns(rename, m.Commands)
 
 	return common.Plan{
 		Manifest: &generated,
@@ -137,6 +143,37 @@ func renameAll(rename nameReplacer, paths []string) []string {
 		renamed[index] = rename.Replace(rel)
 	}
 	return renamed
+}
+
+// renameCommandRuns aplica a troca de nome aos registros de comandos do
+// projeto (caminhos e linhas inseridas), que no projeto novo foram renomeados
+// junto com o resto dos arquivos.
+func renameCommandRuns(rename nameReplacer, runs []manifest.CommandRun) []manifest.CommandRun {
+	if runs == nil {
+		return nil
+	}
+	renamed := make([]manifest.CommandRun, len(runs))
+	for index, run := range runs {
+		run.Files = stripTmplAll(renameAll(rename, run.Files))
+		run.Directories = renameAll(rename, run.Directories)
+		run.Edited = stripTmplAll(renameAll(rename, run.Edited))
+		inserts := make([]manifest.InsertedLines, len(run.Inserts))
+		for i, insert := range run.Inserts {
+			inserts[i] = manifest.InsertedLines{Path: stripTmplAll([]string{rename.Replace(insert.Path)})[0], Lines: renameAll(rename, insert.Lines)}
+		}
+		if run.Inserts == nil {
+			inserts = nil
+		}
+		run.Inserts = inserts
+		renamed[index] = run
+	}
+	return renamed
+}
+
+// isCommandAsset diz se rel está na pasta dos comandos do projeto
+// (.crudding/commands), copiada sem tirar o .tmpl nem renderizar.
+func isCommandAsset(rel string) bool {
+	return strings.HasPrefix(rel, manifest.CommandsDir+"/")
 }
 
 func stripTmplAll(paths []string) []string {

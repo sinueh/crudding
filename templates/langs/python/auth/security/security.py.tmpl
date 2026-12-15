@@ -2,13 +2,16 @@ import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
-import jwt
-from passlib.context import CryptContext
 
-pwd_context = CryptContext(
-    schemes=["{{if eq .Hasher "argon2id"}}argon2{{else}}bcrypt{{end}}"],
-    deprecated="auto",
-)
+import jwt
+{{- if eq .Hasher "argon2id" }}
+from argon2 import PasswordHasher
+from argon2.exceptions import Argon2Error
+
+_hasher = PasswordHasher()
+{{- else }}
+import bcrypt
+{{- end }}
 
 JWT_SECRET = os.getenv("JWT_SECRET", "default-insecure-jwt-secret-minimum-32-bytes")
 JWT_ALGORITHM = "HS256"
@@ -17,11 +20,27 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+{{- if eq .Hasher "argon2id" }}
+    return _hasher.hash(password)
+{{- else }}
+    # bcrypt considera só os primeiros 72 bytes da senha.
+    return bcrypt.hashpw(password.encode("utf-8")[:72], bcrypt.gensalt()).decode("utf-8")
+{{- end }}
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return pwd_context.verify(plain_password, hashed_password)
+    """Compara em tempo constante; hash inválido conta como senha errada."""
+{{- if eq .Hasher "argon2id" }}
+    try:
+        return _hasher.verify(hashed_password, plain_password)
+    except (Argon2Error, ValueError):
+        return False
+{{- else }}
+    try:
+        return bcrypt.checkpw(plain_password.encode("utf-8")[:72], hashed_password.encode("utf-8"))
+    except ValueError:
+        return False
+{{- end }}
 
 
 def create_access_token(user_id: str, email: str, role: str) -> Tuple[str, int]:

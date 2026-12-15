@@ -1,32 +1,50 @@
-# Campos Tipados (`crudding add endpoint <nome> [campo:tipo[?] ...]`)
+# Campos tipados (`crudding add endpoint <nome> campo:tipo[?] ...`)
 
-Passe pares `nome:tipo` após o nome do endpoint (`?` no fim torna o campo opcional/`NULL`) para gerar o scaffold CRUD tipado da tabela (suportado em Python e Go; sem campos copia o endpoint de exemplo).
+Disponível em Go e Python. Cada `nome:tipo` vira coluna, campo do model, campo dos DTOs de criação e atualização, validação e entrada no teste gerado.
 
-> **Importante:** O scaffold tipado gera apenas operações CRUD básicas por linha (`CREATE`, `READ`, `UPDATE`, `DELETE`). Sempre decomponha relações 1:N / N:N em tabelas de itens com `ref` (ex.: `cart_item`, `order_item`) e implemente as regras de negócio, cálculos, JOINs e transações nos arquivos de `service`/`handler` após rodar o CLI.
+## Tipos
+
+| Tipo | SQL (postgres / mysql) | Observação |
+| :--- | :--- | :--- |
+| `str` | `VARCHAR(255)` | validado com tamanho máximo 255 |
+| `text` | `TEXT` | |
+| `int` | `INTEGER` / `INT` | |
+| `float` | `DOUBLE PRECISION` / `DOUBLE` | |
+| `decimal` | `NUMERIC(12, 2)` / `DECIMAL(12, 2)` | use para dinheiro |
+| `bool` | `BOOLEAN` | |
+| `date` | `DATE` | formato `AAAA-MM-DD` |
+| `datetime` | `TIMESTAMPTZ` / `DATETIME(6)` | ISO-8601 |
+| `uuid` | `UUID` / `CHAR(36)` | |
+| `ref` | `BIGINT` + `FOREIGN KEY` | `store:ref` → coluna `store_id` → `store.id` |
+
+`?` no fim (`image_url:str?`) torna o campo opcional (`NULL`). A coluna `id` é gerada sozinha; não declare `id`. Não há timestamps automáticos: declare `created_at:datetime` se precisar.
+
+## Nomes
+
+- `snake_case`, começando por letra.
+- Palavras reservadas da linguagem são recusadas, tanto no nome do endpoint quanto nos campos.
+- `template` é reservado para o endpoint de exemplo.
+
+## Ordem e relações
+
+O endpoint citado em `ref` precisa já existir ou vir no mesmo lote. Num lote (endpoints separados por `--`), a CLI cria primeiro os referenciados, e a numeração das migrações segue essa ordem, então as chaves estrangeiras sempre apontam para tabelas que já existem:
 
 ```sh
-# Encadeie múltiplos endpoints (e remova o exemplo template) em um único comando shell:
-crudding remove endpoint template && \
-  crudding add endpoint store name:str && \
-  crudding add endpoint product store:ref name:str price:decimal stock:int image_url:str? && \
-  crudding add endpoint cart customer:str && \
-  crudding add endpoint cart_item cart:ref product:ref quantity:int
+crudding add endpoint \
+  cart_item cart:ref product:ref quantity:int -- \
+  cart customer:str -- \
+  product store:ref name:str price:decimal -- \
+  store name:str
+# cria cart, store, product e cart_item, nessa ordem
 ```
 
-## Tipos suportados
-- `str`: texto curto (`VARCHAR(255)`, `max_length=255`).
-- `text`: texto longo (`TEXT`).
-- `int`: inteiro (`INTEGER`/`INT`).
-- `float`: ponto flutuante (`DOUBLE PRECISION`/`DOUBLE`).
-- `decimal`: valor monetário/preciso (`NUMERIC(12, 2)`/`DECIMAL(12, 2)`).
-- `bool`: booleano (`BOOLEAN`).
-- `date`: data `AAAA-MM-DD` (`DATE`).
-- `datetime`: data e hora ISO-8601 (`TIMESTAMPTZ`/`DATETIME(6)`).
-- `uuid`: identificador UUID (`UUID`/`CHAR(36)`).
-- `ref`: chave estrangeira para `<nome>.id`, gravada na coluna `<nome>_id` (`BIGINT` + `FOREIGN KEY`).
+O lote é atômico: se um endpoint falhar (nome repetido, tipo inválido, `ref` inexistente ou circular), nenhum é criado e o projeto fica como estava.
 
-## Regras e restrições
-- **Ordem de criação para `ref`**: o endpoint referenciado precisa existir com campos tipados antes de ser referenciado (ex.: crie `cart` e `product` antes de `cart_item`).
-- **Remoção**: `crudding remove endpoint <nome>` recusa remover um endpoint referenciado por outro `ref` (remova o dependente antes) e preserva os arquivos em `migrations/`. Você pode rodar `crudding remove endpoint template` para limpar o endpoint de exemplo da estrutura do projeto (mantendo o molde em `.crudding/template/*`).
-- **Nomes proibidos em `add endpoint`**: `id` (gerado automaticamente), nomes fora de `snake_case`, palavras reservadas da linguagem e o nome do `template_endpoint` (`template`).
-- **Armazenamento e migrações**: usa `postgres` ou `mysql` quando configurado no projeto (gerando `migrations/NNNNNN_create_<nome>.up.sql` e `.down.sql`); sem banco SQL configurado, gera armazenamento em memória. As migrações são montadas em `/docker-entrypoint-initdb.d` no `docker-compose.yml` e podem ser aplicadas a qualquer momento pelo código gerado (`MigratePostgres`/`MigrateMySQL` em Go ao subir a API, `python -m src.app.config.config` ou `python -m src.config.config` em Python, e `runMigrations()` em `src/database.{js,ts}` no Node).
+Com autenticação configurada, `user:ref` aponta para a tabela de usuários do `add auth`, e `--owner` já adiciona esse campo.
+
+## Armazenamento e migrações
+
+- Com `postgres` ou `mysql` no projeto, gera `migrations/NNNNNN_create_<nome>.up.sql` e `.down.sql` e acesso via SQL. Sem banco SQL, gera armazenamento em memória.
+- Cada migração roda uma vez (tabela `schema_migrations`). Para alterar uma tabela depois, crie uma migração nova em vez de editar a antiga.
+- `remove endpoint` mantém as migrações, porque podem já ter sido aplicadas.
+- Os campos não ficam no `project.crud`. Depois da criação, mudanças de campo são feitas à mão no model, nos DTOs e numa migração nova.

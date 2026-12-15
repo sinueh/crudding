@@ -29,7 +29,9 @@ func ConnectPostgres(cfg PostgresConfig) (*sql.DB, error) {
 	return db, nil
 }
 
-// MigratePostgres aplica os arquivos *.up.sql da pasta dir em ordem alfabética.
+// MigratePostgres aplica, em ordem alfabética, os arquivos *.up.sql da pasta dir
+// que ainda não estão na tabela schema_migrations e registra cada um ao
+// terminar: uma migração nunca roda duas vezes, mesmo sem IF NOT EXISTS.
 func MigratePostgres(db *sql.DB, dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -45,19 +47,37 @@ func MigratePostgres(db *sql.DB, dir string) error {
 		}
 	}
 	slices.Sort(files)
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(255) PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`); err != nil {
+		return fmt.Errorf("criar tabela schema_migrations: %w", err)
+	}
 	for _, name := range files {
+		var applied int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, name).Scan(&applied); err != nil {
+			return fmt.Errorf("consultar migração %s: %w", name, err)
+		}
+		if applied > 0 {
+			continue
+		}
 		content, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return fmt.Errorf("ler migração %s: %w", name, err)
 		}
-		for _, stmt := range strings.Split(string(content), ";") {
-			if stmt = strings.TrimSpace(stmt); stmt != "" {
-				if _, err := db.Exec(stmt); err != nil {
-					return fmt.Errorf("aplicar migração %s: %w", name, err)
-				}
-			}
+		tx, err := db.Begin()
+		if err != nil {
+			return fmt.Errorf("iniciar migração %s: %w", name, err)
+		}
+		// lib/pq executa vários comandos numa chamada sem parâmetros.
+		if _, err := tx.Exec(string(content)); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("aplicar migração %s: %w", name, err)
+		}
+		if _, err := tx.Exec(`INSERT INTO schema_migrations (version) VALUES ($1)`, name); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("registrar migração %s: %w", name, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("confirmar migração %s: %w", name, err)
 		}
 	}
 	return nil
 }
-

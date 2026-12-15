@@ -6,6 +6,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/sinueh/crudding/internal/generator"
 )
 
 // errCancelled sinaliza que o usuário saiu do menu; não é tratado como falha.
@@ -61,8 +63,18 @@ var commands = []Command{
 		Run:     runTemplateImport,
 	},
 	{
+		Args:    "template pull",
+		Summary: "baixa um template de um repositório git e guarda a origem (crudding template pull <url> [nome] [--ref r] [--path p])",
+		Run:     runTemplatePull,
+	},
+	{
+		Args:    "template update",
+		Summary: "atualiza um template baixado por pull a partir do mesmo remoto (crudding template update <template>)",
+		Run:     runTemplateUpdate,
+	},
+	{
 		Args:    "template",
-		Summary: "mostra os comandos de template (list, use, export, import)",
+		Summary: "mostra os comandos de template (list, use, export, import, pull, update)",
 		Run:     runTemplate,
 	},
 	{
@@ -106,6 +118,11 @@ var commands = []Command{
 		Run:     runAddSkill,
 	},
 	{
+		Args:    "commands",
+		Summary: "lista os comandos próprios do projeto atual (" + generator.CommandsDir + "/<comando>" + generator.CommandExt + "), usados com crudding add/remove <comando>",
+		Run:     runCommands,
+	},
+	{
 		Args:    "remove endpoint",
 		Summary: "remove um endpoint CRUD do projeto atual (lê o project.crud)",
 		Run:     runRemoveEndpoint,
@@ -141,6 +158,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	cmd, cmdArgs, ok := findCommand(args)
 	if !ok {
+		if handled, code := runProjectCommandArgs(args, stdout, stderr); handled {
+			return code
+		}
 		fmt.Fprintf(stderr, "comando desconhecido: %s\n\n%s", input, Usage())
 		return 2
 	}

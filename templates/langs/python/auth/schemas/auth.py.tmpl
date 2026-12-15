@@ -1,16 +1,17 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel
 
 
+# Email e senha são validados em services/auth.py (igual em todo framework);
+# o papel nunca vem do cadastro.
 class RegisterRequest(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=8)
-    role: Optional[str] = "user"
+    email: str
+    password: str
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: str
     password: str
 
 

@@ -3,14 +3,14 @@ package test
 import (
 	"archive/zip"
 	"bytes"
-	"net/http"
-	"net/http/httptest"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sinueh/crudding"
 	"github.com/sinueh/crudding/internal/cli"
 	"github.com/sinueh/crudding/internal/manifest"
 	"github.com/sinueh/crudding/internal/project"
@@ -1090,57 +1090,49 @@ func TestCLIAddSkill(t *testing.T) {
 		t.Fatalf("Run(add skill extra) = %d, stderr = %q", code, stderr.String())
 	}
 
-	// Instalação inicial e sobrescrita a partir do AGENTS.md remoto simulado
-	payload := "---\nname: crudding\n---\n# AGENTS.md\nInstruções v1\n"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(payload))
-	}))
-	defer srv.Close()
-
-	t.Setenv("CRUDDING_SKILL_URL", srv.URL)
-
+	// Instala SKILL.md e references/ embutidos no binário, iguais aos do repositório.
 	stdout.Reset()
 	stderr.Reset()
 	if code := cli.Run([]string{"add", "skill"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Run(add skill) = %d, stderr = %q", code, stderr.String())
 	}
-	skillFile := filepath.Join(tmp, ".agents", "skills", "crudding", "SKILL.md")
-	got, err := os.ReadFile(skillFile)
-	if err != nil {
-		t.Fatalf("ler %s: %v", skillFile, err)
+	skillDir := filepath.Join(tmp, ".agents", "skills", "crudding")
+	for _, rel := range []string{"SKILL.md", "references/fields.md", "references/templates.md"} {
+		got, err := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("ler %s instalado: %v", rel, err)
+		}
+		want, err := fs.ReadFile(crudding.Skill, ".agents/skills/crudding/"+rel)
+		if err != nil {
+			t.Fatalf("ler %s embutido: %v", rel, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s instalado difere do embutido", rel)
+		}
 	}
-	if string(got) != payload {
-		t.Fatalf("conteúdo de SKILL.md = %q, want %q", string(got), payload)
-	}
-	if !strings.Contains(stdout.String(), skillFile) {
-		t.Fatalf("stdout = %q, want contendo %q", stdout.String(), skillFile)
+	if !strings.Contains(stdout.String(), skillDir) {
+		t.Fatalf("stdout = %q, want contendo %q", stdout.String(), skillDir)
 	}
 
-	// Segunda execução deve sobrescrever o SKILL.md existente
-	payload = "---\nname: crudding\n---\n# AGENTS.md\nInstruções v2 atualizadas\n"
+	// A skill é só o guia de uso: nada da arquitetura interna do crudding.
+	skill, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(skill), "---\nname: crudding\n") || strings.Contains(string(skill), "common.Patch") {
+		t.Fatalf("SKILL.md instalado não é o guia de uso:\n%s", skill)
+	}
+
+	// Segunda execução sobrescreve uma skill editada à mão.
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("antiga"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	stdout.Reset()
 	stderr.Reset()
 	if code := cli.Run([]string{"add", "skill"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Run(add skill overwrite) = %d, stderr = %q", code, stderr.String())
 	}
-	got, err = os.ReadFile(skillFile)
-	if err != nil {
-		t.Fatalf("ler %s após sobrescrita: %v", skillFile, err)
-	}
-	if string(got) != payload {
-		t.Fatalf("conteúdo de SKILL.md após sobrescrita = %q, want %q", string(got), payload)
-	}
-
-	// Erro HTTP (status != 200)
-	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer errSrv.Close()
-	t.Setenv("CRUDDING_SKILL_URL", errSrv.URL)
-
-	stdout.Reset()
-	stderr.Reset()
-	if code := cli.Run([]string{"add", "skill"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "status HTTP 404") {
-		t.Fatalf("Run(add skill 404) = %d, stderr = %q", code, stderr.String())
+	if got, _ := os.ReadFile(filepath.Join(skillDir, "SKILL.md")); !bytes.Equal(got, skill) {
+		t.Fatalf("SKILL.md não foi sobrescrito: %q", got)
 	}
 }

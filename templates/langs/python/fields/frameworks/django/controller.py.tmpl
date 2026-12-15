@@ -21,11 +21,14 @@ def _not_found(item_id: int) -> JsonResponse:
 
 @csrf_exempt
 def list_or_create(request):
+{{- if .Endpoint.OwnerAware }}
+    owner = request.current_user["user_id"]
+{{- end }}
     try:
         if request.method == "GET":
-            return JsonResponse(service.list_all(), safe=False)
+            return JsonResponse(service.list_all({{ template "pa1" . }}), safe=False)
         if request.method == "POST":
-            return JsonResponse(service.create(_payload(request)), status=201)
+            return JsonResponse(service.create({{ template "pa" . }}_payload(request)), status=201)
         return HttpResponse(status=405)
     except ValidationError as exc:
         return JsonResponse({"detail": json.loads(exc.json(include_url=False))}, status=422)
@@ -35,15 +38,18 @@ def list_or_create(request):
 
 @csrf_exempt
 def detail(request, item_id: int):
+{{- if .Endpoint.OwnerAware }}
+    owner = request.current_user["user_id"]
+{{- end }}
     try:
         if request.method == "GET":
-            item = service.get(item_id)
+            item = service.get({{ template "pa" . }}item_id)
             return JsonResponse(item) if item is not None else _not_found(item_id)
         if request.method == "PATCH":
-            item = service.update(item_id, _payload(request))
+            item = service.update({{ template "pa" . }}item_id, _payload(request))
             return JsonResponse(item) if item is not None else _not_found(item_id)
         if request.method == "DELETE":
-            return HttpResponse(status=204) if service.delete(item_id) else _not_found(item_id)
+            return HttpResponse(status=204) if service.delete({{ template "pa" . }}item_id) else _not_found(item_id)
         return HttpResponse(status=405)
     except ValidationError as exc:
         return JsonResponse({"detail": json.loads(exc.json(include_url=False))}, status=422)

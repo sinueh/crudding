@@ -16,20 +16,20 @@ func New{{.Class}}Service(repo ports.{{.Class}}Repository) ports.{{.Class}}Servi
 	return &{{.VarName}}Service{repo: repo}
 }
 
-func (s *{{.VarName}}Service) Create(req domain.Create{{.Class}}Request) (domain.{{.Class}}Response, error) {
+func (s *{{.VarName}}Service) Create({{ template "op" . }}req domain.Create{{.Class}}Request) (domain.{{.Class}}Response, error) {
 	item := domain.{{.Class}}{
 {{- range .Fields }}
-		{{.Name}}: {{ if .Nullable }}req.{{.Name}}{{ else }}*req.{{.Name}}{{ end }},
+		{{.Name}}: {{ if .IsOwner }}owner{{ else if .Nullable }}req.{{.Name}}{{ else }}*req.{{.Name}}{{ end }},
 {{- end }}
 	}
 	if err := s.repo.Create(&item); err != nil {
 		return domain.{{.Class}}Response{}, err
 	}
-	return s.GetByID(item.ID)
+	return s.GetByID({{ template "oa" . }}item.ID)
 }
 
-func (s *{{.VarName}}Service) List() ([]domain.{{.Class}}Response, error) {
-	items, err := s.repo.FindAll()
+func (s *{{.VarName}}Service) List({{ template "op1" . }}) ([]domain.{{.Class}}Response, error) {
+	items, err := s.repo.FindAll({{ template "oa1" . }})
 	if err != nil {
 		return nil, err
 	}
@@ -40,16 +40,16 @@ func (s *{{.VarName}}Service) List() ([]domain.{{.Class}}Response, error) {
 	return res, nil
 }
 
-func (s *{{.VarName}}Service) GetByID(id uint) (domain.{{.Class}}Response, error) {
-	item, err := s.repo.FindByID(id)
+func (s *{{.VarName}}Service) GetByID({{ template "op" . }}id uint) (domain.{{.Class}}Response, error) {
+	item, err := s.repo.FindByID({{ template "oa" . }}id)
 	if err != nil {
 		return domain.{{.Class}}Response{}, err
 	}
 	return s.response(*item), nil
 }
 
-func (s *{{.VarName}}Service) Update(id uint, req domain.Update{{.Class}}Request) (domain.{{.Class}}Response, error) {
-	item, err := s.repo.FindByID(id)
+func (s *{{.VarName}}Service) Update({{ template "op" . }}id uint, req domain.Update{{.Class}}Request) (domain.{{.Class}}Response, error) {
+	item, err := s.repo.FindByID({{ template "oa" . }}id)
 	if err != nil {
 		return domain.{{.Class}}Response{}, err
 	}
@@ -57,11 +57,11 @@ func (s *{{.VarName}}Service) Update(id uint, req domain.Update{{.Class}}Request
 	if err := s.repo.Update(item); err != nil {
 		return domain.{{.Class}}Response{}, err
 	}
-	return s.GetByID(id)
+	return s.GetByID({{ template "oa" . }}id)
 }
 
-func (s *{{.VarName}}Service) Delete(id uint) error {
-	return s.repo.Delete(id)
+func (s *{{.VarName}}Service) Delete({{ template "op" . }}id uint) error {
+	return s.repo.Delete({{ template "oa" . }}id)
 }
 
 func (s *{{.VarName}}Service) response(item domain.{{.Class}}) domain.{{.Class}}Response {
@@ -87,11 +87,11 @@ import (
 {{ template "go-errors" . }}
 
 type {{ template "svcname" . }} interface {
-	Create(req {{$tq}}Create{{.Class}}Request) ({{$tq}}{{.Class}}Response, error)
-	List() ([]{{$tq}}{{.Class}}Response, error)
-	GetByID(id uint) ({{$tq}}{{.Class}}Response, error)
-	Update(id uint, req {{$tq}}Update{{.Class}}Request) ({{$tq}}{{.Class}}Response, error)
-	Delete(id uint) error
+	Create({{ template "op" . }}req {{$tq}}Create{{.Class}}Request) ({{$tq}}{{.Class}}Response, error)
+	List({{ template "op1" . }}) ([]{{$tq}}{{.Class}}Response, error)
+	GetByID({{ template "op" . }}id uint) ({{$tq}}{{.Class}}Response, error)
+	Update({{ template "op" . }}id uint, req {{$tq}}Update{{.Class}}Request) ({{$tq}}{{.Class}}Response, error)
+	Delete({{ template "op" . }}id uint) error
 }
 
 type {{.VarName}}Service struct {
@@ -102,21 +102,21 @@ func New{{if not (eq .Architecture "modular")}}{{.Class}}{{end}}Service(dbs ...*
 {{- template "go-store-new" (dict "D" . "Recv" (printf "%sService" .VarName) "M" (printf "%s%s" $mq .Class)) }}
 }
 
-func (s *{{.VarName}}Service) Create(req {{$tq}}Create{{.Class}}Request) ({{$tq}}{{.Class}}Response, error) {
+func (s *{{.VarName}}Service) Create({{ template "op" . }}req {{$tq}}Create{{.Class}}Request) ({{$tq}}{{.Class}}Response, error) {
 	item := {{$mq}}{{.Class}}{
 {{- range .Fields }}
-		{{.Name}}: {{ if .Nullable }}req.{{.Name}}{{ else }}*req.{{.Name}}{{ end }},
+		{{.Name}}: {{ if .IsOwner }}owner{{ else if .Nullable }}req.{{.Name}}{{ else }}*req.{{.Name}}{{ end }},
 {{- end }}
 	}
 	if err := s.insert(&item); err != nil {
 		return {{$tq}}{{.Class}}Response{}, err
 	}
 	// Relê o registro para devolver os valores como o banco gravou (ex.: decimais).
-	return s.GetByID(item.ID)
+	return s.GetByID({{ template "oa" . }}item.ID)
 }
 
-func (s *{{.VarName}}Service) List() ([]{{$tq}}{{.Class}}Response, error) {
-	items, err := s.findAll()
+func (s *{{.VarName}}Service) List({{ template "op1" . }}) ([]{{$tq}}{{.Class}}Response, error) {
+	items, err := s.findAll({{ template "oa1" . }})
 	if err != nil {
 		return nil, err
 	}
@@ -127,16 +127,16 @@ func (s *{{.VarName}}Service) List() ([]{{$tq}}{{.Class}}Response, error) {
 	return res, nil
 }
 
-func (s *{{.VarName}}Service) GetByID(id uint) ({{$tq}}{{.Class}}Response, error) {
-	item, err := s.find(id)
+func (s *{{.VarName}}Service) GetByID({{ template "op" . }}id uint) ({{$tq}}{{.Class}}Response, error) {
+	item, err := s.find({{ template "oa" . }}id)
 	if err != nil {
 		return {{$tq}}{{.Class}}Response{}, err
 	}
 	return s.response(*item), nil
 }
 
-func (s *{{.VarName}}Service) Update(id uint, req {{$tq}}Update{{.Class}}Request) ({{$tq}}{{.Class}}Response, error) {
-	item, err := s.find(id)
+func (s *{{.VarName}}Service) Update({{ template "op" . }}id uint, req {{$tq}}Update{{.Class}}Request) ({{$tq}}{{.Class}}Response, error) {
+	item, err := s.find({{ template "oa" . }}id)
 	if err != nil {
 		return {{$tq}}{{.Class}}Response{}, err
 	}
@@ -144,11 +144,11 @@ func (s *{{.VarName}}Service) Update(id uint, req {{$tq}}Update{{.Class}}Request
 	if err := s.save(item); err != nil {
 		return {{$tq}}{{.Class}}Response{}, err
 	}
-	return s.GetByID(id)
+	return s.GetByID({{ template "oa" . }}id)
 }
 
-func (s *{{.VarName}}Service) Delete(id uint) error {
-	return s.remove(id)
+func (s *{{.VarName}}Service) Delete({{ template "op" . }}id uint) error {
+	return s.remove({{ template "oa" . }}id)
 }
 
 func (s *{{.VarName}}Service) response(item {{$mq}}{{.Class}}) {{$tq}}{{.Class}}Response {

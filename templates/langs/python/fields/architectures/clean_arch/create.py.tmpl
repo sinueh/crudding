@@ -5,6 +5,9 @@ class Create{{.Class}}:
     def __init__(self, repository):
         self.repository = repository
 
-    def execute(self, data: dict) -> {{.Class}}:
+    def execute(self, {{ template "pp" . }}data: dict) -> {{.Class}}:
         valid = {{.Class}}In.model_validate(data).model_dump()
+{{- if .Endpoint.OwnerAware }}
+        valid["{{.Endpoint.OwnerColumn}}"] = owner
+{{- end }}
         return self.repository.save({{.Class}}(**valid))

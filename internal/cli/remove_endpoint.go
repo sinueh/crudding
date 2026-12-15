@@ -118,20 +118,25 @@ func runRemoveEndpoint(args []string, stdout, _ io.Writer) error {
 	if m.HasEndpoint(name) {
 		routes = endpointRoutes(root, m.TemplateEndpoint.Register, name)
 	}
-	typed := len(m.EndpointFields[name]) > 0
+	typed := len(generator.EndpointMigrations(root, name)) > 0
 	result, err := generator.RemoveTypedEndpoint(root, m, name, crudding.Templates)
 	if err != nil {
 		return err
 	}
 	report := endpointSummary("remove endpoint", root, m, nil, result.Removed, result.Modified, routes)
+	if typed {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("as migrações de %s em migrations/ foram mantidas (não dá para saber se já foram aplicadas); apague-as ou crie uma migração de DROP TABLE", name))
+	}
 	if !asJSON {
 		fmt.Fprintf(stdout, "\nEndpoint %s removido.\n", name)
 	}
 	if err := report.write(stdout, asJSON); err != nil {
 		return err
 	}
-	if !asJSON && typed {
-		fmt.Fprintf(stdout, "  aviso      as migrações de %s em migrations/ foram mantidas (não dá para saber se já foram aplicadas); apague-as ou crie uma migração de DROP TABLE\n", name)
+	if !asJSON {
+		for _, warning := range report.Warnings {
+			fmt.Fprintf(stdout, "  aviso      %s\n", warning)
+		}
 	}
 	return nil
 }

@@ -1,5 +1,5 @@
-{{- if eq .Framework "fastapi" }}
 pytest>=8.0
+{{- if eq .Framework "fastapi" }}
 httpx>=0.27
 {{- else }}
 pydantic>=2.0

@@ -5,5 +5,5 @@ class List{{.Class}}:
     def __init__(self, repository):
         self.repository = repository
 
-    def execute(self) -> list[{{.Class}}]:
-        return self.repository.find_all()
+    def execute(self{{ template "spp1" . }}) -> list[{{.Class}}]:
+        return self.repository.find_all({{ template "pa1" . }})

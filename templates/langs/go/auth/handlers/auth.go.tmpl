@@ -1,9 +1,17 @@
 package handlers
 
 import (
+{{- if .HasRefresh }}
+	"crypto/sha256"
+	"encoding/hex"
+{{- end }}
 	"database/sql"
+{{- if or (eq .Framework "chi") (eq .Framework "raw") }}
 	"encoding/json"
+{{- end }}
+{{- if not (eq .Framework "fiber") }}
 	"net/http"
+{{- end }}
 	"strings"
 	"sync"
 	"time"
@@ -24,8 +32,22 @@ type AuthHandler struct {
 	middleware *middlewares.AuthMiddleware
 	db         *sql.DB
 	usersMu    sync.RWMutex
-	users      map[string]*models.User // in-memory fallback
+	users      map[string]*models.User // sem banco: usuários em memória
+{{- if .HasRefresh }}
+	refresh    map[string]refreshEntry // sem banco: hash do refresh token -> dono e validade
+{{- end }}
 }
+{{- if .HasRefresh }}
+
+type refreshEntry struct {
+	userID    string
+	expiresAt time.Time
+}
+{{- end }}
+
+// defaultRole é o papel de quem se cadastra pelo /auth/register. Outros papéis
+// (ex.: admin) são atribuídos direto no banco, nunca pelo próprio usuário.
+const defaultRole = "user"
 
 func NewAuthHandler(tokens *security.TokenService, middleware *middlewares.AuthMiddleware, dbs ...*sql.DB) *AuthHandler {
 	var db *sql.DB
@@ -37,18 +59,19 @@ func NewAuthHandler(tokens *security.TokenService, middleware *middlewares.AuthM
 		middleware: middleware,
 		db:         db,
 		users:      make(map[string]*models.User),
+{{- if .HasRefresh }}
+		refresh:    make(map[string]refreshEntry),
+{{- end }}
 	}
 }
 
 func (h *AuthHandler) saveUser(u *models.User) error {
 	if h.db != nil {
 		_, err := h.db.Exec(
-			"INSERT INTO users (id, email, password_hash, role, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)",
+			"INSERT INTO users (id, email, password_hash, role, created_at, updated_at) VALUES ({{if eq .Database "mysql"}}?, ?, ?, ?, ?, ?{{else}}$1, $2, $3, $4, $5, $6{{end}})",
 			u.ID, u.Email, u.PasswordHash, u.Role, u.CreatedAt, u.UpdatedAt,
 		)
-		if err == nil {
-			return nil
-		}
+		return err
 	}
 	h.usersMu.Lock()
 	defer h.usersMu.Unlock()
@@ -56,9 +79,75 @@ func (h *AuthHandler) saveUser(u *models.User) error {
 	return nil
 }
 
+// issueTokens gera o access token{{if .HasRefresh}} e um refresh token novo, guardado só como hash{{end}}.
+func (h *AuthHandler) issueTokens(user *models.User) (schemas.AuthResponse, error) {
+	token, exp, err := h.tokens.GenerateAccessToken(user.ID, user.Email, user.Role)
+	if err != nil {
+		return schemas.AuthResponse{}, err
+	}
+	res := schemas.AuthResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: exp}
+{{- if .HasRefresh }}
+	refreshToken, err := h.tokens.GenerateRefreshToken()
+	if err != nil {
+		return schemas.AuthResponse{}, err
+	}
+	expiresAt := time.Now().UTC().Add(h.tokens.RefreshExpiry())
+	if h.db != nil {
+		if _, err := h.db.Exec(
+			"INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES ({{if eq .Database "mysql"}}?{{else}}$1{{end}}, {{if eq .Database "mysql"}}?{{else}}$2{{end}}, {{if eq .Database "mysql"}}?{{else}}$3{{end}}, {{if eq .Database "mysql"}}?{{else}}$4{{end}}, {{if eq .Database "mysql"}}?{{else}}$5{{end}})",
+			uuid.New().String(), user.ID, hashToken(refreshToken), expiresAt, time.Now().UTC(),
+		); err != nil {
+			return schemas.AuthResponse{}, err
+		}
+	} else {
+		h.usersMu.Lock()
+		h.refresh[hashToken(refreshToken)] = refreshEntry{userID: user.ID, expiresAt: expiresAt}
+		h.usersMu.Unlock()
+	}
+	res.RefreshToken = refreshToken
+{{- end }}
+	return res, nil
+}
+{{- if .HasRefresh }}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// rotateRefresh revoga o refresh token e devolve o dono, se o token for válido.
+func (h *AuthHandler) rotateRefresh(token string) (*models.User, bool) {
+	hash := hashToken(token)
+	var userID string
+	var expiresAt time.Time
+	if h.db != nil {
+		err := h.db.QueryRow("SELECT user_id, expires_at FROM refresh_tokens WHERE token_hash = {{if eq .Database "mysql"}}?{{else}}$1{{end}} AND revoked_at IS NULL", hash).Scan(&userID, &expiresAt)
+		if err != nil {
+			return nil, false
+		}
+		if _, err := h.db.Exec("UPDATE refresh_tokens SET revoked_at = {{if eq .Database "mysql"}}?{{else}}$1{{end}} WHERE token_hash = {{if eq .Database "mysql"}}?{{else}}$2{{end}}", time.Now().UTC(), hash); err != nil {
+			return nil, false
+		}
+	} else {
+		h.usersMu.Lock()
+		entry, ok := h.refresh[hash]
+		delete(h.refresh, hash)
+		h.usersMu.Unlock()
+		if !ok {
+			return nil, false
+		}
+		userID, expiresAt = entry.userID, entry.expiresAt
+	}
+	if !time.Now().Before(expiresAt) {
+		return nil, false
+	}
+	return h.findUserByID(userID)
+}
+{{- end }}
+
 func (h *AuthHandler) findUserByEmail(email string) (*models.User, bool) {
 	if h.db != nil {
-		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE email = $1", email)
+		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE email = {{if eq .Database "mysql"}}?{{else}}$1{{end}}", email)
 		var u models.User
 		if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt); err == nil {
 			return &u, true
@@ -72,7 +161,7 @@ func (h *AuthHandler) findUserByEmail(email string) (*models.User, bool) {
 
 func (h *AuthHandler) findUserByID(id string) (*models.User, bool) {
 	if h.db != nil {
-		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE id = $1", id)
+		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE id = {{if eq .Database "mysql"}}?{{else}}$1{{end}}", id)
 		var u models.User
 		if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt); err == nil {
 			return &u, true
@@ -118,16 +207,12 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao processar senha"})
 		return
 	}
-	role := req.Role
-	if role == "" {
-		role = "user"
-	}
 	now := time.Now().UTC()
 	user := &models.User{
 		ID:           uuid.New().String(),
 		Email:        req.Email,
 		PasswordHash: hash,
-		Role:         role,
+		Role:         defaultRole,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -154,19 +239,12 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "credenciais inválidas"})
 		return
 	}
-	token, exp, err := h.tokens.GenerateAccessToken(user.ID, user.Email, user.Role)
+	res, err := h.issueTokens(user)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao gerar token"})
 		return
 	}
-	res := schemas.AuthResponse{
-		AccessToken: token,
-		TokenType:   "Bearer",
-		ExpiresIn:   exp,
-	}
-{{if .HasRefresh}}	refreshToken, _ := h.tokens.GenerateRefreshToken()
-	res.RefreshToken = refreshToken
-{{end}}	c.JSON(http.StatusOK, res)
+	c.JSON(http.StatusOK, res)
 }
 
 {{if .HasRefresh}}
@@ -176,14 +254,17 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "refresh_token obrigatório"})
 		return
 	}
-	token, exp, _ := h.tokens.GenerateAccessToken("refreshed-user-id", "user@example.com", "user")
-	newRefresh, _ := h.tokens.GenerateRefreshToken()
-	c.JSON(http.StatusOK, schemas.AuthResponse{
-		AccessToken:  token,
-		TokenType:    "Bearer",
-		ExpiresIn:    exp,
-		RefreshToken: newRefresh,
-	})
+	user, ok := h.rotateRefresh(req.RefreshToken)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token inválido ou expirado"})
+		return
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao gerar token"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }
 {{end}}
 
@@ -192,11 +273,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	idStr, _ := userID.(string)
 	user, exists := h.findUserByID(idStr)
 	if !exists {
-		c.JSON(http.StatusOK, schemas.UserResponse{
-			ID:    idStr,
-			Email: "current@example.com",
-			Role:  "user",
-		})
+		c.JSON(http.StatusNotFound, gin.H{"error": "usuário não encontrado"})
 		return
 	}
 	c.JSON(http.StatusOK, schemas.UserResponse{
@@ -230,16 +307,12 @@ func (h *AuthHandler) Register(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "falha ao processar senha"})
 	}
-	role := req.Role
-	if role == "" {
-		role = "user"
-	}
 	now := time.Now().UTC()
 	user := &models.User{
 		ID:           uuid.New().String(),
 		Email:        req.Email,
 		PasswordHash: hash,
-		Role:         role,
+		Role:         defaultRole,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -261,18 +334,11 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 	if !exists || !security.CheckPasswordHash(req.Password, user.PasswordHash) {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "credenciais inválidas"})
 	}
-	token, exp, err := h.tokens.GenerateAccessToken(user.ID, user.Email, user.Role)
+	res, err := h.issueTokens(user)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "falha ao gerar token"})
 	}
-	res := schemas.AuthResponse{
-		AccessToken: token,
-		TokenType:   "Bearer",
-		ExpiresIn:   exp,
-	}
-{{if .HasRefresh}}	refreshToken, _ := h.tokens.GenerateRefreshToken()
-	res.RefreshToken = refreshToken
-{{end}}	return c.Status(fiber.StatusOK).JSON(res)
+	return c.Status(fiber.StatusOK).JSON(res)
 }
 
 {{if .HasRefresh}}
@@ -281,14 +347,15 @@ func (h *AuthHandler) Refresh(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil || req.RefreshToken == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "refresh_token obrigatório"})
 	}
-	token, exp, _ := h.tokens.GenerateAccessToken("refreshed-user-id", "user@example.com", "user")
-	newRefresh, _ := h.tokens.GenerateRefreshToken()
-	return c.Status(fiber.StatusOK).JSON(schemas.AuthResponse{
-		AccessToken:  token,
-		TokenType:    "Bearer",
-		ExpiresIn:    exp,
-		RefreshToken: newRefresh,
-	})
+	user, ok := h.rotateRefresh(req.RefreshToken)
+	if !ok {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "refresh token inválido ou expirado"})
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "falha ao gerar token"})
+	}
+	return c.Status(fiber.StatusOK).JSON(res)
 }
 {{end}}
 
@@ -296,11 +363,7 @@ func (h *AuthHandler) Me(c *fiber.Ctx) error {
 	userID, _ := c.Locals("userID").(string)
 	user, exists := h.findUserByID(userID)
 	if !exists {
-		return c.Status(fiber.StatusOK).JSON(schemas.UserResponse{
-			ID:    userID,
-			Email: "current@example.com",
-			Role:  "user",
-		})
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "usuário não encontrado"})
 	}
 	return c.Status(fiber.StatusOK).JSON(schemas.UserResponse{
 		ID:        user.ID,
@@ -346,16 +409,12 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, _ := security.HashPassword(req.Password)
-	role := req.Role
-	if role == "" {
-		role = "user"
-	}
 	now := time.Now().UTC()
 	user := &models.User{
 		ID:           uuid.New().String(),
 		Email:        req.Email,
 		PasswordHash: hash,
-		Role:         role,
+		Role:         defaultRole,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -385,29 +444,38 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error": "credenciais inválidas"}`, http.StatusUnauthorized)
 		return
 	}
-	token, exp, _ := h.tokens.GenerateAccessToken(user.ID, user.Email, user.Role)
-	res := schemas.AuthResponse{
-		AccessToken: token,
-		TokenType:   "Bearer",
-		ExpiresIn:   exp,
+	res, err := h.issueTokens(user)
+	if err != nil {
+		http.Error(w, `{"error": "falha ao gerar token"}`, http.StatusInternalServerError)
+		return
 	}
-{{if .HasRefresh}}	refreshToken, _ := h.tokens.GenerateRefreshToken()
-	res.RefreshToken = refreshToken
-{{end}}	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
 }
 
 {{if .HasRefresh}}
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
-	token, exp, _ := h.tokens.GenerateAccessToken("refreshed-user-id", "user@example.com", "user")
-	newRefresh, _ := h.tokens.GenerateRefreshToken()
+	if r.Method != http.MethodPost {
+		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+	var req schemas.RefreshRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+		http.Error(w, `{"error": "refresh_token obrigatório"}`, http.StatusBadRequest)
+		return
+	}
+	user, ok := h.rotateRefresh(req.RefreshToken)
+	if !ok {
+		http.Error(w, `{"error": "refresh token inválido ou expirado"}`, http.StatusUnauthorized)
+		return
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		http.Error(w, `{"error": "falha ao gerar token"}`, http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(schemas.AuthResponse{
-		AccessToken:  token,
-		TokenType:    "Bearer",
-		ExpiresIn:    exp,
-		RefreshToken: newRefresh,
-	})
+	_ = json.NewEncoder(w).Encode(res)
 }
 {{end}}
 
@@ -415,12 +483,7 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(middlewares.UserIDKey).(string)
 	user, exists := h.findUserByID(userID)
 	if !exists {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(schemas.UserResponse{
-			ID:    userID,
-			Email: "current@example.com",
-			Role:  "user",
-		})
+		http.Error(w, `{"error": "usuário não encontrado"}`, http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

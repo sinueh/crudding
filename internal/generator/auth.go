@@ -90,25 +90,17 @@ func AddAuth(root string, m manifest.Manifest, opts AuthOptions, templates fs.FS
 	data["HasRefresh"] = opts.HasRefresh
 	data["UserEntity"] = "users"
 
+	data["AuthDir"] = AuthDir(m.Language, m.Architecture)
 	switch m.Language {
 	case "go":
 		data["MiddlewareIdentifier"] = "RequireAuth"
-		if m.Architecture == "flat" {
-			data["AuthDir"] = "auth"
-		} else {
-			data["AuthDir"] = "internal/auth"
-		}
 		if mod := goModule(root); mod != "" {
 			data["GoModule"] = mod
 		}
 	case "python":
 		data["MiddlewareIdentifier"] = "get_current_user"
-		if m.Architecture == "flat" || m.Architecture == "clean_arch" {
-			data["AuthDir"] = "src/auth"
-		} else {
-			data["AuthDir"] = "src/app/auth"
-		}
 		data["AuthModule"] = strings.ReplaceAll(data["AuthDir"].(string), "/", ".")
+		data["ConfigModule"] = pythonModule(m.Architecture, "config.config")
 	case "node":
 		data["MiddlewareIdentifier"] = "requireAuth"
 		data["AuthDir"] = "src/auth"
@@ -148,6 +140,33 @@ func AddAuth(root string, m manifest.Manifest, opts AuthOptions, templates fs.FS
 	}
 
 	return result, nil
+}
+
+// AuthDir é a pasta do módulo de autenticação gerado pelo add auth.
+func AuthDir(language, architecture string) string {
+	switch language {
+	case "go":
+		if architecture == "flat" {
+			return "auth"
+		}
+		return "internal/auth"
+	case "python":
+		if architecture == "flat" {
+			return "src/auth"
+		}
+		return "src/app/auth"
+	default:
+		return "src/auth"
+	}
+}
+
+// pythonModule devolve o módulo Python de rel (ex.: "config.config") no
+// pacote da arquitetura: src.<rel> no flat e src.app.<rel> nas demais.
+func pythonModule(architecture, rel string) string {
+	if architecture == "flat" {
+		return "src." + rel
+	}
+	return "src.app." + rel
 }
 
 func buildAuthPatch(root string, m manifest.Manifest, templates fs.FS, data map[string]any, opts AuthOptions) (common.Patch, error) {
@@ -206,38 +225,49 @@ func injectAuthRoutes(patch *common.Patch, root string, m manifest.Manifest, dat
 		if !exists(root, routesFile) {
 			return nil
 		}
-		importLine := fmt.Sprintf(`	"%s/%s/handlers"`+"\n"+`	"%s/%s/middlewares"`+"\n"+`	"%s/%s/security"`, goMod, authDir, goMod, authDir, goMod, authDir)
-		if m.Architecture == "flat" {
-			importLine = ""
+		// Aliases evitam colisão com os pacotes do projeto (ex.: internal/handlers).
+		importLines := fmt.Sprintf("\tauthhandlers \"%[1]s/%[2]s/handlers\"\n\tauthmiddlewares \"%[1]s/%[2]s/middlewares\"\n\tauthsecurity \"%[1]s/%[2]s/security\"\n", goMod, authDir)
+		// O middleware precisa existir antes das rotas que o usam.
+		setupLines := "\ttokenService := authsecurity.NewTokenService()\n" +
+			"\tauthMiddleware := authmiddlewares.NewAuthMiddleware(tokenService)\n" +
+			"\tauthHandler := authhandlers.NewAuthHandler(tokenService, authMiddleware, dbs...)\n"
+		router := "api"
+		switch m.Framework {
+		case "chi":
+			router = "r"
+		case "raw":
+			router = "mux"
 		}
-		authSetupLines := []string{
-			"\ttokenService := security.NewTokenService()",
-			"\tauthMiddleware := middlewares.NewAuthMiddleware(tokenService)",
-			"\tauthHandler := handlers.NewAuthHandler(tokenService, authMiddleware, dbs...)",
-			"\tauthHandler.RegisterRoutes(api)",
-		}
-		if m.Framework == "chi" {
-			authSetupLines[3] = "\tauthHandler.RegisterRoutes(r)"
-		} else if m.Framework == "raw" {
-			authSetupLines[3] = "\tauthHandler.RegisterRoutes(mux)"
-		}
+		registerLine := "\tauthHandler.RegisterRoutes(" + router + ")\n\n"
 
 		return addRewrite(patch, root, routesFile, func(content []byte) ([]byte, error) {
 			text := string(content)
 			if strings.Contains(text, "authHandler") {
 				return content, nil
 			}
-			if importLine != "" && !strings.Contains(text, goMod+"/"+authDir+"/handlers") {
-				if idx := strings.Index(text, "import ("); idx != -1 {
-					insertPos := idx + len("import (\n")
-					text = text[:insertPos] + importLine + "\n" + text[insertPos:]
-				}
+			idx := strings.Index(text, "import (\n")
+			if idx == -1 {
+				return nil, fmt.Errorf("%s: bloco import ( ... ) não encontrado", routesFile)
 			}
-			retPos := strings.LastIndex(text, "return ")
-			if retPos != -1 {
-				insertion := strings.Join(authSetupLines, "\n") + "\n\n\t"
-				text = text[:retPos] + insertion + text[retPos:]
+			text = text[:idx+len("import (\n")] + importLines + text[idx+len("import (\n"):]
+
+			setup := strings.Index(text, "func SetupRouter(")
+			if setup == -1 {
+				return nil, fmt.Errorf("%s: func SetupRouter não encontrada", routesFile)
 			}
+			// Logo depois da criação do roteador (r :=, app := ou mux :=).
+			declared := strings.Index(text[setup:], " := ")
+			if declared == -1 {
+				return nil, fmt.Errorf("%s: criação do roteador não encontrada em SetupRouter", routesFile)
+			}
+			lineEnd := setup + declared + strings.Index(text[setup+declared:], "\n") + 1
+			text = text[:lineEnd] + setupLines + text[lineEnd:]
+
+			retPos := strings.LastIndex(text, "\treturn ")
+			if retPos == -1 {
+				return nil, fmt.Errorf("%s: return de SetupRouter não encontrado", routesFile)
+			}
+			text = text[:retPos] + registerLine + text[retPos:]
 			return []byte(text), nil
 		})
 
@@ -245,26 +275,41 @@ func injectAuthRoutes(patch *common.Patch, root string, m manifest.Manifest, dat
 		mainFile := "src/app/main.py"
 		if m.Architecture == "flat" {
 			mainFile = "src/main.py"
-		} else if m.Architecture == "clean_arch" {
-			mainFile = "src/main.py"
 		}
 		if !exists(root, mainFile) {
 			return nil
 		}
-		authModule := strings.ReplaceAll(authDir, "/", ".") + ".handlers.auth"
-		importLine := fmt.Sprintf("from %s import router as auth_router", authModule)
-		mountLine := "app.include_router(auth_router)"
+		module := strings.ReplaceAll(authDir, "/", ".") + ".handlers.auth"
+		var importLine, mountLine string
+		switch m.Framework {
+		case "fastapi":
+			importLine = "from " + module + " import router as auth_router"
+			mountLine = "app.include_router(auth_router)"
+		case "flask":
+			importLine = "from " + module + " import router as auth_router"
+			mountLine = "app.register_blueprint(auth_router)"
+		case "django":
+			// Depois do django.setup(): as views importam django.http.
+			importLine = "from " + module + " import urlpatterns as auth_urls"
+			mountLine = `urlpatterns.append(path("auth/", include(auth_urls)))`
+		default: // raw
+			importLine = "from " + module + " import handle as handle_auth"
+			mountLine = `ROUTES["auth"] = handle_auth`
+		}
 
 		return addRewrite(patch, root, mainFile, func(content []byte) ([]byte, error) {
 			text := string(content)
-			if strings.Contains(text, "auth_router") {
+			if strings.Contains(text, module) {
 				return content, nil
 			}
-			text = importLine + "\n" + text
-			if idx := strings.Index(text, `if __name__ == "__main__":`); idx != -1 {
-				text = text[:idx] + mountLine + "\n\n" + text[idx:]
+			main := strings.Index(text, `if __name__ == "__main__":`)
+			if main == -1 {
+				main = len(text)
+			}
+			if m.Framework == "django" {
+				text = text[:main] + importLine + "\n" + mountLine + "\n\n" + text[main:]
 			} else {
-				text += "\n" + mountLine + "\n"
+				text = importLine + "\n" + text[:main] + mountLine + "\n\n" + text[main:]
 			}
 			return []byte(text), nil
 		})

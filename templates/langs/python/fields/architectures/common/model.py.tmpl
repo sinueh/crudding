@@ -3,8 +3,6 @@
 {{- end }}
 from dataclasses import dataclass
 
-from pydantic import BaseModel, Field, field_validator
-
 
 class {{.Class}}ConflictError(Exception):
     """O banco recusou a operação (ex.: referência inexistente ou registro em uso)."""
@@ -22,15 +20,15 @@ class {{.Class}}:
 
 
 class {{.Class}}In(BaseModel):
-{{- range .Fields }}
+{{- range .Fields }}{{ if not .IsOwner }}
     {{.InDecl}}
-{{- end }}
+{{- end }}{{ end }}
 
 
 class {{.Class}}Patch(BaseModel):
-{{- range .Fields }}
+{{- range .Fields }}{{ if not .IsOwner }}
     {{.PatchDecl}}
-{{- end }}
+{{- end }}{{ end }}
 {{- if .Endpoint.HasRequired }}
 
     @field_validator({{.Endpoint.RequiredColumns}})

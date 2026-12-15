@@ -76,6 +76,11 @@ func (s *TokenService) GenerateAccessToken(userID, email, role string) (string, 
 	return tokenString, int64(s.accessExpiry.Seconds()), nil
 }
 
+// RefreshExpiry é a validade dos refresh tokens (REFRESH_TOKEN_EXPIRATION).
+func (s *TokenService) RefreshExpiry() time.Duration {
+	return s.refreshExpiry
+}
+
 func (s *TokenService) GenerateRefreshToken() (string, error) {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {

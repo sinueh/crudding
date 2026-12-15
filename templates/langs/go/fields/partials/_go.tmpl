@@ -7,6 +7,11 @@
 {{- define "notfound" }}{{ if eq .Architecture "modular" }}ErrNotFound{{ else }}Err{{.Class}}NotFound{{ end }}{{ end -}}
 {{- define "conflict" }}{{ if eq .Architecture "modular" }}ErrConflict{{ else }}Err{{.Class}}Conflict{{ end }}{{ end -}}
 {{- define "errq" }}{{ if eq .Architecture "layered" }}service.{{ else if or (eq .Architecture "hexagonal") (eq .Architecture "clean_arch") }}domain.{{ end }}{{ end -}}
+{{- /* Parâmetro e argumento do proprietário (--owner) nas assinaturas. */ -}}
+{{- define "op" }}{{ if .Endpoint.OwnerAware }}owner string, {{ end }}{{ end -}}
+{{- define "op1" }}{{ if .Endpoint.OwnerAware }}owner string{{ end }}{{ end -}}
+{{- define "oa" }}{{ if .Endpoint.OwnerAware }}owner, {{ end }}{{ end -}}
+{{- define "oa1" }}{{ if .Endpoint.OwnerAware }}owner{{ end }}{{ end -}}
 {{- define "pkg-handler" }}{{ if eq .Architecture "modular" }}{{.Package}}{{ else if eq .Architecture "flat" }}main{{ else }}handlers{{ end }}{{ end -}}
 
 {{- /* Variáveis de erro do endpoint. */ -}}
@@ -19,7 +24,7 @@ var (
 
 {{- /* Validações comuns de Create<X>Request e Update<X>Request (campos ponteiro). */ -}}
 {{- define "go-checks" }}
-{{- range .Fields }}
+{{- range .Fields }}{{ if not .IsOwner }}
 {{- if .MaxLen }}
 	if r.{{.Name}} != nil && len(*r.{{.Name}}) > {{.MaxLen}} {
 		return errors.New("{{.Column}} deve ter no máximo {{.MaxLen}} caracteres")
@@ -37,12 +42,16 @@ var (
 		return errors.New("{{.Column}} deve ser um UUID")
 	}
 {{- end }}
-{{- if .IsRef }}
+{{- if and .IsRef .RefString }}
+	if r.{{.Name}} != nil && *r.{{.Name}} == "" {
+		return errors.New("{{.Column}} não pode ser vazio")
+	}
+{{- else if .IsRef }}
 	if r.{{.Name}} != nil && *r.{{.Name}} == 0 {
 		return errors.New("{{.Column}} deve ser maior que zero")
 	}
 {{- end }}
-{{- end }}
+{{- end }}{{ end }}
 {{- end -}}
 
 {{- /*
@@ -112,10 +121,10 @@ func (x *{{.Recv}}) insert(item *{{.M}}) error {
 	return nil
 }
 
-func (x *{{.Recv}}) findAll() ([]{{.M}}, error) {
+func (x *{{.Recv}}) findAll({{ template "op1" $d }}) ([]{{.M}}, error) {
 {{- if eq $d.Endpoint.Store "sql" }}
 	if x.db != nil {
-		rows, err := x.db.Query({{$d.Endpoint.SQL.Select}})
+		rows, err := x.db.Query({{$d.Endpoint.SQL.Select}}{{ if $d.Endpoint.OwnerAware }}, owner{{ end }})
 		if err != nil {
 			return nil, err
 		}
@@ -136,17 +145,22 @@ func (x *{{.Recv}}) findAll() ([]{{.M}}, error) {
 	defer x.mu.RUnlock()
 	list := make([]{{.M}}, 0, len(x.items))
 	for _, item := range x.items {
+{{- if $d.Endpoint.OwnerAware }}
+		if item.{{$d.Endpoint.OwnerName}} != owner {
+			continue
+		}
+{{- end }}
 		list = append(list, item)
 	}
 	slices.SortFunc(list, func(a, b {{.M}}) int { return cmp.Compare(a.ID, b.ID) })
 	return list, nil
 }
 
-func (x *{{.Recv}}) find(id uint) (*{{.M}}, error) {
+func (x *{{.Recv}}) find({{ template "op" $d }}id uint) (*{{.M}}, error) {
 {{- if eq $d.Endpoint.Store "sql" }}
 	if x.db != nil {
 		var item {{.M}}
-		err := x.db.QueryRow({{$d.Endpoint.SQL.SelectOne}}, id).Scan(&item.ID{{ range $d.Fields }}, &item.{{.Name}}{{ end }})
+		err := x.db.QueryRow({{$d.Endpoint.SQL.SelectOne}}, id{{ if $d.Endpoint.OwnerAware }}, owner{{ end }}).Scan(&item.ID{{ range $d.Fields }}, &item.{{.Name}}{{ end }})
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, {{.NotFound}}
 		}
@@ -159,7 +173,7 @@ func (x *{{.Recv}}) find(id uint) (*{{.M}}, error) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	item, exists := x.items[id]
-	if !exists {
+	if !exists{{ if $d.Endpoint.OwnerAware }} || item.{{$d.Endpoint.OwnerName}} != owner{{ end }} {
 		return nil, {{.NotFound}}
 	}
 	return &item, nil
@@ -168,7 +182,7 @@ func (x *{{.Recv}}) find(id uint) (*{{.M}}, error) {
 func (x *{{.Recv}}) save(item *{{.M}}) error {
 {{- if eq $d.Endpoint.Store "sql" }}
 	if x.db != nil {
-		if _, err := x.db.Exec({{$d.Endpoint.SQL.Update}}{{ range $d.Fields }}, item.{{.Name}}{{ end }}, item.ID); err != nil {
+		if _, err := x.db.Exec({{$d.Endpoint.SQL.Update}}{{ range $d.Fields }}, item.{{.Name}}{{ end }}, item.ID{{ if $d.Endpoint.OwnerAware }}, item.{{$d.Endpoint.OwnerName}}{{ end }}); err != nil {
 			return x.dbError(err)
 		}
 		return nil
@@ -183,10 +197,10 @@ func (x *{{.Recv}}) save(item *{{.M}}) error {
 	return nil
 }
 
-func (x *{{.Recv}}) remove(id uint) error {
+func (x *{{.Recv}}) remove({{ template "op" $d }}id uint) error {
 {{- if eq $d.Endpoint.Store "sql" }}
 	if x.db != nil {
-		res, err := x.db.Exec({{$d.Endpoint.SQL.Delete}}, id)
+		res, err := x.db.Exec({{$d.Endpoint.SQL.Delete}}, id{{ if $d.Endpoint.OwnerAware }}, owner{{ end }})
 		if err != nil {
 			return x.dbError(err)
 		}
@@ -198,7 +212,11 @@ func (x *{{.Recv}}) remove(id uint) error {
 {{ end }}
 	x.mu.Lock()
 	defer x.mu.Unlock()
+{{- if $d.Endpoint.OwnerAware }}
+	if item, exists := x.items[id]; !exists || item.{{$d.Endpoint.OwnerName}} != owner {
+{{- else }}
 	if _, exists := x.items[id]; !exists {
+{{- end }}
 		return {{.NotFound}}
 	}
 	delete(x.items, id)
@@ -221,9 +239,9 @@ func (x *{{.Recv}}) remove(id uint) error {
 {{- /* Aplica os campos enviados no PATCH (dict: D, Item). */ -}}
 {{- define "go-apply" }}
 {{- $item := .Item }}
-{{- range .D.Fields }}
+{{- range .D.Fields }}{{ if not .IsOwner }}
 	if req.{{.Name}} != nil {
 		{{$item}}.{{.Name}} = {{ if .Nullable }}req.{{.Name}}{{ else }}*req.{{.Name}}{{ end }}
 	}
-{{- end }}
+{{- end }}{{ end }}
 {{- end -}}

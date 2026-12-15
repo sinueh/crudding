@@ -29,7 +29,7 @@ var (
 
 func (pythonLang) Name() string                      { return "python" }
 func (pythonLang) Type(f fields.Field) string {
-	if f.Type == "ref" && (f.Ref() == "user" || f.Ref() == "users") {
+	if f.Type == "ref" && isUserRef(f) {
 		return "str"
 	}
 	return pyTypes[f.Type]
@@ -67,7 +67,7 @@ func (p pythonLang) completeField(field fields.Field, view *fieldView) {
 	case "str":
 		constraint = append(constraint, "max_length=255")
 	case "ref":
-		if field.Ref() != "user" && field.Ref() != "users" {
+		if !isUserRef(field) {
 			constraint = append(constraint, "gt=0")
 		}
 	}
@@ -100,6 +100,7 @@ func (p pythonLang) completeField(field fields.Field, view *fieldView) {
 func (pythonLang) completeEndpoint(_ string, list []fields.Field, view *endpointView, _ map[string]any) {
 	imports := map[string]bool{}
 	var sample, update []string
+	usesField := false
 	for index, field := range list {
 		fv := view.Fields[index]
 		switch field.Type {
@@ -112,10 +113,21 @@ func (pythonLang) completeEndpoint(_ string, list []fields.Field, view *endpoint
 		case "uuid":
 			imports["from uuid import UUID"] = true
 		}
-		if fv.Required || !fv.IsRef {
+		if !fv.IsOwner && (fv.Required || !fv.IsRef) {
 			sample = append(sample, fmt.Sprintf("%q: %s", field.Column(), pythonLiteral(fv.SampleJSON)))
 		}
+		if !fv.IsOwner && (strings.Contains(fv.InDecl, "Field(") || strings.Contains(fv.PatchDecl, "Field(")) {
+			usesField = true
+		}
 	}
+	pydantic := []string{"BaseModel"}
+	if usesField {
+		pydantic = append(pydantic, "Field")
+	}
+	if view.HasRequired {
+		pydantic = append(pydantic, "field_validator")
+	}
+	imports["from pydantic import "+strings.Join(pydantic, ", ")] = true
 	if view.UpdateField != nil {
 		for index, field := range list {
 			if !view.Fields[index].IsRef {

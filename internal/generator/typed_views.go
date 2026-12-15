@@ -56,6 +56,8 @@ type fieldView struct {
 	Nullable   bool
 	Required   bool
 	IsRef      bool
+	RefString  bool   // ref para users: o id é texto (UUID), não inteiro
+	IsOwner    bool   // coluna do proprietário (--owner): vem do usuário autenticado, não do corpo
 	Ref        string // tabela referenciada
 	MaxLen     int    // tamanho máximo de str (0 = sem limite)
 	IsDate     bool
@@ -81,6 +83,10 @@ type endpointView struct {
 	UpdatePayload   string   // corpo de alteração no teste (literal da linguagem)
 	OwnerAware      bool     // se filtra por proprietário (user_id)
 	OwnerColumn     string   // coluna do proprietário (ex.: "user_id")
+	OwnerName       string   // identificador do campo do proprietário (ex.: UserID)
+	Protected       bool     // rotas exigem autenticação (--protected, --roles ou --owner)
+	Roles           []string // papéis exigidos (--roles)
+	TestRole        string   // papel do usuário de teste
 }
 
 // samples são valores de exemplo em JSON: o primeiro para criar, o segundo para alterar.
@@ -95,7 +101,7 @@ var samples = map[string][2]string{
 func newFieldView(lang TypedLanguage, field fields.Field) fieldView {
 	sample := samples[field.Type]
 	create, update := sample[0], sample[1]
-	if field.Type == "ref" && (field.Ref() == "user" || field.Ref() == "users") {
+	if field.Type == "ref" && isUserRef(field) {
 		create, update = `"123e4567-e89b-12d3-a456-426614174000"`, `"123e4567-e89b-12d3-a456-426614174000"`
 	} else if strings.Contains(create, "%s") {
 		create, update = fmt.Sprintf(create, field.Name), fmt.Sprintf(update, field.Name)
@@ -108,6 +114,7 @@ func newFieldView(lang TypedLanguage, field fields.Field) fieldView {
 		Nullable:   field.Nullable,
 		Required:   !field.Nullable,
 		IsRef:      field.Type == "ref",
+		RefString:  field.Type == "ref" && isUserRef(field),
 		Ref:        protect(field.Ref()),
 		IsDate:     field.Type == "date",
 		IsUUID:     field.Type == "uuid",
@@ -130,11 +137,24 @@ func (t *typedEndpoint) addFieldData() {
 		Store:        "memory",
 		Dependencies: t.lang.Dependencies(t.m.Database),
 	}
+	owner := t.opts.Owner || t.m.IsOwnerEndpoint(t.name)
+	view.Protected = owner || t.opts.Protected || len(t.opts.Roles) > 0
+	view.Roles = t.opts.Roles
+	view.TestRole = "user"
+	if len(t.opts.Roles) > 0 {
+		view.TestRole = t.opts.Roles[0]
+	}
 	var required []string
 	for _, field := range t.fields {
 		fv := newFieldView(t.lang, field)
+		if owner && !view.OwnerAware && fv.RefString {
+			fv.IsOwner = true
+			view.OwnerAware = true
+			view.OwnerColumn = protect(field.Column())
+			view.OwnerName = fv.Name
+		}
 		view.Fields = append(view.Fields, fv)
-		if fv.Required {
+		if fv.Required && !fv.IsOwner {
 			required = append(required, fmt.Sprintf("%q", field.Column()))
 			view.HasRequired = true
 			if fv.IsRef {
@@ -156,10 +176,11 @@ func (t *typedEndpoint) addFieldData() {
 		view.Dialect = string(dialect)
 		dateAsText := t.lang.Type(fields.Field{Type: "date"}) == t.lang.Type(fields.Field{Type: "str"})
 		ownerCol := ""
-		if t.opts.Owner || t.m.IsOwnerEndpoint(t.name) {
-			ownerCol = "user_id"
-			view.OwnerAware = true
-			view.OwnerColumn = "user_id"
+		for _, field := range t.fields {
+			if view.OwnerAware && field.Type == "ref" && isUserRef(field) {
+				ownerCol = field.Column()
+				break
+			}
 		}
 		queries := fields.BuildQueriesWithOptions(dialect, t.name, t.fields, func(index int) string {
 			return t.lang.Placeholder(dialect, index)
@@ -173,6 +194,9 @@ func (t *typedEndpoint) addFieldData() {
 			Delete:    quote(queries.Delete),
 			Returning: queries.Returning,
 		}
+		if t.m.ORM != "" && t.m.ORM != "none" && t.m.Language == "go" {
+			t.notes = append(t.notes, fmt.Sprintf("o endpoint %s usa database/sql: o ORM %s do projeto não é usado pelos endpoints gerados", t.name, t.m.ORM))
+		}
 	} else if t.m.Database != "" {
 		t.notes = append(t.notes, fmt.Sprintf("o banco %s ainda não tem acesso a dados gerado: o endpoint %s usa armazenamento em memória (veja o TODO no código gerado)", t.m.Database, t.name))
 	} else {
@@ -180,6 +204,11 @@ func (t *typedEndpoint) addFieldData() {
 	}
 	t.data["Endpoint"] = view
 	t.data["Fields"] = view.Fields
+}
+
+// isUserRef diz se o campo ref aponta para a tabela de usuários do add auth.
+func isUserRef(field fields.Field) bool {
+	return field.Ref() == "user" || field.Ref() == "users"
 }
 
 func sortedKeys(set map[string]bool) []string {

@@ -28,6 +28,8 @@ type summary struct {
 	Edit     []editTarget `json:"edit"`
 	Routes   []string     `json:"routes"`
 	Next     []string     `json:"next"`
+	// Warnings são os avisos do comando (no texto, impressos como "aviso").
+	Warnings []string `json:"warnings"`
 	// routeNote acompanha a linha "rota:" no texto (ex.: "exemplo").
 	routeNote string
 }
@@ -53,7 +55,7 @@ func (e editTarget) MarshalJSON() ([]byte, error) {
 
 // normalized troca listas nil por vazias, para o JSON sempre ter as mesmas chaves.
 func (s summary) normalized() summary {
-	for _, list := range []*[]string{&s.Created, &s.Modified, &s.Removed, &s.Routes, &s.Next} {
+	for _, list := range []*[]string{&s.Created, &s.Modified, &s.Removed, &s.Routes, &s.Next, &s.Warnings} {
 		if *list == nil {
 			*list = []string{}
 		}

@@ -22,6 +22,10 @@ const (
 	// CustomArchitecture marca projetos que não seguem uma arquitetura do
 	// crudding (ex.: templates criados com "crudding init").
 	CustomArchitecture = "custom"
+	// CommandsDir é a pasta, relativa à raiz do projeto, dos comandos do
+	// projeto: cada <comando>.crud é uma receita de "crudding add <comando>" e
+	// a pasta <comando>/ ao lado guarda os templates dela.
+	CommandsDir = ".crudding/commands"
 )
 
 type Manifest struct {
@@ -32,11 +36,6 @@ type Manifest struct {
 	Framework    string   `json:"framework"`
 	Architecture string   `json:"architecture"`
 	Endpoints    []string `json:"endpoints"`
-	// EndpointFields guarda os campos tipados de cada endpoint criado com
-	// "crudding add endpoint <nome> campo:tipo...", na sintaxe da linha de
-	// comando (ex.: "price:decimal", "image_url:str?", "cart:ref"). Endpoints
-	// sem campos não aparecem aqui.
-	EndpointFields map[string][]string `json:"endpoint_fields,omitempty"`
 	// TemplateEndpoint, quando preenchido, define como "crudding add/remove endpoint"
 	// cria e remove recursos neste projeto, no lugar do layout da arquitetura.
 	TemplateEndpoint   EndpointSpec        `json:"template_endpoint"`
@@ -52,6 +51,10 @@ type Manifest struct {
 	Vars map[string]any `json:"vars,omitempty"`
 	// Template é o name do projeto-template que gerou este projeto.
 	Template string `json:"template,omitempty"`
+	// Commands registra cada execução de um comando do projeto
+	// (.crudding/commands/<comando>.crud), para o "crudding remove <comando>"
+	// saber o que desfazer.
+	Commands []CommandRun `json:"commands,omitempty"`
 	// Ignore, Directories e Files descrevem a estrutura do projeto, usada por
 	// "crudding template": a geração e o "crudding init" listam as pastas e os
 	// arquivos, menos o ignore.
@@ -121,6 +124,34 @@ func (e EndpointSpec) Defined() bool {
 	return e.Name != "" || len(e.Files) > 0 || len(e.Register) > 0
 }
 
+// CommandRun é uma execução de "crudding add <comando>" com um comando do
+// projeto: o que foi criado e as linhas inseridas em arquivos existentes.
+type CommandRun struct {
+	Command string `json:"command"`
+	// Name é o valor do argumento do tipo name (vazio se o comando não tem um).
+	Name string            `json:"name,omitempty"`
+	Args map[string]string `json:"args,omitempty"`
+	// Files são os arquivos criados e Directories, as pastas criadas para eles.
+	Files       []string `json:"files"`
+	Directories []string `json:"directories,omitempty"`
+	// Inserts são os blocos de linhas inseridos em arquivos que já existiam.
+	Inserts []InsertedLines `json:"inserts,omitempty"`
+	// Edited são os arquivos alterados por append/merge, que o remove não desfaz.
+	Edited []string `json:"edited,omitempty"`
+}
+
+// InsertedLines é um bloco de linhas consecutivas inserido em Path.
+type InsertedLines struct {
+	Path  string   `json:"path"`
+	Lines []string `json:"lines"`
+}
+
+// FindCommandRun devolve o índice da execução de command com o name dado (""
+// para comandos sem argumento name), ou -1.
+func (m Manifest) FindCommandRun(command, name string) int {
+	return slices.IndexFunc(m.Commands, func(run CommandRun) bool { return run.Command == command && run.Name == name })
+}
+
 // AuthSpec registra as configurações do módulo de autenticação gerado.
 type AuthSpec struct {
 	Strategy             string   `json:"strategy"`
@@ -166,10 +197,6 @@ func (m *Manifest) AddEndpoint(name string) {
 }
 
 func (m *Manifest) RemoveEndpoint(name string) bool {
-	delete(m.EndpointFields, name)
-	if len(m.EndpointFields) == 0 {
-		m.EndpointFields = nil
-	}
 	delete(m.EndpointRoles, name)
 	if len(m.EndpointRoles) == 0 {
 		m.EndpointRoles = nil
@@ -231,17 +258,6 @@ func (m *Manifest) SetEndpointAuth(name string, protected bool, roles []string, 
 			m.OwnerEndpoints = append(m.OwnerEndpoints, name)
 		}
 	}
-}
-
-// SetEndpointFields grava os campos tipados do endpoint name.
-func (m *Manifest) SetEndpointFields(name string, specs []string) {
-	if len(specs) == 0 {
-		return
-	}
-	if m.EndpointFields == nil {
-		m.EndpointFields = map[string][]string{}
-	}
-	m.EndpointFields[name] = slices.Clone(specs)
 }
 
 func (m Manifest) HasEndpoint(name string) bool {

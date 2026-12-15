@@ -135,7 +135,8 @@ func List() ([]TemplateItem, error) {
 	}
 	var list []TemplateItem
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		// Pastas ocultas não são templates (ex.: o backup do Update).
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
 		name := entry.Name()
@@ -171,13 +172,17 @@ func Get(name string) (string, manifest.Manifest, error) {
 	return target, m, nil
 }
 
-// Remove remove um template salvo pelo nome.
+// Remove remove um template salvo pelo nome, junto com a origem registrada
+// por Pull, se houver.
 func Remove(name string) error {
 	target, _, err := Get(name)
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(target)
+	if err := os.RemoveAll(target); err != nil {
+		return err
+	}
+	return setRemote(filepath.Dir(target), name, nil)
 }
 
 // Export empacota o template salvo name num arquivo .zip em dest, com o
