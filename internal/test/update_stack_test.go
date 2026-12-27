@@ -121,8 +121,8 @@ func TestUpdateFrameworkChange(t *testing.T) {
 }
 
 // O template passa a executar um comando que o projeto já executou, com outros
-// argumentos: fica a linha do template, o código acompanha, e a migração, que o
-// projeto pode já ter aplicado, é um conflito em vez de ser trocada sem aviso.
+// argumentos: fica a linha do template e o código acompanha, mas a migração, que
+// o projeto pode já ter aplicado, não muda nem com --force: fica, com um aviso.
 func TestUpdateTemplateRunsProjectCommand(t *testing.T) {
 	templatesDir(t)
 	tree := readTree(t, newProject(t, goLayered, "db postgres"))
@@ -140,11 +140,19 @@ func TestUpdateTemplateRunsProjectCommand(t *testing.T) {
 	t.Chdir(root)
 
 	const migration = "migrations/000001_create_product.up.sql"
+	applied := readFile(t, root, migration)
 	got := runUpdate(t, "--dry-run")
-	if !slices.ContainsFunc(got.Conflicts, func(c template.Conflict) bool { return c.Path == migration }) {
-		t.Errorf("sem conflito na migração: %+v", got.Conflicts)
+	if slices.ContainsFunc(got.Conflicts, func(c template.Conflict) bool { return c.Path == migration }) {
+		t.Errorf("a migração virou conflito: %+v", got.Conflicts)
+	}
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.HasPrefix(w, migration+": mudou no template") }) ||
+		slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.Contains(w, "ficaram as dos dois") }) {
+		t.Errorf("avisos = %q", got.Warnings)
 	}
 	runUpdate(t, "--force")
+	if got := readFile(t, root, migration); got != applied {
+		t.Errorf("a migração mudou:\n%s", got)
+	}
 	m := loadProject(t, root)
 	if index := m.Find("crud product"); index < 0 || m.Commands[index].Line != "crud product name:str price:decimal" {
 		t.Errorf("commands = %+v", m.Commands)

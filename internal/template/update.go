@@ -215,6 +215,7 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 		return ProjectUpdate{}, err
 	}
 	changes.warnings = append(changes.warnings, outdated...)
+	keepMigrations(&changes)
 	renames := renumberMigrations(root, &changes)
 	merged, warnings := mergeManifest(baseManifest, m, theirsManifest)
 	merged.Template = &next
@@ -298,6 +299,12 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	changes, err := mergeProject(root, base, theirs, baseManifest, m, theirsManifest)
 	if err != nil {
 		return ProjectUpdate{}, err
+	}
+	for _, item := range changes.changes {
+		if isMigration(item.Path) && item.After == nil && strings.HasSuffix(item.Path, ".up.sql") {
+			down := strings.TrimSuffix(item.Path, ".up.sql") + ".down.sql"
+			changes.warnings = append(changes.warnings, fmt.Sprintf("%s: o rollback apaga esta migração, que o update trouxe; se o banco já a aplicou, desfaça-a antes com %s", item.Path, down))
+		}
 	}
 	restored := saved.Before // byte a byte, se nada mudou depois do update
 	if !current.Equal(saved.After) {
@@ -493,6 +500,53 @@ func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsMani
 
 // migrationsDir é a pasta das migrações, como na receita migration.
 const migrationsDir = "migrations"
+
+func isMigration(rel string) bool { return path.Dir(rel) == migrationsDir }
+
+// keepMigrations tira do update as mudanças nas migrações que o projeto já tem:
+// ela pode já ter sido aplicada, e trocá-la deixaria os bancos que a aplicaram
+// diferentes dos novos, e apagá-la (numa versão mais antiga do template), o banco
+// com uma tabela sem migração. Como no remove, ela fica, com um aviso, e não é um
+// conflito: a saída é sempre uma migração nova. As que o template cria entram.
+func keepMigrations(result *merge) {
+	kept := map[string]bool{}
+	for old, rel := range result.renamed {
+		if isMigration(old) || isMigration(rel) {
+			kept[old], kept[rel] = true, true // renomeada, seria aplicada de novo
+		}
+	}
+	result.changes = slices.DeleteFunc(result.changes, func(item change) bool {
+		if !isMigration(item.Path) || item.Before == nil && !kept[item.Path] {
+			return false
+		}
+		kept[item.Path] = true
+		switch {
+		case item.Before == nil:
+		case item.After == nil:
+			result.warnings = append(result.warnings, fmt.Sprintf("%s: saiu do template, mas é uma migração e ficou: o banco pode já tê-la aplicado. Se não aplicou, apague-a à mão", item.Path))
+		default:
+			result.warnings = append(result.warnings, fmt.Sprintf("%s: mudou no template, mas é uma migração que o projeto já tem e não foi trocada: o banco pode já tê-la aplicado. Para levar a mudança, crie uma migração nova", item.Path))
+		}
+		return true
+	})
+	result.conflicts = slices.DeleteFunc(result.conflicts, func(conflict Conflict) bool {
+		if kept[conflict.Path] && !slices.ContainsFunc(result.warnings, func(w string) bool { return strings.HasPrefix(w, conflict.Path+": mudou no template") }) {
+			result.warnings = append(result.warnings, fmt.Sprintf("%s: mudou no template, mas é uma migração que o projeto já tem e não foi trocada: o banco pode já tê-la aplicado. Para levar a mudança, crie uma migração nova", conflict.Path))
+		}
+		return kept[conflict.Path]
+	})
+	// Os avisos do merge dessas migrações (linhas juntadas) não valem mais.
+	result.warnings = slices.DeleteFunc(result.warnings, func(warning string) bool {
+		rel, _, _ := strings.Cut(warning, ": ")
+		return kept[rel] && !strings.Contains(warning, "é uma migração")
+	})
+	for old, rel := range result.renamed {
+		if kept[old] {
+			delete(result.renamed, old)
+			result.warnings = append(result.warnings, fmt.Sprintf("%s: o template a renomeou para %s, mas é uma migração e ficou com o nome antigo: com outro, ela seria aplicada de novo", old, rel))
+		}
+	}
+}
 
 // renumberMigrations dá às migrações que o update cria números depois das que o
 // projeto já tem, se alguma delas não vier depois: duas com o mesmo número, ou uma

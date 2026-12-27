@@ -1,6 +1,7 @@
 package test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,5 +174,42 @@ func TestUpdateWarnsWhenBothAddBlocks(t *testing.T) {
 		return strings.HasPrefix(w, "main.py: o projeto e o template acrescentaram linhas no mesmo ponto")
 	}) {
 		t.Errorf("update = %+v", got)
+	}
+}
+
+// Uma migração que o projeto tem pode já ter sido aplicada: voltar a uma versão
+// do template sem ela não a apaga, e o rollback, que devolve tudo como era, avisa
+// que vai apagá-la.
+func TestUpdateKeepsAppliedMigrations(t *testing.T) {
+	templatesDir(t)
+	tree := readTree(t, newProject(t, goLayered, "db postgres"))
+	maps.DeleteFunc(tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, tree)
+	gitTag(t, repo, "v1")
+	mustAdd(t, repo, "crud genre name:str")
+	commit()
+	gitTag(t, repo, "v2")
+	runOK(t, "template", "pull", repo, "base-modelo", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "base-modelo", "loja")
+	root := filepath.Join(work, "loja")
+	t.Chdir(root)
+
+	const migration = "migrations/000001_create_genre.up.sql"
+	got := runUpdate(t, "v2")
+	if !exists(root, migration) {
+		t.Fatalf("a migração não veio: %+v", got)
+	}
+	got = runUpdate(t, "rollback", "--dry-run")
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.HasPrefix(w, migration+": o rollback apaga") }) {
+		t.Errorf("rollback sem aviso da migração: %q", got.Warnings)
+	}
+	got = runUpdate(t, "v1")
+	if !exists(root, migration) || !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.HasPrefix(w, migration+": saiu do template") }) {
+		t.Errorf("a migração saiu na volta à v1: %q", got.Warnings)
+	}
+	if exists(root, "internal/models/genre.go") {
+		t.Error("o model da v2 ficou na volta à v1")
 	}
 }
