@@ -394,7 +394,7 @@ func readConfig(source string) (config map[string]any, runs []manifest.Run, old 
 // renameRuns troca o nome no que os comandos de source fizeram. Do código inserido
 // só há a marca: ela é refeita com as linhas achadas em source, renomeadas. A de
 // linhas que mudaram fica como está, e o remove avisa, como avisaria em source.
-func renameRuns(rename *strings.Replacer, source string, runs []manifest.Run) []manifest.Run {
+func renameRuns(rename *project.WordReplacer, source string, runs []manifest.Run) []manifest.Run {
 	list := func(items []string) []string {
 		renamed := slices.Clone(items)
 		for index := range renamed {
@@ -442,7 +442,7 @@ func readInside(source, rel string) ([]byte, error) {
 	return root.ReadFile(filepath.FromSlash(rel))
 }
 
-func renameValue(rename *strings.Replacer, value any) any {
+func renameValue(rename *project.WordReplacer, value any) any {
 	switch typed := value.(type) {
 	case string:
 		return rename.Replace(typed)
@@ -462,8 +462,9 @@ func renameValue(rename *strings.Replacer, value any) any {
 // Template") vira o nome digitado; slug (meu-template) e snake_case
 // (meu_template) viram as formas equivalentes. Num nome de uma palavra só as duas
 // coincidem e ganha o snake_case, que continua válido como pacote Python ou Go.
-func renamer(from, to string) *strings.Replacer {
+// Só palavras inteiras mudam: um template "api" não mexe em "fastapi".
+func renamer(from, to string) *project.WordReplacer {
 	fromSlug, toSlug := project.Slug(from), project.Slug(to)
 	snake := func(slug string) string { return strings.ReplaceAll(slug, "-", "_") }
-	return project.NewReplacer([][2]string{{snake(fromSlug), snake(toSlug)}, {fromSlug, toSlug}, {from, to}})
+	return project.NewWordReplacer([][2]string{{snake(fromSlug), snake(toSlug)}, {fromSlug, toSlug}, {from, to}})
 }
