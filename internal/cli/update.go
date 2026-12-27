@@ -111,15 +111,28 @@ func runUpdate(args []string, stdout io.Writer) error {
 		}
 		update, err := template.RollbackProject(root, options.DryRun, options.Force)
 		if err != nil {
-			return updateError("update rollback", err, update)
+			return updateFailed("update rollback", root, err, update, options, stdout, asJSON)
 		}
 		return writeUpdate("update rollback", root, update, options, stdout, asJSON)
 	}
 	update, err := template.UpdateProject(root, options)
 	if err != nil {
-		return updateError("update", err, update)
+		return updateFailed("update", root, err, update, options, stdout, asJSON)
 	}
 	return writeUpdate("update", root, update, options, stdout, asJSON)
+}
+
+// updateFailed é o erro de um update. Parado por conflitos, com --json, o resumo
+// sai como num --dry-run, com o erro e os trechos, para quem lê o stdout.
+func updateFailed(name, root string, err error, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, asJSON bool) error {
+	if !asJSON || !errors.Is(err, template.ErrConflicts) {
+		return updateError(name, err, update)
+	}
+	failure := fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force", err, otherSide(name))
+	if werr := writeUpdateJSON(name, root, update, options, stdout, failure); werr != nil {
+		return werr
+	}
+	return reportedError{updateError(name, err, update)}
 }
 
 // updateError completa o erro de um update parado por conflitos com os trechos e o
@@ -193,9 +206,12 @@ type updateSummary struct {
 	UpToDate  bool                `json:"up_to_date"`
 	DryRun    bool                `json:"dry_run"`
 	Conflicts []template.Conflict `json:"conflicts"`
+	Error     string              `json:"error,omitempty"`
 }
 
-func writeUpdate(name, root string, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, asJSON bool) error {
+// conflictEdits põe os arquivos com conflitos em Edit, para o usuário conferir.
+func conflictEdits(name string, update template.ProjectUpdate, options template.UpdateOptions) template.ProjectUpdate {
+	update.Edit = slices.Clone(update.Edit)
 	for _, conflict := range update.Conflicts {
 		edit := command.Edit{Path: conflict.Path, Reason: "conflito"}
 		if options.Force {
@@ -205,10 +221,22 @@ func writeUpdate(name, root string, update template.ProjectUpdate, options templ
 			update.Edit = append(update.Edit, edit)
 		}
 	}
+	return update
+}
+
+// writeUpdateJSON imprime o resultado em JSON; failure é o erro, se o update parou.
+func writeUpdateJSON(name, root string, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, failure string) error {
+	update = conflictEdits(name, update, options)
 	s := newSummary(name, root, update.Result)
+	return writeJSON(stdout, updateSummary{s, update.Template, update.From, update.To, update.UpToDate, options.DryRun, append([]template.Conflict{}, update.Conflicts...), failure})
+}
+
+func writeUpdate(name, root string, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, asJSON bool) error {
 	if asJSON {
-		return writeJSON(stdout, updateSummary{s, update.Template, update.From, update.To, update.UpToDate, options.DryRun, append([]template.Conflict{}, update.Conflicts...)})
+		return writeUpdateJSON(name, root, update, options, stdout, "")
 	}
+	update = conflictEdits(name, update, options)
+	s := newSummary(name, root, update.Result)
 	if update.UpToDate {
 		fmt.Fprintf(stdout, "%s: já está na versão mais nova ou na pedida, %s; nada mudou\n", update.Template, update.To)
 		return nil

@@ -99,10 +99,22 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	if err := v.run(args, stdout); err != nil && !errors.Is(err, errCancelled) {
 		fmt.Fprintf(stderr, "crudding: %v\n", err)
+		// Com --json, quem lê o stdout também recebe o erro, num objeto.
+		if _, asJSON, _ := splitJSONFlag(args); asJSON && !errors.As(err, new(reportedError)) {
+			_ = writeJSON(stdout, struct {
+				Command string `json:"command"`
+				Error   string `json:"error"`
+			}{name, err.Error()})
+		}
 		return 1
 	}
 	return 0
 }
+
+// reportedError é um erro que o comando já imprimiu no stdout, em JSON.
+type reportedError struct{ error }
+
+func (e reportedError) Unwrap() error { return e.error }
 
 // removedCommands diz o que usar no lugar dos comandos de versões antigas.
 var removedCommands = map[string]string{

@@ -14,7 +14,7 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 
 ## Regras
 
-1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `outline`, `routes`, `next`, `warnings`).
+1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `outline`, `routes`, `next`, `warnings`); num erro, o código de saída é 1 e o objeto traz `error` (no update parado por conflitos, também os `conflicts`).
 2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new`, `init` e `template`.
 3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
 4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud` nem o `.crudding/lock.json`: é por eles que o `remove` e o `update` sabem o que cada comando fez. Os dois vão para o git.

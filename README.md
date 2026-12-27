@@ -159,7 +159,7 @@ Only what changed in the template between the two versions is applied, as a thre
 
 ## Scripts and AI agents
 
-Add `--json` to get a single JSON object on stdout (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`); errors go to stderr. `crudding info --json` describes the project. `crudding skill` installs the crudding guide for AI agents in `.agents/skills/crudding`.
+Add `--json` to get a single JSON object on stdout (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`); on an error the exit code is 1, the message goes to stderr and the object on stdout carries `error` (and `conflicts`, for an update stopped by them). `crudding info --json` describes the project. `crudding skill` installs the crudding guide for AI agents in `.agents/skills/crudding`.
 
 ## Upgrading from earlier versions
 

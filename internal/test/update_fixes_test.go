@@ -1,6 +1,7 @@
 package test
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -243,5 +244,29 @@ func TestUpdateFollowsRenameMissingFromTemplateLock(t *testing.T) {
 	result := mustRemove(t, root, "db postgres")
 	if exists(root, renamed) {
 		t.Errorf("%s ficou: %+v", renamed, result)
+	}
+}
+
+// Com --json, um update parado por conflitos também responde no stdout: o
+// resumo, os trechos e o erro.
+func TestUpdateConflictsAsJSON(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	release(t, repo, commit, "v5", map[string]string{"n.txt": "a\nb\n"})
+	runUpdate(t, "v5")
+	writeFile(t, root, "n.txt", "a\nmeu\n")
+	release(t, repo, commit, "v6", map[string]string{"n.txt": "a\ntemplate\n"})
+	code, stdout, stderr := runCLI("update", "v6", "--json")
+	var got struct {
+		Conflicts []struct{ Path string }
+		Error     string
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("código %d, stdout não é JSON: %v\n%s", code, err, stdout)
+	}
+	if code == 0 || len(got.Conflicts) != 1 || got.Conflicts[0].Path != "n.txt" || !strings.Contains(got.Error, "--force") || !strings.Contains(stderr, "mudaram nos dois lados") {
+		t.Errorf("código %d, %+v, stderr %q", code, got, stderr)
+	}
+	if strings.Count(stdout, "\n") != 1 {
+		t.Errorf("mais de um objeto no stdout:\n%s", stdout)
 	}
 }

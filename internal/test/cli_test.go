@@ -179,3 +179,21 @@ func TestCLIFieldNamedJSON(t *testing.T) {
 		t.Errorf("payload_model.go sem o campo json:\n%s", got)
 	}
 }
+
+// Com --json, um erro também sai no stdout, num objeto, além do texto no stderr.
+func TestCLIErrorAsJSON(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runOK(t, "new", "n:loja", "l:go", "f:gin", "a:flat")
+	t.Chdir("loja")
+	code, stdout, stderr := runCLI("add", "crud", "bad", "x:nope", "--json")
+	var got struct{ Command, Error string }
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout não é JSON: %v\n%s", err, stdout)
+	}
+	if code != 1 || got.Command != "add" || !strings.Contains(got.Error, `tipo "nope" desconhecido`) || !strings.Contains(stderr, `tipo "nope"`) {
+		t.Errorf("código %d, %+v, stderr %q", code, got, stderr)
+	}
+	if code, stdout, _ := runCLI("add", "crud", "bad", "x:nope"); code != 1 || stdout != "" {
+		t.Errorf("sem --json: código %d, stdout %q", code, stdout)
+	}
+}
