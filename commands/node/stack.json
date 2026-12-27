@@ -1,0 +1,46 @@
+{
+  "label": "Node",
+  "runtimes": [
+    "js",
+    "ts"
+  ],
+  "frameworks": [
+    "raw",
+    "express",
+    "nest",
+    "fastify"
+  ],
+  "orms": [],
+  "layouts": {
+    "flat": {
+      "main": "src/main.{{.Project.Runtime}}",
+      "server": "src/server.{{.Project.Runtime}}",
+      "types": "src/types.ts",
+      "database": "src/database.{{.Project.Runtime}}"
+    },
+    "layered": {
+      "main": "src/main.{{.Project.Runtime}}",
+      "server": "src/http/server.{{.Project.Runtime}}",
+      "types": "src/http/types.ts",
+      "database": "src/database.{{.Project.Runtime}}"
+    },
+    "modular": {
+      "main": "src/main.{{.Project.Runtime}}",
+      "server": "src/shared/http/server.{{.Project.Runtime}}",
+      "types": "src/shared/http/types.ts",
+      "database": "src/database.{{.Project.Runtime}}"
+    },
+    "hexagonal": {
+      "main": "src/entrypoints/main.{{.Project.Runtime}}",
+      "server": "src/adapters/http/server.{{.Project.Runtime}}",
+      "types": "src/adapters/http/types.ts",
+      "database": "src/database.{{.Project.Runtime}}"
+    },
+    "clean_arch": {
+      "main": "src/frameworks/main.{{.Project.Runtime}}",
+      "server": "src/frameworks/http/server.{{.Project.Runtime}}",
+      "types": "src/frameworks/http/types.ts",
+      "database": "src/database.{{.Project.Runtime}}"
+    }
+  }
+}

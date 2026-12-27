@@ -1,0 +1,78 @@
+{{- $fw := .Project.Framework -}}
+package {{.Layout.routes.Package}}
+
+import (
+	"database/sql"
+{{- if ne $fw "fiber"}}
+	"net/http"
+{{- end}}
+
+{{- if eq $fw "gin"}}
+
+	"github.com/gin-gonic/gin"
+{{- else if eq $fw "fiber"}}
+
+	"github.com/gofiber/fiber/v2"
+{{- else if eq $fw "chi"}}
+
+	"github.com/go-chi/chi/v5"
+{{- end}}
+	// crudding:imports
+)
+
+// SetupRouter monta as rotas. Sem banco em dbs, os dados ficam em memória.
+{{- if eq $fw "gin"}}
+func SetupRouter(dbs ...*sql.DB) *gin.Engine {
+	r := gin.Default()
+	// crudding:middlewares
+
+	api := r.Group("/api/v1")
+	{
+		api.GET("/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+		// crudding:routes
+	}
+
+	return r
+}
+{{- else if eq $fw "fiber"}}
+func SetupRouter(dbs ...*sql.DB) *fiber.App {
+	app := fiber.New()
+	// crudding:middlewares
+
+	api := app.Group("/api/v1")
+	api.Get("/health", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status": "ok"}) })
+	// crudding:routes
+
+	return app
+}
+{{- else if eq $fw "chi"}}
+func SetupRouter(dbs ...*sql.DB) chi.Router {
+	r := chi.NewRouter()
+	// crudding:middlewares
+
+	r.Route("/api/v1", func(api chi.Router) {
+		api.Get("/health", health)
+		// crudding:routes
+	})
+
+	return r
+}
+
+{{template "health"}}
+{{- else}}
+func SetupRouter(dbs ...*sql.DB) *http.ServeMux {
+	mux := http.NewServeMux()
+	// crudding:middlewares
+
+	mux.HandleFunc("GET /api/v1/health", health)
+	// crudding:routes
+
+	return mux
+}
+
+{{template "health"}}
+{{- end}}
+{{- define "health"}}func health(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}{{end}}

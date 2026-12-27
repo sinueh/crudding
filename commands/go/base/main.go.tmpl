@@ -1,0 +1,28 @@
+package main
+
+import (
+	"database/sql"
+	"log"
+{{- if or (eq .Project.Framework "raw") (eq .Project.Framework "chi")}}
+	"net/http"
+{{- end}}
+{{range imports "main" "config" "routes"}}
+	"{{.}}"
+{{- end}}
+)
+
+func main() {
+	cfg := config.Load()
+	var db *sql.DB
+	// crudding:db-init
+
+	router := {{pkg "main" "routes"}}SetupRouter(db)
+	log.Printf("Servidor HTTP rodando em http://localhost:%s", cfg.Port)
+{{- if eq .Project.Framework "gin"}}
+	log.Fatal(router.Run(":" + cfg.Port))
+{{- else if eq .Project.Framework "fiber"}}
+	log.Fatal(router.Listen(":" + cfg.Port))
+{{- else}}
+	log.Fatal(http.ListenAndServe(":"+cfg.Port, router))
+{{- end}}
+}

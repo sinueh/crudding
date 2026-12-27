@@ -1,0 +1,15 @@
+{
+  "summary": "esqueleto do projeto: servidor HTTP, configuração e os markers dos outros comandos",
+  "once": true,
+  "files": [
+    { "from": "go.mod.tmpl", "to": "go.mod" },
+    { "from": "main.go.tmpl", "to": "{{.Layout.main}}" },
+    { "from": "config.go.tmpl", "to": "{{.Layout.config}}" },
+    { "from": "routes.go.tmpl", "to": "{{.Layout.routes}}" },
+    { "from": "README.md.tmpl", "to": "README.md" },
+    { "from": "gitignore", "to": ".gitignore", "raw": true }
+  ],
+  "routes": ["GET /api/v1/health"],
+  "vars": { "Run": "go run ./{{if ne .Layout.main.Dir \".\"}}{{.Layout.main.Dir}}{{end}}" },
+  "next": ["go mod tidy"]
+}

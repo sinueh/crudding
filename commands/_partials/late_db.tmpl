@@ -1,0 +1,7 @@
+{{- /* Aviso do comando db: o que foi gerado antes dele não usa o banco. */ -}}
+{{- define "late-db"}}
+{{- if ne .engine.Snake "mongo"}}
+{{- range installed "repository"}}O repositório {{.}} foi gerado antes do banco e continua em memória; para usar o {{$.engine}}, remova e adicione de novo. {{end}}
+{{- if installed "auth"}}O auth foi gerado antes do banco e não tem a migração da tabela users: remova e adicione de novo.{{end}}
+{{- end}}
+{{- end}}

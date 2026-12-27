@@ -1,0 +1,77 @@
+{
+  "label": "Go",
+  "frameworks": [
+    "raw",
+    "gin",
+    "fiber",
+    "chi"
+  ],
+  "runtimes": [],
+  "orms": [],
+  "layouts": {
+    "flat": {
+      "main": "main.go",
+      "config": "config/config.go",
+      "routes": "routes.go",
+      "auth": "auth",
+      "model": "{{.name}}_model.go",
+      "types": "{{.name}}_types.go",
+      "repository": "{{.name}}_repository.go",
+      "service": "{{.name}}_service.go",
+      "handler": "{{.name}}_handler.go",
+      "test": "{{.name}}_routes_test.go"
+    },
+    "layered": {
+      "main": "cmd/api/main.go",
+      "config": "internal/config/config.go",
+      "routes": "internal/routes/routes.go",
+      "auth": "internal/auth",
+      "test": "internal/routes/{{.name}}_test.go",
+      "model": "internal/models/{{.name}}.go",
+      "types": "internal/types/{{.name}}.go",
+      "repository": "internal/repository/{{.name}}.go",
+      "service": "internal/service/{{.name}}.go",
+      "handler": "internal/handlers/{{.name}}.go"
+    },
+    "modular": {
+      "main": "cmd/api/main.go",
+      "config": "internal/config/config.go",
+      "routes": "internal/routes/routes.go",
+      "auth": "internal/auth",
+      "test": "internal/routes/{{.name}}_test.go",
+      "model": "internal/{{.name}}/model.go",
+      "types": "internal/{{.name}}/types.go",
+      "repository": "internal/{{.name}}/repository.go",
+      "service": "internal/{{.name}}/service.go",
+      "handler": "internal/{{.name}}/handler.go"
+    },
+    "hexagonal": {
+      "main": "cmd/api/main.go",
+      "config": "internal/config/config.go",
+      "routes": "internal/routes/routes.go",
+      "auth": "internal/auth",
+      "test": "internal/routes/{{.name}}_test.go",
+      "model": "internal/domain/{{.name}}.go",
+      "types": "internal/domain/{{.name}}_types.go",
+      "repository_port": "internal/ports/{{.name}}_repository.go",
+      "service_port": "internal/ports/{{.name}}_service.go",
+      "repository": "internal/adapters/postgres/{{.name}}.go",
+      "service": "internal/application/{{.name}}.go",
+      "handler": "internal/handlers/{{.name}}.go"
+    },
+    "clean_arch": {
+      "main": "cmd/api/main.go",
+      "config": "internal/config/config.go",
+      "routes": "internal/routes/routes.go",
+      "auth": "internal/auth",
+      "test": "internal/routes/{{.name}}_test.go",
+      "model": "internal/domain/{{.name}}.go",
+      "types": "internal/domain/{{.name}}_types.go",
+      "repository_port": "internal/ports/{{.name}}_repository.go",
+      "service_port": "internal/ports/{{.name}}_service.go",
+      "repository": "internal/infrastructure/persistence/{{.name}}.go",
+      "service": "internal/application/{{.name}}.go",
+      "handler": "internal/handlers/{{.name}}.go"
+    }
+  }
+}

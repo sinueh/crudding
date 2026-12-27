@@ -1,0 +1,15 @@
+{
+  "summary": "esqueleto do projeto com um exemplo de API em memória",
+  "once": true,
+  "files": [
+    { "from": "package.json.tmpl", "to": "package.json" },
+    { "from": "{{.Project.Architecture}}/{{.Project.Runtime}}", "to": ".", "raw": true },
+    { "from": "servers/{{.Project.Framework}}.{{.Project.Runtime}}", "to": "{{.Layout.server}}", "raw": true },
+    { "when": "{{eq .Project.Runtime \"ts\"}}", "from": "types.ts", "to": "{{.Layout.types}}", "raw": true },
+    { "when": "{{eq .Project.Runtime \"ts\"}}", "from": "tsconfig.json", "to": "tsconfig.json", "raw": true },
+    { "from": "README.md.tmpl", "to": "README.md" },
+    { "from": "gitignore", "to": ".gitignore", "raw": true }
+  ],
+  "vars": { "Run": "npm start" },
+  "next": ["npm install"]
+}
