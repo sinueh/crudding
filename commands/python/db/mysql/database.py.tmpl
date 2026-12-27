@@ -1,7 +1,7 @@
 {{if eq .orm "sqlalchemy"}}import os
 from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from {{.Layout.config.Module}} import config
@@ -17,7 +17,10 @@ def get_sqlalchemy_engine():
             f"mysql+pymysql://{config.MYSQL_USER}:{config.MYSQL_PASSWORD}@"
             f"{config.MYSQL_HOST}:{config.MYSQL_PORT}/{config.MYSQL_DB}"
         )
-    return create_engine(database_url)
+    url = make_url(database_url)
+    if url.drivername == "mysql":  # sem driver, o SQLAlchemy escolhe um que não está instalado
+        url = url.set(drivername="mysql+pymysql")
+    return create_engine(url)
 
 
 engine = get_sqlalchemy_engine()

@@ -233,3 +233,14 @@ func TestDatabaseHasItsOwnFile(t *testing.T) {
 		}
 	}
 }
+
+// Com o ORM, a DATABASE_URL sem driver (postgresql://, a do .env.example) usa o
+// driver instalado: o SQLAlchemy 2.1 escolheria o psycopg 3.
+func TestPythonORMUsesInstalledDriver(t *testing.T) {
+	for db, want := range map[string]string{"postgres": `url.set(drivername="postgresql+psycopg2")`, "mysql": `url.set(drivername="mysql+pymysql")`} {
+		root := newProject(t, command.Config{Language: "python", Framework: "fastapi", Architecture: "flat"}, "db "+db+" orm:sqlalchemy")
+		if got := readFile(t, root, "src/config/"+db+".py"); !strings.Contains(got, want) {
+			t.Errorf("%s:\n%s", db, got)
+		}
+	}
+}

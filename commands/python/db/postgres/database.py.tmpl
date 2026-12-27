@@ -1,7 +1,7 @@
 {{if eq .orm "sqlalchemy"}}import os
 from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 Base = declarative_base()
@@ -15,7 +15,10 @@ def get_sqlalchemy_engine():
             f"postgresql+psycopg2://{os.getenv('DB_USER', 'postgres')}:{os.getenv('DB_PASSWORD', 'postgres')}@"
             f"{os.getenv('DB_HOST', 'localhost')}:{os.getenv('DB_PORT', '5432')}/{os.getenv('DB_NAME', 'app')}"
         )
-    return create_engine(database_url)
+    url = make_url(database_url)
+    if url.drivername == "postgresql":  # sem driver, o SQLAlchemy escolhe um que não está instalado
+        url = url.set(drivername="postgresql+psycopg2")
+    return create_engine(url)
 
 
 engine = get_sqlalchemy_engine()
