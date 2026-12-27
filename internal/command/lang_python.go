@@ -30,9 +30,11 @@ func (pythonLanguage) clashes(name string) bool {
 	return slices.Contains([]string{"main", "auth", "decimal", "field", "base_model"}, name)
 }
 
-// reservedFields são atributos do BaseModel do Pydantic.
+// reservedFields são atributos do BaseModel do Pydantic e os tipos builtin das
+// anotações: um campo str esconderia o tipo dos que vêm depois dele na classe.
 func (pythonLanguage) reservedFields() []string {
 	return []string{
+		"str", "int", "float", "bool",
 		"copy", "dict", "json", "schema", "schema_json", "construct", "validate", "fields",
 		"parse_obj", "parse_raw", "parse_file", "from_orm", "update_forward_refs", "metadata", "registry",
 		"model_*",
@@ -106,9 +108,32 @@ func (pythonLanguage) complete(value *FieldsValue, list []fields.Field) {
 			pydantic = append(pydantic, "Field")
 		}
 	}
+	// Num campo chamado date, "date: date | None = None" lê a anotação depois de o
+	// nome já valer None, dentro da classe: o tipo vem com outro nome, que nenhum
+	// campo pode ter (começa por _).
+	shadowed := map[string]bool{}
+	for _, view := range value.List {
+		shadowed[view.Column] = true
+	}
 	if len(datetimes) > 0 {
 		slices.Sort(datetimes)
-		imports["from datetime import "+strings.Join(datetimes, ", ")] = true
+		names := slices.Clone(datetimes)
+		for index, name := range names {
+			if shadowed[name] {
+				names[index] = name + " as _" + name
+			}
+		}
+		imports["from datetime import "+strings.Join(names, ", ")] = true
+	}
+	for index := range value.List {
+		view := &value.List[index]
+		if !shadowed[view.Type] || view.Type != "date" && view.Type != "datetime" {
+			continue
+		}
+		for _, decl := range []*string{&view.Decl, &view.InDecl, &view.PatchDecl, &view.OutDecl} {
+			*decl = strings.Replace(*decl, ": "+view.Type, ": _"+view.Type, 1)
+		}
+		view.Type = "_" + view.Type
 	}
 	if value.HasRequired {
 		pydantic = append(pydantic, "field_validator")

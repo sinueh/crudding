@@ -234,6 +234,25 @@ func TestDatabaseHasItsOwnFile(t *testing.T) {
 	}
 }
 
+// Em Python, um campo com o nome do tipo (date: date | None = None) esconderia o
+// tipo dentro da classe: ele vem com outro nome. Os builtins são recusados.
+func TestPythonFieldsNamedLikeTypes(t *testing.T) {
+	root := newProject(t, command.Config{Language: "python", Framework: "fastapi", Architecture: "flat"}, "model appointment date:date datetime:datetime? day:date")
+	model := readFile(t, root, "src/appointment_model.py")
+	for _, want := range []string{"from datetime import date as _date, datetime as _datetime\n", "    date: _date | None = None\n", "    day: _date\n", "    datetime: _datetime | None = None\n"} {
+		if !strings.Contains(model, want) {
+			t.Errorf("sem %q:\n%s", want, model)
+		}
+	}
+	other := newProject(t, command.Config{Language: "python", Framework: "fastapi", Architecture: "flat"}, "model visit day:date")
+	if model := readFile(t, other, "src/visit_model.py"); !strings.Contains(model, "from datetime import date\n") || !strings.Contains(model, "day: date\n") {
+		t.Errorf("sem campo date, o tipo mudou de nome:\n%s", model)
+	}
+	for _, name := range []string{"str", "int", "float", "bool"} {
+		failAdd(t, root, "model thing "+name+":int", "palavra reservada")
+	}
+}
+
 // Com o ORM, a DATABASE_URL sem driver (postgresql://, a do .env.example) usa o
 // driver instalado: o SQLAlchemy 2.1 escolheria o psycopg 3.
 func TestPythonORMUsesInstalledDriver(t *testing.T) {
