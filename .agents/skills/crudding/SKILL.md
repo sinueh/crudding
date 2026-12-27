@@ -173,10 +173,10 @@ Um template é um projeto inteiro guardado em `~/.crudding/templates/`. O que el
 crudding update list --json                  # versões, a atual e a mais nova
 crudding update [<versão>] --dry-run --json  # sem versão, a mais nova; não grava nada
 crudding update [<versão>] --json            # com conflitos, falha e não grava nada
-crudding update [<versão>] --force --json    # nos conflitos, fica o do template
+crudding update [<versão>] --force --json    # nas linhas mudadas dos dois lados, fica a do template
 crudding update rollback                     # desfaz o último update
 ```
 
-Se o `--dry-run` trouxer `conflicts`, o projeto perde o lado dele nesses trechos com `--force`: mostre-os ao usuário antes de usar e refaça depois o que ainda for preciso. Depois de um update, leia `warnings` e rode os testes. Detalhes: [references/templates.md](references/templates.md).
+Se o `--dry-run` trouxer `conflicts`, o projeto perde, com `--force`, as linhas que ele mudou nesses trechos (as que só acrescentou ficam): mostre-os ao usuário antes de usar e refaça depois o que ainda for preciso. Depois de um update, leia `warnings` e rode os testes. Detalhes: [references/templates.md](references/templates.md).
 
 Exportar, importar, baixar do git e projetos de versões antigas (`add endpoint`, `template_endpoint`): [references/templates.md](references/templates.md).

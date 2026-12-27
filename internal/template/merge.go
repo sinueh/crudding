@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,6 +28,19 @@ func (f *file) equal(other *file) bool {
 		return f == other
 	}
 	return f.Exec == other.Exec && bytes.Equal(f.Content, other.Content)
+}
+
+func (f *file) content() []byte {
+	if f == nil {
+		return nil
+	}
+	return f.Content
+}
+
+// isCRLF diz se todas as linhas de content terminam com \r\n.
+func isCRLF(content []byte) bool {
+	lines := bytes.Count(content, []byte("\n"))
+	return lines > 0 && bytes.Count(content, []byte("\r\n")) == lines && !isBinary(content)
 }
 
 type tree map[string]*file
@@ -74,6 +88,13 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 		if err != nil {
 			return merge{}, err
 		}
+		// O projeto com \r\n e o template sem (Windows, core.autocrlf): o fim das
+		// linhas não é uma mudança do projeto. O merge é feito com \n, e o
+		// resultado volta a ter \r\n.
+		original, crlf := ours, ours != nil && isCRLF(ours.Content) && !isCRLF(before.content()) && !isCRLF(after.content())
+		if crlf {
+			ours = &file{bytes.ReplaceAll(ours.Content, []byte("\r\n"), []byte("\n")), ours.Exec}
+		}
 		merged := after
 		switch {
 		case ours.equal(before):
@@ -88,7 +109,8 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 			warn("%s: saiu do template, mas foi alterado no projeto; não foi apagado", rel)
 			continue
 		default:
-			if before == nil {
+			created := before == nil
+			if created {
 				before = &file{Exec: ours.Exec} // criado dos dois lados
 			}
 			merged = &file{Content: after.Content, Exec: ours.Exec}
@@ -99,23 +121,33 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 			case bytes.Equal(ours.Content, before.Content), bytes.Equal(ours.Content, after.Content):
 			case bytes.Equal(before.Content, after.Content):
 				merged.Content = ours.Content
+			case lockfiles[path.Base(rel)] != "":
+				merged.Content = ours.Content
+				warn("%s: mudou no projeto e no template; ficou o do projeto. Gere-o de novo: %s", rel, lockfiles[path.Base(rel)])
 			case isBinary(ours.Content) || isBinary(before.Content) || isBinary(after.Content):
 				result.conflicts = append(result.conflicts, Conflict{Path: rel, Binary: true})
 			default:
-				var conflicts []Conflict
-				if merged.Content, conflicts, err = mergeText(before.Content, ours.Content, after.Content); err != nil {
+				text, err := mergeText(before.Content, ours.Content, after.Content, created)
+				if err != nil {
 					return merge{}, fmt.Errorf("juntar %s: %w", rel, err)
 				}
-				for _, conflict := range conflicts {
+				merged.Content = text.merged
+				for _, conflict := range text.conflicts {
 					conflict.Path = rel
 					result.conflicts = append(result.conflicts, conflict)
 				}
-			}
-			if merged.equal(ours) {
-				continue
+				if text.joined {
+					warn("%s: o projeto e o template acrescentaram linhas no mesmo ponto; ficaram as dos dois, confira a ordem", rel)
+				}
 			}
 		}
-		result.changes = append(result.changes, change{rel, ours, merged})
+		if crlf && merged != nil {
+			merged = &file{bytes.ReplaceAll(merged.Content, []byte("\n"), []byte("\r\n")), merged.Exec}
+		}
+		if merged.equal(original) {
+			continue
+		}
+		result.changes = append(result.changes, change{rel, original, merged})
 	}
 	return result, nil
 }
@@ -148,21 +180,45 @@ func readFile(root *os.Root, rel string) (*file, error) {
 // padrão, 7, para não ser confundido com o texto do arquivo (ex.: um título em rst).
 const conflictMarker = 99
 
-// mergeText faz o merge de três vias com o git. Onde os dois lados mudaram o mesmo
-// trecho, fica o de theirs, e o trecho sai em conflicts.
-func mergeText(base, ours, theirs []byte) (merged []byte, conflicts []Conflict, err error) {
+// lockfiles são os arquivos gerados por ferramentas a partir das dependências, e
+// o comando que gera cada um. Não dá para juntar dois deles linha a linha.
+var lockfiles = map[string]string{
+	"go.sum":            "go mod tidy",
+	"package-lock.json": "npm install",
+	"yarn.lock":         "yarn install",
+	"pnpm-lock.yaml":    "pnpm install",
+	"bun.lock":          "bun install",
+	"poetry.lock":       "poetry lock",
+	"uv.lock":           "uv lock",
+	"Pipfile.lock":      "pipenv lock",
+}
+
+// textMerge é o resultado do mergeText.
+type textMerge struct {
+	merged    []byte
+	conflicts []Conflict
+	// joined diz que os dois lados acrescentaram linhas no mesmo ponto, fora de um
+	// marker, e ficaram as dos dois.
+	joined bool
+}
+
+// mergeText faz o merge de três vias com o git, e resolve os trechos que os dois
+// lados mudaram como diz o hunk.resolve. created diz que o arquivo foi criado dos
+// dois lados: aí não há linhas acrescentadas a um original, e todo trecho que os
+// dois mudaram é um conflito, em que fica o de theirs.
+func mergeText(base, ours, theirs []byte, created bool) (textMerge, error) {
 	dir, err := os.MkdirTemp("", "crudding-merge-*")
 	if err != nil {
-		return nil, nil, fmt.Errorf("criar pasta temporária: %w", err)
+		return textMerge{}, fmt.Errorf("criar pasta temporária: %w", err)
 	}
 	defer os.RemoveAll(dir)
 	for name, content := range map[string][]byte{"base": base, "ours": ours, "theirs": theirs} {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
-			return nil, nil, err
+			return textMerge{}, err
 		}
 	}
-	run := func(option string) ([]byte, bool, error) {
-		cmd := exec.Command("git", "-c", "merge.conflictStyle=merge", "merge-file", "-p", "-q", option, "ours", "base", "theirs")
+	run := func(style string) ([]byte, bool, error) {
+		cmd := exec.Command("git", "merge-file", "-p", "-q", style, fmt.Sprintf("--marker-size=%d", conflictMarker), "ours", "base", "theirs")
 		cmd.Dir = dir
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -176,33 +232,210 @@ func mergeText(base, ours, theirs []byte) (merged []byte, conflicts []Conflict, 
 		}
 		return out, false, nil
 	}
-	merged, conflict, err := run(fmt.Sprintf("--marker-size=%d", conflictMarker))
-	if err != nil || !conflict {
-		return merged, nil, err
+	out, conflict, err := run("--zdiff3")
+	if err != nil { // git anterior ao 2.35
+		out, conflict, err = run("--diff3")
 	}
-	conflicts = readConflicts(merged)
-	merged, _, err = run("--theirs")
-	return merged, conflicts, err
+	if err != nil || !conflict {
+		return textMerge{merged: out}, err
+	}
+	return resolveConflicts(out, created), nil
 }
 
-// readConflicts lê os trechos entre as marcas de conflito do git.
-func readConflicts(merged []byte) []Conflict {
-	var conflicts []Conflict
-	var side *string // o lado que está sendo lido; nil fora de um conflito
-	for line := range strings.Lines(string(merged)) {
+// hunk é um trecho que os dois lados mudaram.
+type hunk struct{ ours, base, theirs string }
+
+// resolveConflicts troca cada trecho entre as marcas de conflito do git pelo
+// resultado do hunk.resolve.
+func resolveConflicts(text []byte, created bool) textMerge {
+	// Primeiro separa os trechos, porque o resolve precisa da linha seguinte.
+	type segment struct {
+		text string
+		hunk *hunk
+	}
+	var segments []segment
+	var side *string
+	for line := range strings.Lines(string(text)) {
+		last := len(segments) - 1
 		switch {
 		case strings.HasPrefix(line, strings.Repeat("<", conflictMarker)):
-			conflicts = append(conflicts, Conflict{})
-			side = &conflicts[len(conflicts)-1].Project
+			segments = append(segments, segment{hunk: &hunk{}})
+			side = &segments[last+1].hunk.ours
+		case side != nil && strings.HasPrefix(line, strings.Repeat("|", conflictMarker)):
+			side = &segments[last].hunk.base
 		case side != nil && strings.HasPrefix(line, strings.Repeat("=", conflictMarker)):
-			side = &conflicts[len(conflicts)-1].Template
+			side = &segments[last].hunk.theirs
 		case side != nil && strings.HasPrefix(line, strings.Repeat(">", conflictMarker)):
 			side = nil
 		case side != nil:
 			*side += line
+		case last < 0 || segments[last].hunk != nil:
+			segments = append(segments, segment{text: line})
+		default:
+			segments[last].text += line
 		}
 	}
-	return conflicts
+	var result textMerge
+	var merged strings.Builder
+	for index, item := range segments {
+		if item.hunk == nil {
+			merged.WriteString(item.text)
+			continue
+		}
+		next := ""
+		if index+1 < len(segments) {
+			next, _, _ = strings.Cut(segments[index+1].text, "\n")
+		}
+		text, outcome := item.hunk.theirs, conflicted
+		if !created {
+			text, outcome = item.hunk.resolve(next)
+		}
+		merged.WriteString(text)
+		switch outcome {
+		case conflicted:
+			result.conflicts = append(result.conflicts, Conflict{Project: item.hunk.ours, Template: item.hunk.theirs})
+		case joined:
+			result.joined = true
+		}
+	}
+	result.merged = []byte(merged.String())
+	return result
+}
+
+// outcome é o que o hunk.resolve fez com um trecho.
+type outcome int
+
+const (
+	resolved   outcome = iota
+	joined             // os dois lados acrescentaram linhas no mesmo ponto
+	conflicted         // os dois mudaram as mesmas linhas
+)
+
+// resolve junta um trecho que os dois lados mudaram. next é a linha que vem
+// depois dele.
+//
+//   - Se um lado manteve o trecho original inteiro e só acrescentou linhas antes
+//     ou depois dele (ex.: um pacote novo ao lado de um que mudou de versão), ficam
+//     as duas mudanças.
+//   - Se os dois só acrescentaram linhas no mesmo ponto, ficam as dos dois, as de
+//     theirs primeiro. Antes de um marker do crudding são as linhas de comandos
+//     diferentes (rotas, imports); fora de um, é joined.
+//   - Senão, é um conflito, e o texto é o de theirs mais as linhas que ours só
+//     acrescentou (ver force).
+func (h hunk) resolve(next string) (string, outcome) {
+	switch {
+	case h.base == "" && (h.ours == "" || h.theirs == ""):
+		return h.theirs + h.ours, resolved
+	case h.base == "" && strings.Contains(next, "crudding:"):
+		return h.theirs + h.ours, resolved
+	case h.base == "":
+		return h.theirs + h.ours, joined
+	}
+	if strings.HasSuffix(h.base, "\n") {
+		for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
+			added, other := sides[0], sides[1]
+			if extra, ok := strings.CutPrefix(added, h.base); ok && !strings.HasPrefix(other, h.base) {
+				return other + extra, resolved
+			}
+			if extra, ok := strings.CutSuffix(added, h.base); ok && strings.HasSuffix(extra, "\n") && !strings.HasSuffix(other, h.base) {
+				return extra + other, resolved
+			}
+		}
+	}
+	return h.force(), conflicted
+}
+
+// maxDiff limita o tamanho dos trechos que o force compara linha a linha.
+const maxDiff = 1 << 22
+
+// force é o trecho de theirs mais as linhas que ours acrescentou sem trocar
+// nenhuma do original. Numa troca de n linhas por mais de n, as que sobram contam
+// como acrescentadas. Cada uma vai para junto da linha original vizinha, se theirs
+// a tem; senão, para o começo ou o fim.
+func (h hunk) force() string {
+	base, ours := lines(h.base), lines(h.ours)
+	if len(base)*len(ours) > maxDiff {
+		return h.theirs
+	}
+	result := lines(h.theirs)
+	ops := diffLines(base, ours)
+	var previous string // a última linha original mantida por ours
+	for start := 0; start < len(ops); {
+		if ops[start].kind == ' ' {
+			previous = ops[start].line
+			start++
+			continue
+		}
+		end, removed := start, 0
+		var added []string
+		for ; end < len(ops) && ops[end].kind != ' '; end++ {
+			if ops[end].kind == '-' {
+				removed++
+			} else {
+				added = append(added, ops[end].line)
+			}
+		}
+		if extra := added[min(removed, len(added)):]; len(extra) > 0 {
+			switch {
+			case end < len(ops) && slices.Contains(result, ops[end].line):
+				at := slices.Index(result, ops[end].line)
+				result = slices.Insert(result, at, extra...)
+			case previous != "" && slices.Contains(result, previous):
+				at := slices.Index(result, previous)
+				result = slices.Insert(result, at+1, extra...)
+			case end == len(ops):
+				result = append(result, extra...)
+			default:
+				result = slices.Insert(result, 0, extra...)
+			}
+		}
+		start = end
+	}
+	return strings.Join(result, "")
+}
+
+// lines separa text em linhas, cada uma com o \n.
+func lines(text string) []string {
+	return slices.Collect(strings.Lines(text))
+}
+
+type diffOp struct {
+	kind byte // ' ' mantida, '-' saiu, '+' entrou
+	line string
+}
+
+// diffLines são as operações que levam a até b, pela maior subsequência comum.
+func diffLines(a, b []string) []diffOp {
+	// common[i][j] é o tamanho da maior subsequência comum de a[i:] e b[j:].
+	common := make([][]int, len(a)+1)
+	for i := range common {
+		common[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+	var ops []diffOp
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			ops = append(ops, diffOp{' ', a[i]})
+			i, j = i+1, j+1
+		case j < len(b) && (i == len(a) || common[i][j+1] >= common[i+1][j]):
+			ops = append(ops, diffOp{'+', b[j]})
+			j++
+		default:
+			ops = append(ops, diffOp{'-', a[i]})
+			i++
+		}
+	}
+	return ops
 }
 
 // mergeManifest leva ao project.crud do projeto as mudanças de base para theirs.

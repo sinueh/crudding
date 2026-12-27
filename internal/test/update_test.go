@@ -46,6 +46,12 @@ const numbered = "um\ndois\ntres\nquatro\ncinco\nseis\nsete\noito\n"
 // atual.
 func updateProject(t *testing.T) (string, func(), string) {
 	t.Helper()
+	return updateProjectNamed(t, "loja")
+}
+
+// updateProjectNamed é o updateProject com outro nome de projeto.
+func updateProjectNamed(t *testing.T, name string) (string, func(), string) {
+	t.Helper()
 	dir := templatesDir(t)
 	repo, commit := gitRepo(t, map[string]string{
 		"project.crud":                      `{"version": 2, "name": "base-api", "layout": {"a": "a"}, "commands": [{"command": "ola", "files": ["ola.txt"]}]}`,
@@ -89,8 +95,8 @@ func updateProject(t *testing.T) (string, func(), string) {
 	runOK(t, "template", "pull", "file://"+repo, "modelo", "--ref", "v2")
 	work := t.TempDir()
 	t.Chdir(work)
-	runOK(t, "template", "use", "modelo", "loja")
-	root := filepath.Join(work, "loja")
+	runOK(t, "template", "use", "modelo", name)
+	root := filepath.Join(work, name)
 	t.Chdir(root)
 	return repo, commit, root
 }
@@ -452,19 +458,15 @@ func TestUpdateGeneratedProject(t *testing.T) {
 	}
 	runIn("crud category name:str")
 	gitTag(t, repo, "v2")
-	got := runUpdate(t, "--force")
+	got := runUpdate(t)
 	m := loadProject(t, root)
 	if !m.Has("crud product") || !m.Has("crud category") {
 		t.Errorf("comandos = %+v; %+v", m.Commands, got)
 	}
-	// Os dois lados puseram rotas no mesmo marker.
-	for _, conflict := range got.Conflicts {
-		if conflict.Path != "src/main.py" {
-			t.Errorf("conflito = %+v", conflict)
-		}
-	}
-	if len(got.Conflicts) == 0 {
-		t.Error("sem conflitos")
+	// Os dois lados puseram rotas no mesmo marker: ficam as dos dois.
+	main := readFile(t, root, "src/main.py")
+	if len(got.Conflicts) != 0 || !strings.Contains(main, "product_router") || !strings.Contains(main, "category_router") {
+		t.Errorf("update = %+v\n%s", got, main)
 	}
 	runUpdate(t, "rollback")
 	assertSameTree(t, before, readTree(t, root))

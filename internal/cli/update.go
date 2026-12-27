@@ -27,8 +27,8 @@ uso:
 
 opções:
   --dry-run               mostra o que mudaria, sem gravar nada (update e rollback)
-  --force                 nos conflitos, fica com o do template (no rollback, com o de
-                          antes do update)
+  --force                 nas linhas que os dois lados mudaram, fica a do template (no
+                          rollback, a de antes do update); as que você acrescentou ficam
   --from <versão>         a versão em que o projeto está, se o project.crud não disser
   --template <template>   o template, baixado com crudding template pull, idem
 
@@ -36,10 +36,18 @@ As versões são as tags do repositório git do template (v2, v3.1). latest é a
 sem contar pré-lançamentos (v4.0.0-rc.1); sem tags, é o topo da branch padrão. Um
 projeto que segue uma branch vai para o topo dela.
 
-Se você e o template mudaram o mesmo trecho, o update mostra os dois lados e para,
-com erro e sem gravar nada. Com --force, esse trecho fica como no template; o resto
-do que você mudou continua. Arquivos criados por comandos (crudding add) não são
-gerados de novo.
+O que não veio do template continua como está:
+  - linhas que você acrescentou ficam, mesmo ao lado de uma que o template mudou
+    (ex.: seus pacotes logo abaixo de um que subiu de versão) ou no mesmo ponto
+    em que o template acrescentou outras (ex.: rotas no mesmo marker);
+  - arquivos criados por você ou por comandos (crudding add) não são tocados;
+  - migrações novas do template ganham números depois das suas;
+  - lockfiles (go.sum, package-lock.json...) mudados dos dois lados ficam como no
+    projeto: gere-os de novo depois (go mod tidy, npm install).
+
+Se você e o template mudaram a mesma linha, o update mostra os dois lados e para,
+com erro e sem gravar nada. Com --force, nessas linhas fica a do template; as que
+você só acrescentou continuam.
 
 exemplos:
   crudding update --dry-run

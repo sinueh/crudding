@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sinueh/crudding/internal/command"
@@ -216,13 +218,24 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
+	renames := renumberMigrations(root, &changes)
 	merged, warnings := mergeManifest(baseManifest, m, theirsManifest)
 	merged.Template = &next
+	for index := range merged.Commands {
+		run := &merged.Commands[index]
+		for _, list := range [][]string{run.Files, run.Kept} {
+			for position, rel := range list {
+				if to, ok := renames[rel]; ok {
+					list[position] = to
+				}
+			}
+		}
+	}
 	encoded, err := manifest.Encode(merged)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	changes.warnings = append(changes.warnings, warnings...)
+	changes.warnings = append(append(changes.warnings, warnings...), droppedRecipes(changes.changes, merged)...)
 	p, err := saveSnapshot(root, snapshot{From: m.Template, To: next, Changes: changes.changes, Before: saved, After: encoded})
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -377,6 +390,78 @@ func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsMani
 	}
 	defer dir.Close()
 	return mergeTrees(dir, base, theirs, droppedFiles(baseManifest, ours, theirsManifest))
+}
+
+// migrationsDir é a pasta das migrações, como na receita migration.
+const migrationsDir = "migrations"
+
+// renumberMigrations dá às migrações que o update cria números depois das que o
+// projeto já tem, se alguma delas não vier depois: duas com o mesmo número, ou uma
+// nova antes da última aplicada, quebram a ferramenta de migração. Devolve os
+// caminhos trocados.
+func renumberMigrations(root string, result *merge) map[string]string {
+	number := func(name string) (int, string, bool) {
+		digits, _, ok := strings.Cut(name, "_")
+		n, err := strconv.Atoi(digits)
+		return n, digits, ok && err == nil
+	}
+	isNew := func(item change) bool {
+		return item.Before == nil && item.After != nil && path.Dir(item.Path) == migrationsDir
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, migrationsDir))
+	last := 0
+	for _, entry := range entries {
+		if n, _, ok := number(entry.Name()); ok {
+			last = max(last, n)
+		}
+	}
+	var numbers []int
+	for _, item := range result.changes {
+		if n, _, ok := number(path.Base(item.Path)); ok && isNew(item) {
+			numbers = append(numbers, n)
+		}
+	}
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	if len(numbers) == 0 || numbers[0] > last {
+		return nil
+	}
+	renames := map[string]string{}
+	warned := map[int]bool{}
+	for index, item := range result.changes {
+		n, digits, ok := number(path.Base(item.Path))
+		if !ok || !isNew(item) {
+			continue
+		}
+		to := fmt.Sprintf("%0*d", len(digits), last+1+slices.Index(numbers, n))
+		name := to + strings.TrimPrefix(path.Base(item.Path), digits)
+		renames[item.Path] = path.Join(migrationsDir, name)
+		result.changes[index].Path = renames[item.Path]
+		if !warned[n] {
+			warned[n] = true
+			migration, _, _ := strings.Cut(name, ".")
+			result.warnings = append(result.warnings, fmt.Sprintf("%s/%s: veio do template com o número %s, que não vem depois das migrações do projeto; foi renumerada", migrationsDir, migration, digits))
+		}
+	}
+	slices.SortFunc(result.changes, func(a, b change) int { return strings.Compare(a.Path, b.Path) })
+	return renames
+}
+
+// droppedRecipes avisa das receitas que o update apaga, mas que o projeto m
+// executou.
+func droppedRecipes(changes []change, m manifest.Manifest) []string {
+	var warnings []string
+	for _, item := range changes {
+		dir, name := path.Split(item.Path)
+		command, ok := strings.CutSuffix(name, ".crud")
+		if item.After != nil || !ok || !strings.HasPrefix(dir, manifest.CommandsDir+"/") {
+			continue
+		}
+		if slices.ContainsFunc(m.Commands, func(run manifest.Run) bool { return run.Command == command }) {
+			warnings = append(warnings, fmt.Sprintf("%s: saiu do template, mas o projeto executou %s; o que ele criou continua e sai com crudding remove", item.Path, command))
+		}
+	}
+	return warnings
 }
 
 // isManifest diz se rel guarda o manifesto, que é juntado à parte.
