@@ -194,6 +194,18 @@ func templateFuncs(m manifest.Manifest, layout Layout, module string) template.F
 			slices.Sort(found)
 			return found
 		},
+		// importPath é o caminho, num import de JS ou TS, do arquivo to visto do
+		// arquivo from: "../models/product.js" (também em TS, como o ESM exige).
+		"importPath": func(from, to any) (string, error) {
+			rel, err := filepath.Rel(path.Dir(fmt.Sprint(from)), fmt.Sprint(to))
+			if err != nil {
+				return "", err
+			}
+			if rel = filepath.ToSlash(rel); !strings.HasPrefix(rel, "../") {
+				rel = "./" + rel
+			}
+			return strings.TrimSuffix(strings.TrimSuffix(rel, ".ts"), ".js") + ".js", nil
+		},
 		// pkg é o qualificador Go de key visto de from: "models." ou "".
 		"pkg": func(from, key string) string {
 			if layout[key].Dir == layout[from].Dir {

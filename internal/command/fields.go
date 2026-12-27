@@ -81,7 +81,7 @@ type language interface {
 	complete(value *FieldsValue, list []fields.Field)
 }
 
-var languages = map[string]language{"go": goLanguage{}, "python": pythonLanguage{}}
+var languages = map[string]language{"go": goLanguage{}, "node": nodeLanguage{}, "python": pythonLanguage{}}
 
 // samples são valores de exemplo em JSON: para criar e para alterar.
 var samples = map[string][2]string{
@@ -95,7 +95,7 @@ var samples = map[string][2]string{
 func parseFields(m manifest.Manifest, spec string) ([]fields.Field, error) {
 	lang, ok := languages[m.Language]
 	if !ok {
-		return nil, fmt.Errorf("campos tipados ainda não são suportados em projetos %q (só em go e python)", m.Language)
+		return nil, fmt.Errorf("campos tipados ainda não são suportados em projetos %q (só em %s)", m.Language, strings.Join(sortedKeys(languages), ", "))
 	}
 	return fields.Parse(strings.Fields(spec), append(lang.keywords(), lang.reservedFields()...)...)
 }

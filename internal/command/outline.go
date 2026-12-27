@@ -30,6 +30,8 @@ func (s *session) outline() map[string][]string {
 			lines = outlineGo(content, strings.HasSuffix(rel, "_test.go"))
 		case ".py":
 			lines = outlinePython(string(content))
+		case ".js", ".ts":
+			lines = outlineNode(string(content))
 		}
 		if len(lines) > 0 {
 			outlines[rel] = lines
@@ -150,6 +152,43 @@ func outlinePython(content string) []string {
 				separator = " "
 			}
 			lines[len(lines)-1] += separator + strings.TrimSpace(match[1])
+		}
+	}
+	return lines
+}
+
+var (
+	nodeFunction  = regexp.MustCompile(`^export ((?:async )?function \w+.*) \{$`)
+	nodeClass     = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{$`)
+	nodeInterface = regexp.MustCompile(`^export interface (\w+[^{]*) \{$`)
+	nodeMethod    = regexp.MustCompile(`^  (?:async )?([a-zA-Z]\w*\(.*) \{$`)
+)
+
+// outlineNode lista as funções, as interfaces e as classes exportadas de um módulo JS ou
+// TS, com os métodos públicos. Conta com a formatação do código gerado: uma
+// assinatura por linha e o corpo indentado com dois espaços.
+func outlineNode(content string) []string {
+	var lines, members []string
+	header := "" // class ou interface aberta
+	for _, line := range strings.Split(content, "\n") {
+		if code, _, ok := strings.Cut(line, "; // "); ok {
+			line = code + ";"
+		}
+		if line == "}" && header != "" {
+			lines = append(lines, header+" { "+strings.Join(members, "; ")+" }")
+			header, members = "", nil
+			continue
+		}
+		if class := nodeClass.FindStringSubmatch(line); class != nil {
+			header = class[1]
+		} else if contract := nodeInterface.FindStringSubmatch(line); contract != nil {
+			header = "interface " + contract[1]
+		} else if method := nodeMethod.FindStringSubmatch(line); method != nil && strings.HasPrefix(header, "class ") {
+			members = append(members, method[1])
+		} else if member, ok := strings.CutSuffix(line, ";"); ok && strings.HasPrefix(header, "interface ") {
+			members = append(members, strings.TrimSpace(member))
+		} else if function := nodeFunction.FindStringSubmatch(line); function != nil {
+			lines = append(lines, function[1])
 		}
 	}
 	return lines
