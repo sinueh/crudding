@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/sinueh/crudding/internal/command"
-	"github.com/sinueh/crudding/internal/manifest"
 	"github.com/sinueh/crudding/internal/project"
 	"github.com/sinueh/crudding/internal/tui"
 )
@@ -203,7 +202,7 @@ func createProject(options newOptions, stdout io.Writer, asJSON bool) error {
 
 // writeProject resume um projeto criado e termina com o que o põe para rodar.
 func writeProject(name, root string, result command.Result, stdout io.Writer, asJSON bool) error {
-	m, err := manifest.Read(filepath.Join(root, manifest.FileName))
+	m, err := command.Load(root)
 	if err != nil {
 		return err
 	}

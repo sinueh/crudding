@@ -57,7 +57,7 @@ func TestTemplateLifecycle(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(root, "scripts/run.sh")); err != nil || info.Mode().Perm()&0o100 == 0 {
 		t.Errorf("run.sh perdeu o bit de execução (%v)", err)
 	}
-	if m, err := manifest.Read(filepath.Join(root, manifest.FileName)); err != nil || m.Name != "Loja Nova" || m.Framework != "lambda" || !slices.Equal(m.Ignore, []string{"*.log"}) {
+	if m, err := manifest.Read(root); err != nil || m.Name != "Loja Nova" || m.Framework != "lambda" || !slices.Equal(m.Ignore, []string{"*.log"}) {
 		t.Errorf("project.crud = %+v, %v", m, err)
 	}
 

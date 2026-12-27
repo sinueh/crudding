@@ -129,6 +129,9 @@ func openProject() (currentProject, error) {
 	if err != nil {
 		return currentProject{}, err
 	}
+	if m, err = command.Load(root); err != nil {
+		return currentProject{}, err
+	}
 	catalog, err := command.OpenCatalog(root)
 	return currentProject{root, m, catalog}, err
 }
@@ -235,7 +238,8 @@ func withHint(name string, err error) error {
 func removeUsage() string {
 	return `Desfaz um comando: apaga os arquivos que ele criou e as linhas que inseriu, e o
 mesmo para os comandos que ele executou. Recusa se outro comando depende dele.
-Usa só o que está no project.crud, então funciona mesmo sem a receita.
+O que cada um criou está em .crudding/lock.json, então funciona mesmo que a receita
+tenha mudado ou sido apagada. Linhas que você alterou ficam, com aviso.
 
 uso:
   crudding remove <comando> [nome]
@@ -305,7 +309,7 @@ func runInit(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if m, err := manifest.Read(filepath.Join(root, manifest.FileName)); errors.Is(err, manifest.ErrOld) {
+	if m, err := manifest.Read(root); errors.Is(err, manifest.ErrOld) {
 		if options.config != (command.Config{}) {
 			return errors.New("este projeto é da versão antiga e já tem a stack; converta com: crudding init")
 		}

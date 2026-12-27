@@ -1,6 +1,7 @@
 package test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,20 +58,23 @@ func TestCustomRecipeRoundTrip(t *testing.T) {
 		t.Errorf("deps.txt com um worker = %q", got)
 	}
 	// O remove não precisa da receita.
-	if err := os.RemoveAll(filepath.Join(root, ".crudding")); err != nil {
+	recipes := map[string]string{}
+	for name, content := range before {
+		if strings.HasPrefix(name, manifest.CommandsDir) && !strings.HasSuffix(name, "/") {
+			recipes[name] = content
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(root, manifest.CommandsDir)); err != nil {
 		t.Fatal(err)
 	}
 	removed := mustRemove(t, root, "worker")
+	for name, content := range recipes {
+		writeFile(t, root, name, content)
+	}
 	if len(removed.Warnings) != 0 {
 		t.Errorf("avisos = %q", removed.Warnings)
 	}
-	after := readTree(t, root)
-	for name := range before {
-		if strings.HasPrefix(name, ".crudding") {
-			delete(before, name)
-		}
-	}
-	assertSameTree(t, before, after)
+	assertSameTree(t, before, readTree(t, root))
 }
 
 // O merge não reescreve o que não é dele, e o remove tira só o que ele pôs.
@@ -256,16 +260,20 @@ func TestRecipeSymlinksDoNotEscape(t *testing.T) {
 	failAdd(t, root, "leak", "leak")
 }
 
-// O project.crud pode ter sido editado ou vir de terceiros: o remove não confia
-// nos caminhos dele.
-func TestRemoveRefusesUnsafeManifest(t *testing.T) {
+// O lock pode ter sido editado ou vir de terceiros: o remove não confia nos caminhos
+// dele.
+func TestRemoveRefusesUnsafeLock(t *testing.T) {
 	root := customProject(t, map[string]string{"x.crud": `{"files": [{"from": "f", "to": "x.txt"}]}`, "x/f": "x"})
 	mustAdd(t, root, "x")
 	writeFile(t, filepath.Dir(root), "vizinho.txt", "fica")
-	content := readFile(t, root, manifest.FileName)
-	writeFile(t, root, manifest.FileName, strings.Replace(content, `"x.txt"`, `"../vizinho.txt"`, 1))
-	if _, err := command.Remove(root, "x", ""); err == nil || !strings.Contains(err.Error(), "inválido") {
-		t.Errorf("err = %v", err)
+	lock := readFile(t, root, manifest.LockFile)
+	for _, rel := range []string{"../vizinho.txt", manifest.LockFile, manifest.FileName} {
+		for _, item := range []string{`"%s"`, `{"%s": "compartilhado x"}`, `{"%s": "avulsa x"}`, `{"%s": {}}`} {
+			writeFile(t, root, manifest.LockFile, strings.Replace(lock, `"x.txt"`, fmt.Sprintf(item, rel), 1))
+			if _, err := command.Remove(root, "x", ""); err == nil || !strings.Contains(err.Error(), manifest.LockFile) {
+				t.Errorf("%s em %s: err = %v", rel, item, err)
+			}
+		}
 	}
 	if !exists(filepath.Dir(root), "vizinho.txt") {
 		t.Error("apagou um arquivo fora do projeto")
@@ -282,11 +290,11 @@ func TestOldManifestIsRefused(t *testing.T) {
 
 func TestRemoveBlockOnlyRemovesFirstMatchingSequence(t *testing.T) {
 	content := []byte("a\n}\nb\n  x\n  }\nc\n")
-	if got, ok := patch.RemoveBlock(content, []string{"x", "}"}); !ok || string(got) != "a\n}\nb\nc\n" {
-		t.Fatalf("RemoveBlock = %q, %v", got, ok)
+	if got, ok := patch.RemoveMarked(content, 2, patch.Mark("x", "}")); !ok || string(got) != "a\n}\nb\nc\n" {
+		t.Fatalf("RemoveMarked = %q, %v", got, ok)
 	}
-	if _, ok := patch.RemoveBlock(content, []string{"x", "c"}); ok {
-		t.Fatal("RemoveBlock aceitou linhas que não são seguidas")
+	if _, ok := patch.RemoveMarked(content, 2, patch.Mark("x", "c")); ok {
+		t.Fatal("RemoveMarked aceitou linhas que não são seguidas")
 	}
 }
 

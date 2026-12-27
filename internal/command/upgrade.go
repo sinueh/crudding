@@ -31,9 +31,14 @@ func Upgrade(root string) (Result, error) {
 		m.Layout = stack.Layouts[old.Architecture]
 	}
 	for _, run := range old.Commands {
-		m.Commands = append(m.Commands, manifest.Run{
-			Command: run.Command, Name: run.Name, Args: run.Args, Files: run.Files, Inserts: run.Inserts, Merged: run.Edited,
-		})
+		converted := manifest.Run{
+			Command: run.Command, Name: run.Name, Args: run.Args, Files: run.Files, Merged: run.Edited,
+		}
+		for _, lines := range run.Inserts {
+			converted.Inserts = append(converted.Inserts, manifest.NewInserts(lines.Path, lines.Lines, lines.Each)...)
+		}
+		converted.Line = manifest.LineOf(converted)
+		m.Commands = append(m.Commands, converted)
 	}
 	s := &session{root: root, m: m}
 	return s.commit(func() error {

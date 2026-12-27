@@ -32,7 +32,7 @@ type Example struct {
 // markers nos arquivos de Register e registra o exemplo como uma execução do
 // comando, para "crudding remove" também tirá-lo.
 func CreateFromExample(root string, example Example) (Result, error) {
-	m, err := manifest.Read(filepath.Join(root, manifest.FileName))
+	m, err := Load(root)
 	if err != nil {
 		return Result{}, err
 	}
@@ -155,8 +155,9 @@ func (s *session) createFromExample(example Example, others []string) error {
 				}
 				// Linhas que a cópia tem diferentes são registradas assim mesmo: o
 				// remove não as acha e avisa.
-				if _, found := patch.RemoveBlock(content, renamed); found || len(runs[index].Files) > 0 {
-					runs[index].Inserts = append(runs[index].Inserts, manifest.Lines{Path: target, Lines: renamed})
+				inserts := manifest.NewInserts(target, renamed, false)
+				if _, at := patch.FindMarked(content, inserts[0].Count, inserts[0].Mark); at >= 0 || len(runs[index].Files) > 0 {
+					runs[index].Inserts = append(runs[index].Inserts, inserts...)
 				}
 			}
 		}
@@ -182,6 +183,7 @@ func (s *session) createFromExample(example Example, others []string) error {
 	s.result.add(applied)
 	for _, run := range runs {
 		if len(run.Files)+len(run.Inserts) > 0 {
+			run.Line = manifest.LineOf(run)
 			s.m.Commands = append(s.m.Commands, run)
 		}
 	}

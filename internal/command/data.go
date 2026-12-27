@@ -330,8 +330,10 @@ func checkPath(rel string) error {
 	if !fs.ValidPath(rel) || rel == "." || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return fmt.Errorf("caminho %q inválido: use um caminho relativo dentro do projeto, sem \"..\"", rel)
 	}
-	if rel == manifest.FileName || rel == manifest.CommandsDir || strings.HasPrefix(rel, manifest.CommandsDir+"/") {
-		return fmt.Errorf("%s não pode ser alterado por um comando", rel)
+	for _, reserved := range []string{manifest.FileName, manifest.LockFile, manifest.CommandsDir, manifest.RunsDir} {
+		if rel == reserved || strings.HasPrefix(rel, reserved+"/") {
+			return fmt.Errorf("%s não pode ser alterado por um comando", rel)
+		}
 	}
 	return nil
 }

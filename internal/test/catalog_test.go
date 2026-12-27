@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sinueh/crudding/internal/command"
+	"github.com/sinueh/crudding/internal/manifest"
 )
 
 // allFields usa todos os tipos de campo.
@@ -63,8 +64,13 @@ func TestPiecesEqualCrud(t *testing.T) {
 			const fields = " name:str price:decimal"
 			whole := readTree(t, newProject(t, config, "db postgres -- crud product"+fields))
 			pieces := readTree(t, newProject(t, config, "db postgres -- model product"+fields+" -- migration product -- repository product -- service product -- handler product -- test product"))
-			delete(whole, "project.crud") // só um deles registra o crud
-			delete(pieces, "project.crud")
+			for _, tree := range []map[string]string{whole, pieces} { // só um deles registra o crud
+				for name := range tree {
+					if name == manifest.FileName || name == manifest.LockFile {
+						delete(tree, name)
+					}
+				}
+			}
 			assertSameTree(t, whole, pieces)
 		})
 	}
@@ -127,7 +133,7 @@ func TestPieceBringsOnlyItsCode(t *testing.T) {
 	}
 	after := readTree(t, root)
 	for name, content := range before {
-		if name != "project.crud" && after[name] != content {
+		if name != manifest.FileName && name != manifest.LockFile && after[name] != content {
 			t.Errorf("model alterou %s", name)
 		}
 	}

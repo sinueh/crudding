@@ -12,13 +12,17 @@ import (
 	"github.com/sinueh/crudding/internal/patch"
 )
 
-// Remove desfaz a execução name de command, e as dos comandos que ela usou, só
-// com o que está no project.crud: a receita não precisa mais existir. Com name
-// vazio e uma única execução de command, remove essa. Um comando usado por mais de
-// uma execução só sai com a última. Recusa se outra execução depende de alguma
-// das que sairiam.
+// Remove desfaz a execução name de command, e as dos comandos que ela usou, com o
+// que o lock diz que elas fizeram: a receita pode ter mudado ou nem existir mais. Com name vazio e uma única
+// execução de command, remove essa. Um comando usado por mais de uma execução só
+// sai com a última. Recusa se outra execução depende de alguma das que sairiam.
 func Remove(root, command, name string) (Result, error) {
-	m, err := manifest.Read(filepath.Join(root, manifest.FileName))
+	catalog, err := OpenCatalog(root)
+	if err != nil {
+		return Result{}, err
+	}
+	defer catalog.Close()
+	m, err := load(root, catalog)
 	if err != nil {
 		return Result{}, err
 	}
@@ -73,7 +77,11 @@ func Remove(root, command, name string) (Result, error) {
 		}
 	}
 
-	s := &session{root: root, m: m}
+	if run := m.Commands[m.Find(target)]; run.Lost {
+		return Result{}, fmt.Errorf("não dá para saber o que %s criou: ele não está em %s, e a receita falhou: %w; apague à mão e tire a linha dele de commands, no %s", target, manifest.LockFile, run.Err, manifest.FileName)
+	}
+
+	s := &session{root: root, m: m, catalog: catalog}
 	return s.commit(func() error {
 		// Na ordem inversa da execução.
 		for index := len(s.m.Commands) - 1; index >= 0; index-- {
@@ -87,8 +95,13 @@ func Remove(root, command, name string) (Result, error) {
 			}
 		}
 		for index := range s.m.Commands {
-			uses := slices.DeleteFunc(slices.Clone(s.m.Commands[index].Uses), func(key string) bool { return slices.Contains(targets, key) })
-			s.m.Commands[index].Uses = uses
+			run := &s.m.Commands[index]
+			run.Uses = slices.DeleteFunc(slices.Clone(run.Uses), func(key string) bool { return slices.Contains(targets, key) })
+		}
+		for _, run := range s.m.Commands {
+			if run.Err != nil {
+				appendNew(&s.result.Warnings, fmt.Sprintf("%s: a receita não pôde ser lida, então não deu para conferir se ele depende do que saiu", run.Key()))
+			}
 		}
 		return nil
 	})
@@ -118,12 +131,15 @@ func (s *session) undo(run manifest.Run) error {
 		paths = append(paths, merge.Path)
 	}
 	for _, rel := range paths {
-		if err := checkPath(rel); err != nil { // o project.crud pode ter sido editado à mão
-			return fmt.Errorf("registro em %s: %w", manifest.FileName, err)
+		if err := checkPath(rel); err != nil { // o lock pode ter sido editado à mão
+			return fmt.Errorf("%s: %w", manifest.LockFile, err)
 		}
 	}
 	warn := func(format string, args ...any) { appendNew(&s.result.Warnings, fmt.Sprintf(format, args...)) }
 
+	if missing := slices.DeleteFunc(slices.Clone(run.Files), s.exists); len(missing) > 0 {
+		warn("%s: não existe mais; se foi movido ou renomeado, apague à mão", strings.Join(missing, ", "))
+	}
 	p := patch.Patch{Deletes: slices.Clone(run.Files)}
 	contents := map[string][]byte{}
 	read := func(rel string) ([]byte, bool) {
@@ -144,21 +160,12 @@ func (s *session) undo(run manifest.Run) error {
 		if !ok {
 			continue
 		}
-		blocks := [][]string{insert.Lines}
-		if insert.Each {
-			blocks = nil
-			for _, line := range insert.Lines {
-				if !claims(s.m.Commands, insert.Path, line) {
-					blocks = append(blocks, []string{line})
-				}
-			}
+		if insert.Each && claimsMark(s.m.Commands, insert.Path, insert.Mark) {
+			continue
 		}
-		for _, block := range blocks {
-			changed, found := patch.RemoveBlock(content, block)
-			if !found && !insert.Each { // linhas avulsas costumam ser movidas (go mod tidy, isort)
-				warn("%s: linhas de %s mudaram ou já foram apagadas; confira à mão", insert.Path, run.Key())
-			}
-			content = changed
+		content, found := patch.RemoveMarked(content, insert.Count, insert.Mark)
+		if !found && !insert.Each { // linhas avulsas costumam ser movidas (go mod tidy, isort)
+			warn("%s: linhas de %s mudaram ou já foram apagadas; confira à mão", insert.Path, run.Key())
 		}
 		contents[insert.Path] = content
 	}
@@ -195,7 +202,7 @@ func (s *session) undo(run manifest.Run) error {
 				continue
 			}
 		}
-		if strings.TrimSpace(string(content)) != strings.TrimSpace(shared.Content) {
+		if !shared.IsInitial(string(content)) {
 			continue
 		}
 		if path.Base(shared.Path) == "__init__.py" && !s.onlyPackageFile(path.Dir(shared.Path), run.Files) {

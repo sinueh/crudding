@@ -64,19 +64,22 @@ type session struct {
 	result  Result
 	toShow  []string // arquivos de outline das receitas
 	running []string // pilha de use, para recusar ciclos
+	// replay refaz a conta do que os comandos fizeram, sem gravar nem conferir nada.
+	replay bool
+	// lock é, no replay, o que o projeto tem anotado de cada execução, e recovering,
+	// as que estão sendo tiradas só dele.
+	lock       map[string]manifest.Run
+	recovering []string
 }
 
-// commit roda steps e grava o project.crud; em qualquer erro, desfaz tudo.
+// commit roda steps e grava o project.crud e o lock; em qualquer erro, desfaz tudo.
 func (s *session) commit(steps func() error) (Result, error) {
 	err := steps()
 	if err == nil {
-		target := filepath.Join(s.root, manifest.FileName)
-		if err = s.journal.Keep(target); err == nil {
-			if err = manifest.Write(s.root, s.m); err == nil {
-				appendNew(&s.result.Modified, manifest.FileName)
-				s.result.Outline = s.outline()
-				return s.result, nil
-			}
+		if _, err = manifest.Save(s.root, s.m, &s.journal); err == nil {
+			appendNew(&s.result.Modified, manifest.FileName)
+			s.result.Outline = s.outline()
+			return s.result, nil
 		}
 	}
 	if rollbackErr := s.journal.Rollback(); rollbackErr != nil {
@@ -88,30 +91,39 @@ func (s *session) commit(steps func() error) (Result, error) {
 // Add executa os comandos de steps, em ordem, no projeto em root. É tudo ou
 // nada: se um falhar, o projeto fica como estava.
 func Add(root string, catalog *Catalog, steps []Step) (Result, error) {
-	m, err := manifest.Read(filepath.Join(root, manifest.FileName))
+	m, err := load(root, catalog)
 	if err != nil {
 		return Result{}, err
 	}
 	s := &session{root: root, m: m, catalog: catalog}
 	return s.commit(func() error {
 		for _, step := range steps {
-			recipe, err := catalog.Load(m.Language, step.Command)
-			if err != nil {
+			if err := s.step(step, manifest.JoinLine(append([]string{step.Command}, step.Args...))); err != nil {
 				return err
-			}
-			values, err := recipe.parseArgs(step.Args)
-			if err == nil {
-				err = s.run(recipe, values)
-			}
-			if err != nil {
-				return fmt.Errorf("%s: %w", step.Command, err)
 			}
 		}
 		return nil
 	})
 }
 
-func (s *session) run(recipe Recipe, values map[string]string) error {
+// step executa um comando do usuário; line é como ele fica no project.crud.
+func (s *session) step(step Step, line string) error {
+	recipe, err := s.catalog.Load(s.m.Language, step.Command)
+	if err != nil {
+		return err
+	}
+	values, err := recipe.parseArgs(step.Args)
+	if err == nil {
+		err = s.run(recipe, values, line)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", step.Command, err)
+	}
+	return nil
+}
+
+// run executa uma receita. line fica vazia se outra a executou por use.
+func (s *session) run(recipe Recipe, values map[string]string, line string) error {
 	if slices.Contains(s.running, recipe.Name) {
 		return fmt.Errorf("use em ciclo: %s", strings.Join(append(s.running, recipe.Name), " -> "))
 	}
@@ -124,16 +136,16 @@ func (s *session) run(recipe Recipe, values map[string]string) error {
 		key = recipe.key(values)
 	}
 	if s.m.Has(key) {
-		return fmt.Errorf("%s já foi executado (para refazer: crudding remove %s)", key, key)
+		return fmt.Errorf("%s %w (para refazer: crudding remove %s)", key, errDone, key)
 	}
 	if err != nil {
 		return err
 	}
-	run := manifest.Run{Command: recipe.Name, Name: recipe.runName(values)}
-	if recipe.Once && len(s.m.Names(recipe.Name)) > 0 {
+	run := manifest.Run{Command: recipe.Name, Name: recipe.runName(values), Line: line}
+	if !s.replay && recipe.Once && len(s.m.Names(recipe.Name)) > 0 {
 		return fmt.Errorf("%s só pode ser executado uma vez (para desfazer: crudding remove %s)", recipe.Name, recipe.Name)
 	}
-	scope, err := newScope(s.root, s.m, recipe, values)
+	scope, err := s.scope(recipe, values)
 	if err != nil {
 		return err
 	}
@@ -142,17 +154,17 @@ func (s *session) run(recipe Recipe, values map[string]string) error {
 		return err
 	}
 	for _, key := range conflicts {
-		if s.m.Has(key) {
+		if !s.replay && s.m.Has(key) {
 			return fmt.Errorf("não pode ser usado junto com %s", key)
 		}
 	}
 
-	if run.Uses, err = s.use(recipe, scope); err != nil {
+	if run.Uses, err = s.use(recipe, scope, key); err != nil {
 		return err
 	}
 	if len(run.Uses) > 0 {
 		// Os comandos usados podem ter mudado vars e o número da migração.
-		if scope, err = newScope(s.root, s.m, recipe, values); err != nil {
+		if scope, err = s.scope(recipe, values); err != nil {
 			return err
 		}
 	}
@@ -160,15 +172,19 @@ func (s *session) run(recipe Recipe, values map[string]string) error {
 		return err
 	}
 
-	changes, err := s.build(recipe, scope, &run)
-	if err != nil {
-		return err
+	if !s.replay || !s.fromLock(&run) {
+		changes, err := s.build(recipe, scope, &run)
+		if err != nil {
+			return err
+		}
+		if !s.replay {
+			applied, err := patch.Apply(s.root, changes, &s.journal)
+			if err != nil {
+				return err
+			}
+			s.result.add(applied)
+		}
 	}
-	applied, err := patch.Apply(s.root, changes, &s.journal)
-	if err != nil {
-		return err
-	}
-	s.result.add(applied)
 
 	for _, arg := range recipe.Args {
 		if arg.Type != TypeName && values[arg.Name] != "" {
@@ -195,15 +211,28 @@ func (s *session) run(recipe Recipe, values map[string]string) error {
 		return err
 	}
 	s.m.Commands = append(s.m.Commands, run)
+	if s.replay {
+		return nil
+	}
 	s.result.Keys = append(s.result.Keys, run.Key())
 	return s.report(recipe, scope, run)
 }
 
+// scope são os dados da receita. No replay, o número da migração vira um padrão.
+func (s *session) scope(recipe Recipe, values map[string]string) (*scope, error) {
+	scope, err := newScope(s.root, s.m, recipe, values)
+	if err == nil && s.replay {
+		scope.data["Migration"] = migrationPattern
+	}
+	return scope, err
+}
+
 // use executa os comandos de recipe.Use que ainda não foram executados e devolve
 // as chaves deles e as dos que outro comando já tinha executado por use: esses
-// passam a ter mais de um dono. Os que o usuário rodou à parte são só dele.
-func (s *session) use(recipe Recipe, scope *scope) ([]string, error) {
-	var used []string
+// passam a ter mais de um dono. Os que o usuário rodou à parte são só dele. No
+// replay, não executa os que o lock de owner não tem: foram removidos à parte, ou a
+// receita só passou a usá-los depois.
+func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string, err error) {
 	for index, use := range recipe.Use {
 		label := fmt.Sprintf("use[%d]", index)
 		if ok, err := scope.when(label, use.When); err != nil || !ok {
@@ -230,16 +259,20 @@ func (s *session) use(recipe Recipe, scope *scope) ([]string, error) {
 				values[key] = value
 			}
 		}
-		if key := other.key(values); s.m.Has(key) {
+		key := other.key(values)
+		if s.m.Has(key) {
 			if usedBy(s.m.Commands, key) {
 				used = append(used, key)
 			}
 			continue
 		}
-		if err := s.run(other, values); err != nil {
+		if record, ok := s.lock[owner]; ok && !slices.Contains(record.Uses, key) {
+			continue
+		}
+		if err := s.run(other, values, ""); err != nil {
 			return nil, fmt.Errorf("%s: %w", other.Name, err)
 		}
-		used = append(used, other.key(values))
+		used = append(used, key)
 	}
 	return used, nil
 }
@@ -270,7 +303,7 @@ func (s *session) requires(recipe Recipe, scope *scope, values map[string]string
 		}
 	}
 	for _, key := range keys {
-		if !s.m.Has(key) {
+		if !s.replay && !s.m.Has(key) {
 			return nil, fmt.Errorf("precisa de %q, que ainda não foi executado; rode antes: crudding add %s", key, s.provider(key))
 		}
 	}
@@ -322,7 +355,7 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 
 	// share garante que um arquivo usado por vários comandos exista.
 	share := func(rel, content string) {
-		run.Shared = append(run.Shared, manifest.SharedFile{Path: rel, Content: content})
+		run.Shared = append(run.Shared, manifest.NewShared(rel, content))
 		planned := slices.ContainsFunc(p.Files, func(file patch.File) bool { return file.Path == rel })
 		if !planned && !s.exists(rel) {
 			p.Files = append(p.Files, patch.File{Path: rel, Content: []byte(content)})
@@ -342,7 +375,7 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 		}
 	}
 	for _, dir := range packageDirs {
-		if s.exists(dir+"/__init__.py") && !s.owned(dir+"/__init__.py") {
+		if !s.replay && s.exists(dir+"/__init__.py") && !s.owned(dir+"/__init__.py") {
 			continue // já era do usuário
 		}
 		share(dir+"/__init__.py", "")
@@ -367,7 +400,7 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 		if err != nil {
 			return p, fmt.Errorf("%s: %w", label, err)
 		}
-		if insert.Create != "" && !slices.ContainsFunc(run.Shared, func(file manifest.SharedFile) bool { return file.Path == into }) {
+		if insert.Create != "" && !slices.ContainsFunc(run.Shared, func(file manifest.Shared) bool { return file.Path == into }) {
 			share(into, insert.Create)
 		}
 		lines, err := scope.lines(label, insert.From, insert.Lines)
@@ -377,7 +410,7 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 		if insert.Unique {
 			lines = s.claim(&p, run, into, lines)
 		} else if len(lines) > 0 {
-			run.Inserts = append(run.Inserts, manifest.Lines{Path: into, Lines: lines})
+			run.Inserts = append(run.Inserts, manifest.NewInserts(into, lines, false)...)
 		}
 		if len(lines) > 0 {
 			p.Inserts = append(p.Inserts, patch.Insert{Path: into, Marker: marker, Lines: lines})
@@ -451,7 +484,9 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 		p.Rewrites = append(p.Rewrites, patch.Rewrite{Path: into, Edit: func(content []byte) ([]byte, error) { return mergeJSON(content, values) }})
 	}
 
-	s.formatGo(&p)
+	if !s.replay {
+		s.formatGo(&p)
+	}
 	return p, nil
 }
 
@@ -479,6 +514,12 @@ func (s *session) files(scope *scope, label string, file File) ([]patch.File, er
 		if err != nil {
 			return nil, err
 		}
+		if s.replay { // só interessa o caminho
+			if to, ok := s.onDisk(to); ok {
+				return []patch.File{{Path: to}}, nil
+			}
+			return nil, nil
+		}
 		content, err := read(from, file.Raw)
 		return []patch.File{{Path: to, Content: content}}, err
 	}
@@ -501,6 +542,12 @@ func (s *session) files(scope *scope, label string, file File) ([]patch.File, er
 		if err := checkPath(rel); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
+		if s.replay {
+			if rel, ok := s.onDisk(rel); ok {
+				files = append(files, patch.File{Path: rel})
+			}
+			return nil
+		}
 		content, err := read(name, !rendered)
 		files = append(files, patch.File{Path: rel, Content: content})
 		return err
@@ -518,16 +565,16 @@ func (s *session) claim(p *patch.Patch, run *manifest.Run, into string, lines []
 		if strings.TrimSpace(line) == "" || slices.ContainsFunc(missing, func(other string) bool { return patch.SameLine(other, line) }) {
 			continue
 		}
-		if !patch.HasLine(content, line) {
+		switch {
+		case s.replay:
+		case !patch.HasLine(content, line):
 			missing = append(missing, line)
-		} else if !claims(s.m.Commands, into, line) {
+		case !claims(s.m.Commands, into, line):
 			continue
 		}
 		claimed = append(claimed, line)
 	}
-	if len(claimed) > 0 {
-		run.Inserts = append(run.Inserts, manifest.Lines{Path: into, Lines: claimed, Each: true})
-	}
+	run.Inserts = append(run.Inserts, manifest.NewInserts(into, claimed, true)...)
 	return missing
 }
 
@@ -545,6 +592,10 @@ func (s *session) planned(p *patch.Patch, rel string) []byte {
 // claimMerge anota em run o que um merge acrescenta ao JSON into, para o remove
 // tirar. Um valor trocado não tem volta: fica em Merged, só para o aviso.
 func (s *session) claimMerge(p *patch.Patch, run *manifest.Run, into string, values map[string]any) error {
+	if s.replay {
+		run.Merges = append(run.Merges, manifest.Merge{Path: into, Value: values})
+		return nil
+	}
 	content := s.planned(p, into)
 	if content == nil {
 		return nil // o patch.Apply recusa, dizendo que o arquivo não existe
@@ -565,9 +616,13 @@ func (s *session) claimMerge(p *patch.Patch, run *manifest.Run, into string, val
 
 // claims diz se alguma das execuções usa a linha avulsa line de rel.
 func claims(runs []manifest.Run, rel, line string) bool {
+	return claimsMark(runs, rel, patch.Mark(line))
+}
+
+func claimsMark(runs []manifest.Run, rel, mark string) bool {
 	return slices.ContainsFunc(runs, func(run manifest.Run) bool {
-		return slices.ContainsFunc(run.Inserts, func(insert manifest.Lines) bool {
-			return insert.Each && insert.Path == rel && slices.ContainsFunc(insert.Lines, func(other string) bool { return patch.SameLine(other, line) })
+		return slices.ContainsFunc(run.Inserts, func(insert manifest.Insert) bool {
+			return insert.Each && insert.Path == rel && insert.Mark == mark
 		})
 	})
 }
@@ -575,7 +630,7 @@ func claims(runs []manifest.Run, rel, line string) bool {
 // owned diz se rel foi criado como arquivo compartilhado por outro comando.
 func (s *session) owned(rel string) bool {
 	return slices.ContainsFunc(s.m.Commands, func(run manifest.Run) bool {
-		return slices.ContainsFunc(run.Shared, func(file manifest.SharedFile) bool { return file.Path == rel })
+		return slices.ContainsFunc(run.Shared, func(file manifest.Shared) bool { return file.Path == rel })
 	})
 }
 

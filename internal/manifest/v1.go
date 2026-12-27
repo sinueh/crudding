@@ -26,7 +26,7 @@ type V1 struct {
 		Name    string            `json:"name"`
 		Args    map[string]string `json:"args"`
 		Files   []string          `json:"files"`
-		Inserts []Lines           `json:"inserts"`
+		Inserts []OldLines        `json:"inserts"`
 		Edited  []string          `json:"edited"`
 	} `json:"commands"`
 }

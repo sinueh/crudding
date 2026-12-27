@@ -83,6 +83,9 @@ func listCommands(stdout io.Writer, asJSON bool) error {
 		return err
 	}
 	root, m, findErr := manifest.Find(dir)
+	if findErr == nil {
+		m, findErr = command.Load(root)
+	}
 	languages := []string{m.Language}
 	if findErr != nil {
 		root, languages = "", nil

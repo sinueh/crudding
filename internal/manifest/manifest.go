@@ -4,7 +4,6 @@
 package manifest
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,15 +11,24 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/sinueh/crudding/internal/patch"
 )
 
 const (
 	FileName = "project.crud"
-	// Version 2: o projeto é descrito só pelos comandos executados. A versão 1
-	// (endpoints, template_endpoint, files...) é de antes dessa mudança.
-	Version = 2
+	// Version 3: os comandos ficam como foram digitados. Na 2, cada um trazia o
+	// registro do que fez; ela é lida, e convertida ao gravar. A 1 (endpoints,
+	// template_endpoint, files...) é de antes de o projeto ser descrito só pelos
+	// comandos executados.
+	Version = 3
 	// CommandsDir é a pasta, relativa à raiz, das receitas do projeto.
 	CommandsDir = ".crudding/commands"
+	// LockFile diz o que cada comando criou e onde inseriu código, para o remove.
+	LockFile = ".crudding/lock.json"
+	// RunsDir guardou, por pouco tempo, o que hoje está no LockFile. É lida e apagada
+	// ao gravar.
+	RunsDir = ".crudding/runs"
 )
 
 // ErrOld é o erro de ler um project.crud da versão 1.
@@ -39,13 +47,27 @@ type Manifest struct {
 	// Ignore são os arquivos e pastas que não vão para um template feito deste
 	// projeto, na sintaxe simples do .gitignore.
 	Ignore []string `json:"ignore,omitempty"`
-	// Commands são as execuções de "crudding add", na ordem.
-	Commands []Run `json:"commands"`
+	// Commands são as execuções de "crudding add", na ordem, incluindo as disparadas
+	// por use. No project.crud, só as linhas (ver store.go).
+	Commands []Run `json:"-"`
+	// Lock são os registros lidos do LockFile, pela chave. command.Load os passa
+	// para Commands.
+	Lock map[string]Run `json:"-"`
+	// Legacy diz que Commands já veio com os registros, de um projeto antigo.
+	Legacy bool `json:"-"`
 }
 
 // Run é uma execução de "crudding add <command>": o que ela criou e mudou, para
-// o "crudding remove" desfazer sem precisar da receita.
+// o "crudding remove" desfazer.
 type Run struct {
+	// Line é o comando como o usuário o digitou; vazia se outro o executou por use.
+	Line string `json:"-"`
+	// Err diz por que a receita não pôde ser usada (ex.: foi apagada).
+	Err error `json:"-"`
+	// Lost é quando, além disso, o LockFile não tem o comando: não há como saber o
+	// que ele fez.
+	Lost bool `json:"-"`
+
 	Command string `json:"command"`
 	// Name é o valor do argumento do tipo name (vazio se o comando não tem um).
 	Name string            `json:"name,omitempty"`
@@ -62,8 +84,8 @@ type Run struct {
 	Kept []string `json:"kept,omitempty"`
 	// Shared são arquivos que vários comandos usam (ex.: docker-compose.yml):
 	// só são apagados quando voltam ao conteúdo inicial.
-	Shared  []SharedFile `json:"shared,omitempty"`
-	Inserts []Lines      `json:"inserts,omitempty"`
+	Shared  []Shared `json:"-"`
+	Inserts []Insert `json:"-"`
 	// Merges são os valores acrescentados por merge em arquivos JSON.
 	Merges []Merge `json:"merges,omitempty"`
 	// Merged são os JSON em que algum valor foi trocado, que o remove não desfaz.
@@ -71,17 +93,41 @@ type Run struct {
 	Routes []string `json:"routes,omitempty"`
 }
 
-type SharedFile struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+type Shared struct {
+	Path string
+	Mark string // do conteúdo inicial (ver NewShared)
 }
 
-// Lines são linhas colocadas em Path. Com Each, cada linha vale sozinha (ex.:
-// imports, dependências) e pode ter mais de um dono; sem, é um bloco contínuo.
-type Lines struct {
-	Path  string   `json:"path"`
-	Lines []string `json:"lines"`
-	Each  bool     `json:"each,omitempty"`
+// NewShared anota que rel nasceu com content.
+func NewShared(rel, content string) Shared { return Shared{rel, contentMark(content)} }
+
+// IsInitial diz se content é o conteúdo inicial do arquivo.
+func (s Shared) IsInitial(content string) bool { return s.Mark == contentMark(content) }
+
+func contentMark(content string) string {
+	return patch.Mark(strings.Split(strings.TrimSpace(content), "\n")...)
+}
+
+// Insert são linhas colocadas em Path: Count linhas seguidas com o código Mark
+// (patch.Mark). Com Each, é uma linha que vale sozinha (ex.: import, dependência) e
+// pode ter mais de um dono.
+type Insert struct {
+	Path  string
+	Count int
+	Mark  string
+	Each  bool
+}
+
+// NewInserts anota as linhas colocadas em rel: um bloco só ou, com each, uma a uma.
+func NewInserts(rel string, lines []string, each bool) []Insert {
+	if !each {
+		return []Insert{{Path: rel, Count: len(lines), Mark: patch.Mark(lines...)}}
+	}
+	var inserts []Insert
+	for _, line := range lines {
+		inserts = append(inserts, Insert{Path: rel, Count: 1, Mark: patch.Mark(line), Each: true})
+	}
+	return inserts
 }
 
 // Merge são os valores acrescentados ao JSON de Path. Como as linhas com Each, um
@@ -135,51 +181,6 @@ func (m Manifest) Stack() string {
 	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " + ")
 }
 
-func Write(root string, m Manifest) error {
-	if m.Layout == nil {
-		m.Layout = map[string]string{}
-	}
-	if m.Commands == nil {
-		m.Commands = []Run{}
-	}
-	var content strings.Builder
-	encoder := json.NewEncoder(&content)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(m); err != nil {
-		return fmt.Errorf("codificar %s: %w", FileName, err)
-	}
-	if err := os.WriteFile(filepath.Join(root, FileName), []byte(content.String()), 0o644); err != nil {
-		return fmt.Errorf("gravar %s: %w", FileName, err)
-	}
-	return nil
-}
-
-func Read(path string) (Manifest, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("ler %s: %w", path, err)
-	}
-	var version struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal(content, &version); err != nil {
-		return Manifest{}, fmt.Errorf("%s inválido: %w", path, err)
-	}
-	switch version.Version {
-	case Version:
-	case 1:
-		return Manifest{}, fmt.Errorf("%s: %w; converta com: crudding init", path, ErrOld)
-	default:
-		return Manifest{}, fmt.Errorf("%s: versão %d não suportada (esperado %d)", path, version.Version, Version)
-	}
-	var m Manifest
-	if err := json.Unmarshal(content, &m); err != nil {
-		return Manifest{}, fmt.Errorf("%s inválido: %w", path, err)
-	}
-	return m, nil
-}
-
 // Find procura o project.crud em dir e nos diretórios acima dele, devolvendo a
 // raiz do projeto e o manifesto lido.
 func Find(dir string) (string, Manifest, error) {
@@ -191,7 +192,7 @@ func Find(dir string) (string, Manifest, error) {
 		path := filepath.Join(dir, FileName)
 		_, statErr := os.Stat(path)
 		if statErr == nil {
-			m, err := Read(path)
+			m, err := Read(dir)
 			return dir, m, err
 		}
 		if !errors.Is(statErr, fs.ErrNotExist) {

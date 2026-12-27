@@ -35,6 +35,9 @@ func runInfo(args []string, stdout io.Writer) error {
 		return err
 	}
 	root, m, err := manifest.Find(dir)
+	if err == nil {
+		m, err = command.Load(root)
+	}
 	if err != nil {
 		return err
 	}
@@ -77,6 +80,10 @@ func runInfo(args []string, stdout io.Writer) error {
 	for _, run := range m.Commands {
 		if used[run.Key()] {
 			continue // aparece dentro de quem o executou
+		}
+		if run.Err != nil {
+			fmt.Fprintf(stdout, "  %s (a receita não pôde ser lida: %v)\n", run.Line, run.Err)
+			continue
 		}
 		fmt.Fprintf(stdout, "  %s%s\n", run.Key(), describeArgs(run.Args))
 		if len(run.Uses) > 0 {

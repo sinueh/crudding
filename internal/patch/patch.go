@@ -4,6 +4,8 @@
 package patch
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -269,25 +271,42 @@ func writeNew(target string, content []byte) error {
 
 // SameLine compara linhas ignorando todo espaço em branco, para um bloco
 // realinhado por um formatador (gofmt, black) continuar reconhecível.
-func SameLine(a, b string) bool {
-	return strings.Join(strings.Fields(a), "") == strings.Join(strings.Fields(b), "")
-}
+func SameLine(a, b string) bool { return squeeze(a) == squeeze(b) }
+
+func squeeze(line string) string { return strings.Join(strings.Fields(line), "") }
 
 // HasLine diz se content tem uma linha igual a line (ver SameLine).
 func HasLine(content []byte, line string) bool {
 	return slices.ContainsFunc(strings.Split(string(content), "\n"), func(current string) bool { return SameLine(current, line) })
 }
 
-// RemoveBlock tira a primeira sequência de linhas igual a block e diz se achou.
-func RemoveBlock(content []byte, block []string) ([]byte, bool) {
-	if len(block) == 0 {
-		return content, false
+// Mark resume linhas seguidas num código curto, para achá-las depois sem guardar
+// uma cópia. Como em SameLine, o espaço em branco não conta.
+func Mark(lines ...string) string {
+	hash := sha256.New()
+	for _, line := range lines {
+		hash.Write([]byte(squeeze(line) + "\n"))
 	}
+	return hex.EncodeToString(hash.Sum(nil))[:8]
+}
+
+// FindMarked acha em content a primeira sequência de count linhas com o código
+// mark. Devolve as linhas e onde começam; -1 se não achou.
+func FindMarked(content []byte, count int, mark string) ([]string, int) {
 	lines := strings.Split(string(content), "\n")
-	for start := 0; start+len(block) <= len(lines); start++ {
-		if slices.EqualFunc(lines[start:start+len(block)], block, SameLine) {
-			return []byte(strings.Join(slices.Delete(lines, start, start+len(block)), "\n")), true
+	for start := 0; count > 0 && start+count <= len(lines); start++ {
+		if block := lines[start : start+count]; Mark(block...) == mark {
+			return block, start
 		}
 	}
-	return content, false
+	return nil, -1
+}
+
+// RemoveMarked tira de content as linhas que FindMarked acha e diz se achou.
+func RemoveMarked(content []byte, count int, mark string) ([]byte, bool) {
+	_, start := FindMarked(content, count, mark)
+	if start < 0 {
+		return content, false
+	}
+	return []byte(strings.Join(slices.Delete(strings.Split(string(content), "\n"), start, start+count), "\n")), true
 }

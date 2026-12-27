@@ -15,6 +15,7 @@ import (
 
 	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/patch"
 	"github.com/sinueh/crudding/internal/project"
 	"github.com/sinueh/crudding/internal/remote"
 )
@@ -75,7 +76,7 @@ func List() ([]Info, error) {
 func describe(dir string) Info {
 	info := Info{Name: filepath.Base(dir), Dir: dir}
 	target := filepath.Join(dir, manifest.FileName)
-	m, err := manifest.Read(target)
+	m, err := manifest.Read(dir)
 	if errors.Is(err, manifest.ErrOld) { // convertido ao ser usado
 		var old manifest.V1
 		old, err = manifest.ReadV1(target)
@@ -226,15 +227,9 @@ func copyProject(source, target, name string) (result command.Result, err error)
 		return result, fmt.Errorf("%s já existe", target)
 	}
 
-	config := map[string]any{"version": manifest.Version, "name": filepath.Base(source)}
-	content, err := os.ReadFile(filepath.Join(source, manifest.FileName))
-	if err == nil {
-		err = json.Unmarshal(content, &config)
-	} else if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
+	config, runs, old, err := readConfig(source)
 	if err != nil {
-		return result, fmt.Errorf("ler o %s de %s: %w", manifest.FileName, source, err)
+		return result, err
 	}
 	from, _ := config["name"].(string)
 	if from == "" {
@@ -265,6 +260,12 @@ func copyProject(source, target, name string) (result command.Result, err error)
 	err = fs.WalkDir(files, ".", func(rel string, entry fs.DirEntry, err error) error {
 		if err != nil || rel == "." || rel == manifest.FileName {
 			return err
+		}
+		if rel == manifest.LockFile || rel == manifest.RunsDir { // gravado no fim, com os nomes trocados
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if ignore.match(rel) {
 			if entry.IsDir() {
@@ -313,20 +314,30 @@ func copyProject(source, target, name string) (result command.Result, err error)
 		}
 	}
 	config["name"] = name
-	if content, err = json.Marshal(config); err != nil {
+	if !old {
+		config["version"] = manifest.Version
+	}
+	content, err := json.Marshal(config)
+	if err != nil {
 		return result, err
 	}
-	saved := filepath.Join(target, manifest.FileName)
-	if err := os.WriteFile(saved, content, 0o644); err != nil {
-		return result, fmt.Errorf("gravar %s: %w", saved, err)
-	}
-	m, err := manifest.Read(saved)
-	if errors.Is(err, manifest.ErrOld) {
-		result, err = command.Upgrade(target)
-	} else if err == nil {
-		err = manifest.Write(target, m)
+	var m manifest.Manifest
+	if old {
+		saved := filepath.Join(target, manifest.FileName)
+		if err := os.WriteFile(saved, content, 0o644); err != nil {
+			return result, fmt.Errorf("gravar %s: %w", saved, err)
+		}
+		if result, err = command.Upgrade(target); err == nil {
+			m, err = command.Load(target)
+		}
+	} else {
+		m, err = manifest.Decode(manifest.Files{manifest.FileName: content})
+		m.Commands = renameRuns(rename, source, runs)
 	}
 	if err != nil {
+		return result, err
+	}
+	if err = manifest.Write(target, m); err != nil {
 		return result, err
 	}
 	// Numa cópia nova tudo foi criado, inclusive o que a conversão mudou.
@@ -338,6 +349,83 @@ func copyProject(source, target, name string) (result command.Result, err error)
 		return err
 	})
 	return result, err
+}
+
+// readConfig lê o project.crud de source, já no formato atual, para trocar o nome
+// nos valores. runs é o que os comandos fizeram. old diz se é da versão 1, que vem
+// como está no arquivo. Uma pasta sem project.crud também serve.
+func readConfig(source string) (config map[string]any, runs []manifest.Run, old bool, err error) {
+	var content []byte
+	m, err := command.Load(source)
+	switch {
+	case err == nil:
+		var files manifest.Files
+		files, err = manifest.Encode(m)
+		content, runs = files[manifest.FileName], m.Commands
+	case errors.Is(err, manifest.ErrOld):
+		old = true
+		content, err = os.ReadFile(filepath.Join(source, manifest.FileName))
+	case errors.Is(err, fs.ErrNotExist):
+		return map[string]any{"name": filepath.Base(source)}, nil, false, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(content, &config)
+	}
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("ler o %s de %s: %w", manifest.FileName, source, err)
+	}
+	return config, runs, old, nil
+}
+
+// renameRuns troca o nome no que os comandos de source fizeram. Do código inserido
+// só há a marca: ela é refeita com as linhas achadas em source, renomeadas. A de
+// linhas que mudaram fica como está, e o remove avisa, como avisaria em source.
+func renameRuns(rename *strings.Replacer, source string, runs []manifest.Run) []manifest.Run {
+	list := func(items []string) []string {
+		renamed := slices.Clone(items)
+		for index := range renamed {
+			renamed[index] = rename.Replace(renamed[index])
+		}
+		return renamed
+	}
+	renamed := make([]manifest.Run, len(runs))
+	for index, run := range runs {
+		run.Line = rename.Replace(run.Line)
+		run.Command, run.Name, _ = strings.Cut(rename.Replace(run.Key()), " ")
+		run.Uses, run.Files, run.Kept, run.Merged = list(run.Uses), list(run.Files), list(run.Kept), list(run.Merged)
+		run.Shared, run.Inserts, run.Merges = slices.Clone(run.Shared), slices.Clone(run.Inserts), slices.Clone(run.Merges)
+		for index := range run.Shared {
+			run.Shared[index].Path = rename.Replace(run.Shared[index].Path)
+		}
+		for index := range run.Inserts {
+			insert := &run.Inserts[index]
+			if content, err := readInside(source, insert.Path); err == nil {
+				if lines, at := patch.FindMarked(content, insert.Count, insert.Mark); at >= 0 {
+					insert.Mark = patch.Mark(list(lines)...)
+				}
+			}
+			insert.Path = rename.Replace(insert.Path)
+		}
+		for index, merge := range run.Merges {
+			value := map[string]any{}
+			if content, err := json.Marshal(merge.Value); err == nil && json.Unmarshal([]byte(rename.Replace(string(content))), &value) == nil {
+				merge.Value = value
+			}
+			run.Merges[index] = manifest.Merge{Path: rename.Replace(merge.Path), Value: merge.Value}
+		}
+		renamed[index] = run
+	}
+	return renamed
+}
+
+// readInside lê um arquivo de source, sem sair dela: o caminho vem do lock.
+func readInside(source, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(filepath.FromSlash(rel))
 }
 
 func renameValue(rename *strings.Replacer, value any) any {
