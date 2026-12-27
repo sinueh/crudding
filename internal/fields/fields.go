@@ -94,8 +94,14 @@ func Parse(specs []string, reserved ...string) ([]Field, error) {
 }
 
 func (f *Field) addRules(rules []string) error {
+	seen := map[string]bool{}
 	for _, rule := range rules {
 		min, isMin := strings.CutPrefix(rule, "min=")
+		kind, _, _ := strings.Cut(rule, "=")
+		if seen[kind] {
+			return fmt.Errorf("a regra %s aparece mais de uma vez", kind)
+		}
+		seen[kind] = true
 		switch {
 		case isMin && !slices.Contains(minTypes, f.Type):
 			return fmt.Errorf("min só vale para %s", strings.Join(minTypes, ", "))

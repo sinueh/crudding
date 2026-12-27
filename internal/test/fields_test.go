@@ -88,3 +88,14 @@ func TestLongNamesAreRefused(t *testing.T) {
 	// Sem banco SQL, não há migração.
 	mustAdd(t, newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "flat"}, ""), "crud "+long+" name:str:unique")
 }
+
+func TestFieldRuleOnlyOnce(t *testing.T) {
+	for _, spec := range []string{"n:int:min=1:min=2", "s:str:unique:unique", "n:int:unique:min=1:unique"} {
+		if _, err := fields.Parse([]string{spec}); err == nil || !strings.Contains(err.Error(), "mais de uma vez") {
+			t.Errorf("%s: %v", spec, err)
+		}
+	}
+	if _, err := fields.Parse([]string{"n:int:min=1:unique"}); err != nil {
+		t.Error(err)
+	}
+}
