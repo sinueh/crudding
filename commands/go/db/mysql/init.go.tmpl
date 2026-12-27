@@ -1,9 +1,7 @@
-if mysqlDB, err := config.ConnectMySQL(cfg.MySQL); err != nil {
-	log.Printf("Aviso: mysql indisponível (%v); usando armazenamento em memória", err)
-} else {
-	db = mysqlDB
-	defer db.Close()
-	if err := config.MigrateMySQL(db, "migrations"); err != nil {
-		log.Printf("Aviso: falha ao aplicar migrações no mysql: %v", err)
-	}
+var err error
+if db, err = config.ConnectMySQL(cfg.MySQL); err != nil {
+	log.Fatalf("%v (o banco está no ar? docker compose up -d --wait)", err)
+}
+if err := config.MigrateMySQL(db, "migrations"); err != nil {
+	log.Fatal(err)
 }

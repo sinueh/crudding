@@ -13,5 +13,5 @@
     { "into": "docker-compose.yml", "marker": "# crudding:compose-volumes", "from": "{{.engine}}/volume.yml.tmpl" },
     { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "from": "{{.engine}}/env.tmpl" }
   ],
-  "next": ["docker compose up -d"]
+  "next": ["docker compose up -d --wait"]
 }

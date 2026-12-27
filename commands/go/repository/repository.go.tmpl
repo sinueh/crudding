@@ -19,7 +19,7 @@ import (
 {{- end}}
 )
 
-// {{$repo}} guarda os registros de {{.name}}{{if eq .fields.Store "sql"}} no banco; sem conexão, em memória{{else}} em memória{{end}}.
+// {{$repo}} guarda os registros de {{.name}}{{if eq .fields.Store "sql"}} no banco; sem um em dbs (testes), em memória{{else}} em memória{{end}}.
 type {{$repo}} struct {
 {{- if eq .fields.Store "sql"}}
 	db     *sql.DB
