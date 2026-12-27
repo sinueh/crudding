@@ -18,6 +18,12 @@ var Types = []string{"str", "text", "int", "float", "decimal", "bool", "date", "
 // usersTable é a tabela criada pelo comando auth.
 const usersTable = "users"
 
+// Tables são as tabelas que já têm dono: as do auth e a que guarda as migrações
+// aplicadas. Um model com um desses nomes usaria a tabela de outro comando (o
+// CREATE TABLE IF NOT EXISTS não faz nada, e as rotas dele leriam e apagariam os
+// usuários), então ele é recusado.
+var Tables = []string{usersTable, "refresh_tokens", "schema_migrations"}
+
 // Field é um campo: Name em snake_case, Type um de Types e
 // Nullable quando o tipo termina em "?" (campo opcional, coluna NULL).
 type Field struct {

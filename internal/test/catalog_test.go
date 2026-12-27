@@ -167,6 +167,10 @@ func TestBuiltinDependencies(t *testing.T) {
 	failAdd(t, root, "db mysql", "não pode ser usado junto")
 	failAdd(t, root, "crud class name:str", "palavra reservada")
 	failAdd(t, root, "crud decimal name:str", "quebraria o código gerado")
+	for _, table := range []string{"users", "refresh_tokens", "schema_migrations"} {
+		failAdd(t, root, "crud "+table+" email:str", "já é usada pelo auth ou pelas migrações")
+		failAdd(t, root, "model "+table+" email:str", "já é usada pelo auth ou pelas migrações")
+	}
 	failAdd(t, root, "crud y name:str roles:", "argumento roles sem valor")
 	failAdd(t, root, "crud y name:str roles:,", "não tem nenhum item")
 	failAdd(t, root, "base", "já foi executado")

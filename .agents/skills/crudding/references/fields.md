@@ -25,7 +25,7 @@ Usados por `crud`, `model` e `migration`, em Go, Python e Node. Cada campo vira 
 
 ## Nomes
 
-`snake_case`, começando por letra. São recusadas as palavras reservadas da linguagem e os nomes que quebrariam o código gerado (ex.: um model `main`, ou `item_test` em Go).
+`snake_case`, começando por letra. São recusadas as palavras reservadas da linguagem e os nomes que quebrariam o código gerado (ex.: um model `main`, ou `item_test` em Go). Um model também não pode ter o nome de uma tabela que já tem dono: `users` e `refresh_tokens` (do `auth`) e `schema_migrations`.
 
 ## Relações
 

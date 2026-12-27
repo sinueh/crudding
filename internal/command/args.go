@@ -145,6 +145,9 @@ func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[str
 			if !snakePattern.MatchString(value) {
 				return nil, fmt.Errorf("argumento %s: %q inválido: use snake_case com letras minúsculas, números e sublinhados, começando por letra", arg.Name, value)
 			}
+			if _, hasFields := r.argOf(TypeFields); hasFields && slices.Contains(fields.Tables, value) {
+				return nil, fmt.Errorf("argumento %s: a tabela %q já é usada pelo auth ou pelas migrações (%s); use outro nome (ex.: member, account)", arg.Name, value, strings.Join(fields.Tables, ", "))
+			}
 			if lang, ok := languages[m.Language]; ok {
 				if slices.Contains(lang.keywords(), value) {
 					return nil, fmt.Errorf("argumento %s: %q é uma palavra reservada em %s", arg.Name, value, m.Language)
