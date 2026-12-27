@@ -85,7 +85,7 @@ Todo texto da receita e os arquivos de `from` passam pelo `text/template` do Go.
 | `{{.Migration}}` | número da próxima migração |
 | `{{.fields}}` | num argumento `fields`: `.List` (cada campo com `.Name`, `.Column`, `.Kind`, `.Type`, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL`, `.CreateTable`, `.DropTable`, `.ModelImports`, `.SamplePayload` |
 
-Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `exists "caminho"` (se um arquivo do projeto existe), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `exists "caminho"` (se um arquivo do projeto existe), `glob "migrations/*.sql"` (os arquivos do projeto que casam, em ordem), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
 
 Arquivos `.go` gerados passam pelo gofmt.
 

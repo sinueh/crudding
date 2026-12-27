@@ -193,6 +193,21 @@ func templateFuncs(root string, m manifest.Manifest, layout Layout, module strin
 			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
 			return err == nil, nil
 		},
+		// glob lista os arquivos do projeto que casam com pattern (path.Match), em
+		// ordem; só dentro do projeto.
+		"glob": func(pattern string) ([]string, error) {
+			if err := checkPath(pattern); err != nil {
+				return nil, err
+			}
+			if _, err := path.Match(pattern, ""); err != nil {
+				return nil, fmt.Errorf("glob %q: %w", pattern, err)
+			}
+			matches, err := fs.Glob(os.DirFS(root), pattern)
+			if err != nil {
+				return nil, err
+			}
+			return matches, nil
+		},
 		// imports lista os pacotes Go das entradas keys vistos do arquivo from,
 		// sem repetir e sem o próprio pacote de from.
 		"imports": func(from string, keys ...string) []string {

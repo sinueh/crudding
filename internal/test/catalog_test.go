@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -275,4 +276,34 @@ func TestInheritedArgsAreADependency(t *testing.T) {
 	mustRemove(t, root, "model order")
 	// Com os campos dados à migração, sem model, não há de quem depender.
 	mustAdd(t, root, "migration audit at:datetime")
+}
+
+// Depois de um remove a migração fica; adicionar o crud de novo avisa que a nova
+// não muda a tabela.
+func TestReAddWarnsAboutKeptMigration(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "flat"}, "db postgres -- crud supplier name:str")
+	if got := mustAdd(t, root, "crud other x:str"); len(got.Warnings) != 0 {
+		t.Errorf("avisos sem migração antiga: %q", got.Warnings)
+	}
+	mustRemove(t, root, "crud supplier")
+	got := mustAdd(t, root, "crud supplier name:str phone:str?")
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "migrations/000001_create_supplier.up.sql já cria a tabela supplier") && strings.Contains(w, "ALTER TABLE")
+	}) {
+		t.Errorf("avisos = %q", got.Warnings)
+	}
+}
+
+// glob, nas receitas, não sai do projeto.
+func TestGlobStaysInProject(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"g.crud": `{"args": [{"name": "p"}], "warnings": ["{{range glob .p}}{{.}} {{end}}"], "files": [{"from": "f", "to": "out.txt"}]}`,
+		"g/f":    "x",
+	})
+	writeFile(t, root, "a/x.txt", "x")
+	if got := mustAdd(t, root, "g p:a/*.txt"); !slices.Equal(got.Warnings, []string{"a/x.txt"}) {
+		t.Errorf("avisos = %q", got.Warnings)
+	}
+	mustRemove(t, root, "g")
+	failAdd(t, root, "g p:../*", "inválido")
 }
