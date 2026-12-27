@@ -53,6 +53,12 @@ func (s Store) Pull(remote Remote, name string) (string, Remote, error) {
 	if err := remote.validate(); err != nil {
 		return "", Remote{}, err
 	}
+	// Um caminho relativo só valeria na pasta atual.
+	if info, err := os.Stat(remote.URL); err == nil && info.IsDir() {
+		if remote.URL, err = filepath.Abs(remote.URL); err != nil {
+			return "", Remote{}, fmt.Errorf("resolver %s: %w", remote.URL, err)
+		}
+	}
 	if name == "" {
 		name = remote.defaultName()
 	}
@@ -192,27 +198,33 @@ func (r Remote) clone() (source, commit string, cleanup func(), err error) {
 		return "", "", nil, fmt.Errorf("remover .git do clone: %w", err)
 	}
 
-	source = repo
-	if r.Path != "" {
-		source = filepath.Join(repo, filepath.FromSlash(r.Path))
-		// A subpasta (ou um trecho dela) pode ser um symlink para fora do clone.
-		resolved, err := filepath.EvalSymlinks(source)
-		if err != nil {
-			return "", "", nil, fmt.Errorf("subpasta %q não existe no repositório", r.Path)
-		}
-		repoResolved, err := filepath.EvalSymlinks(repo)
-		if err != nil {
-			return "", "", nil, err
-		}
-		if rel, err := filepath.Rel(repoResolved, resolved); err != nil || !filepath.IsLocal(rel) {
-			return "", "", nil, fmt.Errorf("subpasta %q aponta para fora do repositório", r.Path)
-		}
-		if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
-			return "", "", nil, fmt.Errorf("subpasta %q não é uma pasta", r.Path)
-		}
-		source = resolved
+	if source, err = r.subdir(repo); err != nil {
+		return "", "", nil, err
 	}
 	return source, commit, removeTmp, nil
+}
+
+// subdir devolve a pasta pedida dentro de repo: a raiz ou Path.
+func (r Remote) subdir(repo string) (string, error) {
+	if r.Path == "" {
+		return repo, nil
+	}
+	// A subpasta (ou um trecho dela) pode ser um symlink para fora do clone.
+	resolved, err := filepath.EvalSymlinks(filepath.Join(repo, filepath.FromSlash(r.Path)))
+	if err != nil {
+		return "", fmt.Errorf("subpasta %q não existe no repositório", r.Path)
+	}
+	repoResolved, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(repoResolved, resolved); err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("subpasta %q aponta para fora do repositório", r.Path)
+	}
+	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("subpasta %q não é uma pasta", r.Path)
+	}
+	return resolved, nil
 }
 
 // runGit roda o git sem prompts interativos (um agente não consegue digitar

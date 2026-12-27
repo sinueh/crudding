@@ -20,6 +20,7 @@ import (
 type File struct {
 	Path    string
 	Content []byte
+	Exec    bool // executável
 }
 
 // Insert coloca Lines logo antes da linha que contém apenas Marker. As linhas
@@ -31,10 +32,11 @@ type Insert struct {
 }
 
 // Rewrite reescreve um arquivo: Edit recebe o conteúdo atual (já com as
-// Inserts) e devolve o novo.
+// Inserts) e devolve o novo. Mode, se não for zero, troca as permissões.
 type Rewrite struct {
 	Path string
 	Edit func(content []byte) ([]byte, error)
+	Mode fs.FileMode
 }
 
 // Patch descreve as alterações de um comando. Inserts e Rewrites também valem
@@ -55,9 +57,14 @@ type Result struct {
 
 // Journal guarda o que vários Apply gravaram, para o Rollback desfazer tudo.
 type Journal struct {
-	originals map[string][]byte // caminho absoluto -> conteúdo antes da primeira alteração
+	originals map[string]original // caminho absoluto -> como era antes da primeira alteração
 	touched   []string
 	created   []string // arquivos e pastas, na ordem de criação
+}
+
+type original struct {
+	content []byte
+	mode    fs.FileMode
 }
 
 // Keep guarda o conteúdo atual de target (absoluto) para o Rollback.
@@ -69,10 +76,14 @@ func (j *Journal) Keep(target string) error {
 	if err != nil {
 		return fmt.Errorf("ler %s: %w", target, err)
 	}
-	if j.originals == nil {
-		j.originals = map[string][]byte{}
+	info, err := os.Stat(target)
+	if err != nil {
+		return fmt.Errorf("ler %s: %w", target, err)
 	}
-	j.originals[target] = content
+	if j.originals == nil {
+		j.originals = map[string]original{}
+	}
+	j.originals[target] = original{content, info.Mode().Perm()}
 	j.touched = append(j.touched, target)
 	return nil
 }
@@ -87,14 +98,18 @@ func (j *Journal) Rollback() error {
 		}
 	}
 	for _, target := range j.touched {
-		if current, err := os.ReadFile(target); err == nil && string(current) == string(j.originals[target]) {
+		before := j.originals[target]
+		if current, err := os.ReadFile(target); err == nil && string(current) == string(before.content) {
+			if err := os.Chmod(target, before.mode); err != nil {
+				errs = append(errs, fmt.Errorf("restaurar %s: %w", target, err))
+			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if err := os.WriteFile(target, j.originals[target], 0o644); err != nil {
+		if err := errors.Join(os.WriteFile(target, before.content, before.mode), os.Chmod(target, before.mode)); err != nil {
 			errs = append(errs, fmt.Errorf("restaurar %s: %w", target, err))
 		}
 	}
@@ -108,6 +123,7 @@ func Apply(root string, p Patch, journal *Journal) (Result, error) {
 	abs := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
 
 	creates := map[string][]byte{}
+	executable, modes := map[string]bool{}, map[string]fs.FileMode{}
 	var createOrder []string
 	for _, file := range p.Files {
 		if _, ok := creates[file.Path]; ok {
@@ -118,7 +134,7 @@ func Apply(root string, p Patch, journal *Journal) (Result, error) {
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return Result{}, fmt.Errorf("verificar %s: %w", file.Path, err)
 		}
-		creates[file.Path] = file.Content
+		creates[file.Path], executable[file.Path] = file.Content, file.Exec
 		createOrder = append(createOrder, file.Path)
 	}
 
@@ -154,6 +170,9 @@ func Apply(root string, p Patch, journal *Journal) (Result, error) {
 		if err := edit(rewrite.Path, rewrite.Edit); err != nil {
 			return Result{}, err
 		}
+		if rewrite.Mode != 0 {
+			modes[rewrite.Path] = rewrite.Mode
+		}
 	}
 
 	var result Result
@@ -161,14 +180,14 @@ func Apply(root string, p Patch, journal *Journal) (Result, error) {
 		if err := mkdirAll(root, path.Dir(rel), journal); err != nil {
 			return Result{}, err
 		}
-		if err := writeNew(abs(rel), creates[rel]); err != nil {
+		if err := writeNew(abs(rel), creates[rel], executable[rel]); err != nil {
 			return Result{}, fmt.Errorf("gravar %s: %w", rel, err)
 		}
 		journal.created = append(journal.created, abs(rel))
 		result.Created = append(result.Created, rel)
 	}
 	for _, rel := range editOrder {
-		if string(edits[rel]) == string(originals[rel]) {
+		if string(edits[rel]) == string(originals[rel]) && modes[rel] == 0 {
 			continue
 		}
 		if err := journal.Keep(abs(rel)); err != nil {
@@ -176,6 +195,11 @@ func Apply(root string, p Patch, journal *Journal) (Result, error) {
 		}
 		if err := os.WriteFile(abs(rel), edits[rel], 0o644); err != nil {
 			return Result{}, fmt.Errorf("gravar %s: %w", rel, err)
+		}
+		if modes[rel] != 0 {
+			if err := os.Chmod(abs(rel), modes[rel]); err != nil {
+				return Result{}, fmt.Errorf("gravar %s: %w", rel, err)
+			}
 		}
 		result.Modified = append(result.Modified, rel)
 	}
@@ -257,8 +281,12 @@ func mkdirAll(root, rel string, journal *Journal) error {
 }
 
 // writeNew grava content em um arquivo que ainda não pode existir.
-func writeNew(target string, content []byte) error {
-	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+func writeNew(target string, content []byte, executable bool) error {
+	mode := fs.FileMode(0o644)
+	if executable {
+		mode = 0o755
+	}
+	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}

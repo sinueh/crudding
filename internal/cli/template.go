@@ -28,7 +28,8 @@ uso:
   crudding template import <arquivo.zip>             instala um .zip exportado
   crudding template pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
                                                      baixa um template de um repositório git
-  crudding template update <template>                atualiza um template baixado com pull
+  crudding template update <template>                atualiza um template baixado com pull; os
+                                                     projetos já criados, com crudding update
 
 Nada é sobrescrito. Não são copiados: .git, .env, node_modules, .venv, venv,
 __pycache__ e o que estiver em "ignore" no project.crud (padrões como os do .gitignore).

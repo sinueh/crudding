@@ -124,7 +124,7 @@ func Save(source, name string) (Info, command.Result, error) {
 		return Info{}, command.Result{}, err
 	}
 	target := filepath.Join(dir, name)
-	result, err := copyProject(source, target, name)
+	result, err := copyProject(source, target, name, nil)
 	if err != nil {
 		return Info{}, command.Result{}, err
 	}
@@ -141,7 +141,19 @@ func Use(name, destination, projectName string, steps []command.Step) (result co
 	if err := project.ValidateName(projectName); err != nil {
 		return command.Result{}, err
 	}
-	result, err = copyProject(source, destination, projectName)
+	dir, err := Dir()
+	if err != nil {
+		return command.Result{}, err
+	}
+	remotes, err := remote.Store{Dir: dir}.Remotes()
+	if err != nil {
+		return command.Result{}, err
+	}
+	var origin *manifest.Template
+	if from, ok := remotes[name]; ok {
+		origin = versionOf(name, from)
+	}
+	result, err = copyProject(source, destination, projectName, origin)
 	if err != nil || len(steps) == 0 {
 		return result, err
 	}
@@ -169,7 +181,7 @@ func Use(name, destination, projectName string, steps []command.Step) (result co
 func store(result *command.Result) (remote.Store, error) {
 	dir, err := Dir()
 	return remote.Store{Dir: dir, Kind: "template", Command: "crudding template", Install: func(source, target string) error {
-		copied, err := copyProject(source, target, filepath.Base(target))
+		copied, err := copyProject(source, target, filepath.Base(target), nil)
 		*result = copied
 		return err
 	}}, err
@@ -209,8 +221,9 @@ func Update(name string) (Info, command.Result, bool, error) {
 
 // copyProject copia o projeto de source para target, que não pode existir, com o
 // nome trocado para name nos caminhos e nos textos. Um project.crud da versão
-// antiga é convertido na cópia; source nunca muda.
-func copyProject(source, target, name string) (result command.Result, err error) {
+// antiga é convertido na cópia; source nunca muda. origin é o template que o
+// "crudding update" vai seguir no projeto; nil se não houver.
+func copyProject(source, target, name string, origin *manifest.Template) (result command.Result, err error) {
 	if source, err = filepath.Abs(source); err != nil {
 		return result, fmt.Errorf("resolver %s: %w", source, err)
 	}
@@ -337,6 +350,7 @@ func copyProject(source, target, name string) (result command.Result, err error)
 	if err != nil {
 		return result, err
 	}
+	m.Template = origin // não o de que source veio
 	if err = manifest.Write(target, m); err != nil {
 		return result, err
 	}

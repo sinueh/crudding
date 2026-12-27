@@ -274,21 +274,9 @@ func projectFiles(root string, names []string, expand bool) ([]string, error) {
 
 // parseOrigin lê "<url> [nome] [--ref x] [--path y]" de prefix+" pull".
 func parseOrigin(prefix string, args []string) (origin remote.Remote, name string, err error) {
-	var positional []string
-	for index := 0; index < len(args); index++ {
-		flag, value, hasValue := strings.Cut(args[index], "=")
-		target := map[string]*string{"--ref": &origin.Ref, "--path": &origin.Path}[flag]
-		if target == nil {
-			positional = append(positional, args[index])
-			continue
-		}
-		if !hasValue {
-			if index++; index == len(args) {
-				return origin, "", fmt.Errorf("falta o valor de %s", flag)
-			}
-			value = args[index]
-		}
-		*target = value
+	positional, err := splitFlags(args, map[string]*string{"--ref": &origin.Ref, "--path": &origin.Path})
+	if err != nil {
+		return origin, "", err
 	}
 	if len(positional) == 0 || len(positional) > 2 {
 		return origin, "", fmt.Errorf("uso: %s pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]", prefix)
@@ -298,6 +286,27 @@ func parseOrigin(prefix string, args []string) (origin remote.Remote, name strin
 		name = trimNameKey(positional[1])
 	}
 	return origin, name, nil
+}
+
+// splitFlags lê --flag <valor> e --flag=<valor> e devolve o que sobrou.
+func splitFlags(args []string, flags map[string]*string) ([]string, error) {
+	var positional []string
+	for index := 0; index < len(args); index++ {
+		flag, value, hasValue := strings.Cut(args[index], "=")
+		target := flags[flag]
+		if target == nil {
+			positional = append(positional, args[index])
+			continue
+		}
+		if !hasValue {
+			if index++; index == len(args) {
+				return nil, fmt.Errorf("falta o valor de %s", flag)
+			}
+			value = args[index]
+		}
+		*target = value
+	}
+	return positional, nil
 }
 
 func pullCommands(args []string, stdout io.Writer, asJSON bool) error {

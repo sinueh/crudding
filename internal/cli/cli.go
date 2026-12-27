@@ -36,6 +36,7 @@ func verbs() []verb {
 		{"remove", "<comando> [nome]", "desfaz um comando", removeUsage, runRemove},
 		{"commands", "[copy|create|pull|update]", "lista os comandos disponíveis, copia ou cria um no projeto, ou baixa pacotes", commandsUsage, runCommands},
 		{"template", "[list|use|export|import|pull|update]", "guarda projetos como modelo (com crudding add template) e cria outros a partir deles", templateUsage, runTemplate},
+		{"update", "[<versão>|latest|list|rollback]", "leva o projeto atual para outra versão do template dele, ou desfaz", updateUsage, runUpdate},
 		{"info", "", "mostra a stack, os comandos executados e as rotas do projeto atual", nil, runInfo},
 		{"stacks", "", "lista linguagens, frameworks e arquiteturas", nil, runStacks},
 		{"skill", "", "instala o guia do crudding para agentes de IA em " + skillRoot, nil, runSkill},
@@ -61,7 +62,7 @@ func Usage() string {
 
 func (v verb) label() string {
 	label := strings.TrimSpace("crudding " + v.name)
-	if v.name == "add" || v.name == "remove" || v.name == "commands" || v.name == "template" {
+	if v.name == "add" || v.name == "remove" || v.name == "commands" || v.name == "template" || v.name == "update" {
 		label += " " + v.args
 	}
 	return label

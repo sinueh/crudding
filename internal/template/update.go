@@ -1,0 +1,504 @@
+package template
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sinueh/crudding/internal/command"
+	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/patch"
+	"github.com/sinueh/crudding/internal/project"
+	"github.com/sinueh/crudding/internal/remote"
+)
+
+// LatestVersion pede a versão mais nova (ver remote.Repo.Latest).
+const LatestVersion = "latest"
+
+// UpdateOptions diz o que o UpdateProject deve fazer.
+type UpdateOptions struct {
+	// Version é a tag, branch ou commit de destino; vazio é LatestVersion.
+	Version string
+	// From é a versão em que o projeto está, se o project.crud não disser ou
+	// estiver errado.
+	From string
+	// Template é o nome de um template baixado com pull, pelo mesmo motivo.
+	Template string
+	DryRun   bool
+}
+
+// ProjectUpdate é o que um update ou rollback mudou (ou mudaria) no projeto.
+type ProjectUpdate struct {
+	command.Result
+	Template string
+	From, To string // versões, para mostrar
+	// UpToDate diz que não havia o que fazer.
+	UpToDate bool
+	// Conflicts são os arquivos em que ficaram marcas de conflito.
+	Conflicts []string
+}
+
+// snapshot é o que um update mudou, guardado em manifest.UpdatesDir.
+type snapshot struct {
+	// From é nil se o project.crud não dizia o template.
+	From    *manifest.Template `json:"from,omitempty"`
+	To      manifest.Template  `json:"to"`
+	Changes []change           `json:"changes"`
+	// Before e After são o project.crud e os registros dos comandos, inteiros.
+	Before manifest.Files `json:"before"`
+	After  manifest.Files `json:"after"`
+}
+
+const snapshotIgnore = manifest.UpdatesDir + "/.gitignore"
+
+// versionOf é o registro, no project.crud, do template name baixado de origin. O
+// project.crud vai para o git: a URL fica sem senha.
+func versionOf(name string, origin remote.Remote) *manifest.Template {
+	return &manifest.Template{Name: name, URL: origin.Public(), Path: origin.Path, Ref: origin.Ref, Commit: origin.Commit}
+}
+
+// originOf devolve de onde baixar o template do projeto m e o registro atual
+// dele. name, se não for vazio, é o template a usar no lugar do registrado.
+func originOf(m manifest.Manifest, name string) (remote.Remote, manifest.Template, error) {
+	dir, err := Dir()
+	if err != nil {
+		return remote.Remote{}, manifest.Template{}, err
+	}
+	remotes, err := remote.Store{Dir: dir}.Remotes()
+	if err != nil {
+		return remote.Remote{}, manifest.Template{}, err
+	}
+	current := manifest.Template{}
+	if m.Template != nil {
+		current = *m.Template
+	}
+	if name != "" {
+		origin, ok := remotes[name]
+		if !ok {
+			return remote.Remote{}, manifest.Template{}, fmt.Errorf("o template %q não foi baixado de um repositório git, e só esses têm versões; baixe-o com: crudding template pull <url> %s", name, name)
+		}
+		current.Name, current.URL, current.Path = name, origin.Public(), origin.Path
+		return origin, current, nil
+	}
+	if m.Template == nil {
+		return remote.Remote{}, manifest.Template{}, errors.New("o project.crud não diz de qual template este projeto veio; informe o template, baixado com crudding template pull, e a versão em que o projeto está: crudding update --template <template> --from <versão>")
+	}
+	origin := remote.Remote{URL: current.URL, Path: current.Path}
+	if saved, ok := remotes[current.Name]; ok && saved.Public() == current.URL {
+		origin.URL = saved.URL // pode ter as credenciais
+	}
+	return origin, current, nil
+}
+
+// ListedVersion é uma versão na lista do Versions.
+type ListedVersion struct {
+	Name    string `json:"name"`
+	Commit  string `json:"commit"`
+	Current bool   `json:"current"`
+	Latest  bool   `json:"latest"`
+}
+
+// Versions lista as versões do template do projeto em root, da mais nova para a
+// mais antiga. A atual e a mais nova estão sempre na lista, mesmo sem tag.
+func Versions(root, name string) (manifest.Template, []ListedVersion, error) {
+	m, err := manifest.Read(root)
+	if err != nil {
+		return manifest.Template{}, nil, err
+	}
+	origin, current, err := originOf(m, name)
+	if err != nil {
+		return manifest.Template{}, nil, err
+	}
+	repo, err := remote.Open(origin)
+	if err != nil {
+		return manifest.Template{}, nil, err
+	}
+	defer repo.Close()
+	latest, err := repo.Latest(current.Ref)
+	if err != nil {
+		return manifest.Template{}, nil, err
+	}
+	tags, err := repo.Tags()
+	if err != nil {
+		return manifest.Template{}, nil, err
+	}
+	for _, version := range []remote.Version{{Name: current.Ref, Commit: current.Commit}, latest} {
+		if version.Commit != "" && !slices.ContainsFunc(tags, func(tag remote.Version) bool { return tag.Commit == version.Commit }) {
+			tags = append([]remote.Version{version}, tags...)
+		}
+	}
+	list := []ListedVersion{}
+	for _, tag := range tags {
+		list = append(list, ListedVersion{tag.Name, tag.Commit, tag.Commit == current.Commit, tag.Commit == latest.Commit})
+	}
+	return current, list, nil
+}
+
+// UpdateProject leva o projeto em root para outra versão do template dele, mais
+// nova ou mais antiga: gera o projeto nas duas versões e aplica a diferença,
+// mantendo o que o projeto mudou. É tudo ou nada, e o RollbackProject desfaz.
+func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
+	saved, err := manifest.Load(root)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	m, err := command.Load(root)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	origin, current, err := originOf(m, options.Template)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	from := options.From
+	if from == "" {
+		if from = current.Commit; from == "" {
+			return ProjectUpdate{}, errors.New("informe com --from a versão do template em que o projeto está; veja as versões com: crudding update list --template " + options.Template)
+		}
+	}
+	repo, err := remote.Open(origin)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	defer repo.Close()
+	base, err := repo.Resolve(from)
+	if err != nil {
+		if options.From == "" {
+			err = fmt.Errorf("%w; informe com --from a versão mais próxima daquela em que o projeto está", err)
+		}
+		return ProjectUpdate{}, err
+	}
+	if options.From != "" || current.Commit == "" {
+		current.Ref, current.Commit = base.Name, base.Commit
+	}
+	isLatest := options.Version == "" || options.Version == LatestVersion
+	var target remote.Version
+	if isLatest {
+		target, err = repo.Latest(current.Ref)
+	} else {
+		target, err = repo.Resolve(options.Version)
+	}
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+
+	next := current
+	next.Ref, next.Commit = target.Name, target.Commit
+	update := ProjectUpdate{Template: current.Name, From: current.Version(), To: next.Version()}
+	if m.Template != nil && *m.Template == current && (current.Commit == next.Commit || isLatest && repo.Contains(current.Commit, next.Commit)) {
+		update.UpToDate, update.To = true, update.From
+		return update, nil
+	}
+
+	baseTree, baseManifest, err := generate(repo, base.Commit, current.Name, m.Name)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	theirsTree, theirsManifest, err := generate(repo, target.Commit, current.Name, m.Name)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest, next.Version())
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	merged, warnings := mergeManifest(baseManifest, m, theirsManifest)
+	merged.Template = &next
+	encoded, err := manifest.Encode(merged)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	changes.warnings = append(changes.warnings, warnings...)
+	p, err := saveSnapshot(root, snapshot{From: m.Template, To: next, Changes: changes.changes, Before: saved, After: encoded})
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	changes.changes = append(changes.changes, manifestChanges(saved, encoded)...)
+	update.describe(changes)
+	if options.DryRun {
+		return update, nil
+	}
+	return update, applyChanges(root, changes.changes, p)
+}
+
+// RollbackProject desfaz o último update feito nesta cópia do projeto. O que foi
+// mudado depois dele fica, como num merge.
+func RollbackProject(root string, dryRun bool) (ProjectUpdate, error) {
+	current, err := manifest.Load(root)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	m, err := command.Load(root)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	names, err := snapshots(root)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	if len(names) == 0 {
+		return ProjectUpdate{}, errors.New("nenhum update para desfazer nesta cópia do projeto; para ir a outra versão do template: crudding update <versão>")
+	}
+	last := names[len(names)-1]
+	saved, err := readSnapshot(root, last)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	if m.Template == nil || *m.Template != saved.To {
+		now := "outra"
+		if m.Template != nil {
+			now = m.Template.Version()
+		}
+		return ProjectUpdate{}, fmt.Errorf("o último update guardado levou o projeto para %s, mas ele está em %s (o git trocou os arquivos?); para ir a outra versão: crudding update <versão>", saved.To.Version(), now)
+	}
+
+	update := ProjectUpdate{Template: saved.To.Name, From: saved.To.Version(), To: "antes do update"}
+	if saved.From != nil {
+		update.To = saved.From.Version()
+	}
+	base, theirs := tree{}, tree{}
+	for _, item := range saved.Changes {
+		base[item.Path], theirs[item.Path] = item.After, item.Before
+	}
+	decode := func(files manifest.Files) (manifest.Manifest, error) {
+		m, err := manifest.Decode(files)
+		if err != nil {
+			return m, err
+		}
+		return command.Resolve(root, m)
+	}
+	baseManifest, err := decode(saved.After)
+	if err != nil {
+		return ProjectUpdate{}, fmt.Errorf("%s/%s: %w", manifest.UpdatesDir, last, err)
+	}
+	theirsManifest, err := decode(saved.Before)
+	if err != nil {
+		return ProjectUpdate{}, fmt.Errorf("%s/%s: %w", manifest.UpdatesDir, last, err)
+	}
+	changes, err := mergeProject(root, base, theirs, baseManifest, m, theirsManifest, update.To)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	restored := saved.Before // byte a byte, se nada mudou depois do update
+	if !current.Equal(saved.After) {
+		merged, warnings := mergeManifest(baseManifest, m, theirsManifest)
+		merged.Template = saved.From
+		if restored, err = manifest.Encode(merged); err != nil {
+			return ProjectUpdate{}, err
+		}
+		changes.warnings = append(changes.warnings, warnings...)
+	}
+	changes.changes = append(changes.changes, manifestChanges(current, restored)...)
+	update.describe(changes)
+	if dryRun {
+		return update, nil
+	}
+	p := patch.Patch{Deletes: []string{manifest.UpdatesDir + "/" + last}}
+	if len(names) == 1 {
+		p.Deletes = append(p.Deletes, snapshotIgnore)
+	}
+	return update, applyChanges(root, changes.changes, p)
+}
+
+// generate cria, numa pasta temporária, o projeto como ele nasceria de commit: o
+// mesmo caminho do Pull e do Use, com as duas trocas de nome.
+func generate(repo *remote.Repo, commit, templateName, projectName string) (tree, manifest.Manifest, error) {
+	source, err := repo.Checkout(commit)
+	if err != nil {
+		return nil, manifest.Manifest{}, err
+	}
+	tmp, err := os.MkdirTemp("", "crudding-update-*")
+	if err != nil {
+		return nil, manifest.Manifest{}, fmt.Errorf("criar pasta temporária: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	saved, target := filepath.Join(tmp, "template"), filepath.Join(tmp, "projeto")
+	// Vêm do project.crud e entram nos caminhos.
+	for _, name := range []string{templateName, projectName} {
+		if err := project.ValidateName(name); err != nil {
+			return nil, manifest.Manifest{}, fmt.Errorf("%s: name %q: %w", manifest.FileName, name, err)
+		}
+	}
+	if _, err := copyProject(source, saved, templateName, nil); err != nil {
+		return nil, manifest.Manifest{}, fmt.Errorf("template no commit %.8s: %w", commit, err)
+	}
+	if _, err := copyProject(saved, target, projectName, nil); err != nil {
+		return nil, manifest.Manifest{}, fmt.Errorf("template no commit %.8s: %w", commit, err)
+	}
+	m, err := command.Load(target)
+	if err != nil {
+		return nil, manifest.Manifest{}, err
+	}
+	files := tree{}
+	err = filepath.WalkDir(target, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(target, name)
+		if rel = filepath.ToSlash(rel); err != nil || isManifest(rel) {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		content, err := os.ReadFile(name)
+		files[rel] = &file{content, info.Mode().Perm()&0o100 != 0}
+		return err
+	})
+	return files, m, err
+}
+
+func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsManifest manifest.Manifest, label string) (merge, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return merge{}, err
+	}
+	defer dir.Close()
+	return mergeTrees(dir, base, theirs, droppedFiles(baseManifest, ours, theirsManifest), label)
+}
+
+// isManifest diz se rel guarda o manifesto, que é juntado à parte.
+func isManifest(rel string) bool {
+	return rel == manifest.FileName || rel == manifest.LockFile || rel == manifest.RunsDir || strings.HasPrefix(rel, manifest.RunsDir+"/")
+}
+
+// manifestChanges são as mudanças nos arquivos do manifesto.
+func manifestChanges(before, after manifest.Files) []change {
+	var changes []change
+	paths := slices.AppendSeq(slices.Collect(maps.Keys(before)), maps.Keys(after))
+	slices.Sort(paths)
+	for _, rel := range slices.Compact(paths) {
+		item := change{Path: rel}
+		if content, ok := before[rel]; ok {
+			item.Before = &file{Content: content}
+		}
+		if content, ok := after[rel]; ok {
+			item.After = &file{Content: content}
+		}
+		if !item.Before.equal(item.After) {
+			changes = append(changes, item)
+		}
+	}
+	return changes
+}
+
+// describe resume as mudanças para o usuário, sem o lock.
+func (u *ProjectUpdate) describe(changes merge) {
+	for _, item := range changes.changes {
+		switch {
+		case isManifest(item.Path) && item.Path != manifest.FileName:
+		case item.Before == nil:
+			u.Created = append(u.Created, item.Path)
+		case item.After == nil:
+			u.Removed = append(u.Removed, item.Path)
+		case !item.Before.equal(item.After):
+			u.Modified = append(u.Modified, item.Path)
+		}
+	}
+	u.Conflicts, u.Warnings = changes.conflicts, changes.warnings
+}
+
+// applyChanges grava as mudanças e p de uma vez; em qualquer erro, desfaz tudo.
+func applyChanges(root string, changes []change, p patch.Patch) error {
+	// O que sai vai primeiro: uma pasta pode dar lugar a um arquivo e vice-versa.
+	removed := patch.Patch{Deletes: p.Deletes}
+	p.Deletes = nil
+	for _, item := range changes {
+		switch {
+		case item.After == nil:
+			removed.Deletes = append(removed.Deletes, item.Path)
+		case item.Before == nil:
+			p.Files = append(p.Files, patch.File{Path: item.Path, Content: item.After.Content, Exec: item.After.Exec})
+		default:
+			rewrite := patch.Rewrite{Path: item.Path, Edit: func([]byte) ([]byte, error) { return item.After.Content, nil }}
+			if item.After.Exec != item.Before.Exec {
+				if rewrite.Mode = 0o644; item.After.Exec {
+					rewrite.Mode = 0o755
+				}
+			}
+			p.Rewrites = append(p.Rewrites, rewrite)
+		}
+	}
+	var journal patch.Journal
+	_, err := patch.Apply(root, removed, &journal)
+	if err == nil {
+		_, err = patch.Apply(root, p, &journal)
+	}
+	if err == nil {
+		return nil
+	}
+	if rollbackErr := journal.Rollback(); rollbackErr != nil {
+		err = errors.Join(err, fmt.Errorf("desfazer alterações: %w", rollbackErr))
+	}
+	return err
+}
+
+// snapshots lista os updates guardados no projeto, do mais antigo ao mais novo.
+func snapshots(root string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(manifest.UpdatesDir)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("listar os updates: %w", err)
+	}
+	var names []string
+	for _, entry := range entries { // em ordem alfabética
+		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
+// saveSnapshot devolve o patch que guarda saved no projeto.
+func saveSnapshot(root string, saved snapshot) (patch.Patch, error) {
+	names, err := snapshots(root)
+	if err != nil {
+		return patch.Patch{}, err
+	}
+	number := 0
+	if len(names) > 0 {
+		if _, err := fmt.Sscanf(names[len(names)-1], "%d.json", &number); err != nil {
+			return patch.Patch{}, fmt.Errorf("nome inesperado em %s: %s", manifest.UpdatesDir, names[len(names)-1])
+		}
+	}
+	content, err := json.Marshal(saved)
+	if err != nil {
+		return patch.Patch{}, err
+	}
+	p := patch.Patch{Files: []patch.File{{Path: fmt.Sprintf("%s/%04d.json", manifest.UpdatesDir, number+1), Content: content}}}
+	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(snapshotIgnore))); errors.Is(err, fs.ErrNotExist) {
+		p.Files = append(p.Files, patch.File{Path: snapshotIgnore, Content: []byte("*\n")})
+	}
+	return p, nil
+}
+
+// readSnapshot lê um update guardado. O arquivo pode ter vindo com o projeto de
+// outra pessoa: os caminhos são conferidos.
+func readSnapshot(root, name string) (snapshot, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return snapshot{}, err
+	}
+	defer dir.Close()
+	content, err := dir.ReadFile(filepath.FromSlash(manifest.UpdatesDir + "/" + name))
+	if err != nil {
+		return snapshot{}, fmt.Errorf("ler o update guardado: %w", err)
+	}
+	var saved snapshot
+	if err := json.Unmarshal(content, &saved); err != nil {
+		return snapshot{}, fmt.Errorf("%s/%s inválido: %w", manifest.UpdatesDir, name, err)
+	}
+	for _, item := range saved.Changes {
+		if !fs.ValidPath(item.Path) || item.Path == "." || !filepath.IsLocal(filepath.FromSlash(item.Path)) ||
+			isManifest(item.Path) || item.Path == manifest.UpdatesDir || strings.HasPrefix(item.Path, manifest.UpdatesDir+"/") {
+			return snapshot{}, fmt.Errorf("%s/%s tem um caminho inválido: %q", manifest.UpdatesDir, name, item.Path)
+		}
+	}
+	return saved, nil
+}

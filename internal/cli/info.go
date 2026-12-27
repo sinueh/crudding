@@ -56,20 +56,24 @@ func runInfo(args []string, stdout io.Writer) error {
 	}
 	if asJSON {
 		return writeJSON(stdout, struct {
-			Name         string            `json:"name"`
-			Project      string            `json:"project"`
-			Language     string            `json:"language"`
-			Runtime      string            `json:"runtime,omitempty"`
-			Framework    string            `json:"framework"`
-			Architecture string            `json:"architecture"`
-			Vars         map[string]string `json:"vars"`
-			Layout       map[string]string `json:"layout"`
-			Commands     []executedCommand `json:"commands"`
-			Routes       []string          `json:"routes"`
-		}{m.Name, root, m.Language, m.Runtime, m.Framework, m.Architecture, m.Vars(), m.Layout, executed, routes})
+			Name         string             `json:"name"`
+			Project      string             `json:"project"`
+			Language     string             `json:"language"`
+			Runtime      string             `json:"runtime,omitempty"`
+			Framework    string             `json:"framework"`
+			Architecture string             `json:"architecture"`
+			Vars         map[string]string  `json:"vars"`
+			Layout       map[string]string  `json:"layout"`
+			Template     *manifest.Template `json:"template,omitempty"`
+			Commands     []executedCommand  `json:"commands"`
+			Routes       []string           `json:"routes"`
+		}{m.Name, root, m.Language, m.Runtime, m.Framework, m.Architecture, m.Vars(), m.Layout, m.Template, executed, routes})
 	}
 
 	fmt.Fprintf(stdout, "%s (%s)\n%s\n", m.Name, root, m.Stack())
+	if m.Template != nil {
+		fmt.Fprintf(stdout, "template: %s %s\n", m.Template.Name, m.Template.Version())
+	}
 	if run := m.Vars()["Run"]; run != "" {
 		fmt.Fprintf(stdout, "rodar: %s\n", run)
 	}

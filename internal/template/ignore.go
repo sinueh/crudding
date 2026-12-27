@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"github.com/sinueh/crudding/internal/manifest"
 )
 
 // alwaysIgnored nunca vai para um template: o que se baixa de novo e segredos.
-var alwaysIgnored = []string{".git", ".env", "node_modules", ".venv", "venv", "__pycache__"}
+var alwaysIgnored = []string{".git", ".env", "node_modules", ".venv", "venv", "__pycache__", manifest.UpdatesDir}
 
 // ignoreMatcher implementa o subconjunto do .gitignore aceito no campo ignore:
 // "/" final é removida, "**/" inicial vale qualquer nível, padrão com "/" casa

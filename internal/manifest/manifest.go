@@ -29,6 +29,9 @@ const (
 	// RunsDir guardou, por pouco tempo, o que hoje está no LockFile. É lida e apagada
 	// ao gravar.
 	RunsDir = ".crudding/runs"
+	// UpdatesDir guarda o que o "crudding update" mudou, para o rollback. Fica fora
+	// do git e dos templates.
+	UpdatesDir = ".crudding/updates"
 )
 
 // ErrOld é o erro de ler um project.crud da versão 1.
@@ -47,6 +50,8 @@ type Manifest struct {
 	// Ignore são os arquivos e pastas que não vão para um template feito deste
 	// projeto, na sintaxe simples do .gitignore.
 	Ignore []string `json:"ignore,omitempty"`
+	// Template é de onde o projeto veio, para o "crudding update".
+	Template *Template `json:"template,omitempty"`
 	// Commands são as execuções de "crudding add", na ordem, incluindo as disparadas
 	// por use. No project.crud, só as linhas (ver store.go).
 	Commands []Run `json:"-"`
@@ -55,6 +60,23 @@ type Manifest struct {
 	Lock map[string]Run `json:"-"`
 	// Legacy diz que Commands já veio com os registros, de um projeto antigo.
 	Legacy bool `json:"-"`
+}
+
+// Template é a versão do template, num repositório git, que o projeto segue.
+type Template struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Path   string `json:"path,omitempty"` // subpasta do repositório
+	Ref    string `json:"ref,omitempty"`  // tag ou branch; vazio = branch padrão
+	Commit string `json:"commit"`
+}
+
+// Version é a versão para mostrar, ex.: "v2 (1a2b3c4d)".
+func (t Template) Version() string {
+	if t.Ref == "" {
+		return fmt.Sprintf("%.8s", t.Commit)
+	}
+	return fmt.Sprintf("%s (%.8s)", t.Ref, t.Commit)
 }
 
 // Run é uma execução de "crudding add <command>": o que ela criou e mudou, para
