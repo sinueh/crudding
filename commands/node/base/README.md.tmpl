@@ -1,7 +1,7 @@
 {{- $rt := .Project.Runtime -}}
 # {{.Project.Name}}
 
-API em Node ({{if eq .Project.Framework "raw"}}node:http{{else}}{{.Project.Framework}}{{end}}, {{if eq $rt "ts"}}TypeScript{{else}}JavaScript{{end}}), arquitetura {{.Project.Architecture}}.
+API em Node ({{if eq .Project.Framework "raw"}}node:http{{else}}{{.Project.Framework}}{{end}}, TypeScript), arquitetura {{.Project.Architecture}}.
 
 {{if eq .Project.Architecture "flat" -}}
 Tudo fica em `src/`, um arquivo por responsabilidade (`product-model.{{$rt}}`, `product-service.{{$rt}}`...).
@@ -24,9 +24,7 @@ npm install
 npm start          # http://localhost:3000 (PORT muda a porta)
 npm run dev        # reinicia a cada alteração
 npm test
-{{- if eq $rt "ts"}}
 npm run typecheck
-{{- end}}
 ```
 
 Se houver um `.env`, ele é carregado: comece com `cp .env.example .env`.

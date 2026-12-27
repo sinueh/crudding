@@ -127,9 +127,9 @@ func NewUsage() string {
 "--", os comandos que você quiser, tudo ou nada. Para o menu, rode só "crudding".
 
 uso:
-  crudding new name:<nome> lang:<linguagem> framework:<framework> arch:<arquitetura> [runtime:<runtime>] [db:<banco>] [orm:<orm>] [-- <comando> [args]]...
+  crudding new name:<nome> lang:<linguagem> framework:<framework> arch:<arquitetura> [db:<banco>] [orm:<orm>] [-- <comando> [args]]...
 
-As chaves aceitam a inicial (n: l: f: a: r: d: o:). Uma chave sem valor lista as
+As chaves aceitam a inicial (n: l: f: a: d: o:). Uma chave sem valor lista as
 opções: crudding new f, ou crudding new l:python f.
 
 exemplos:
@@ -138,7 +138,7 @@ exemplos:
 
 opções:
 `)
-	for _, key := range []string{"lang", "runtime", "framework", "arch", "db", "orm"} {
+	for _, key := range []string{"lang", "framework", "arch", "db", "orm"} {
 		fmt.Fprintf(&b, "  %-10s %s\n", key, strings.Join(optionsFor(key, ""), ", "))
 	}
 	return b.String()
@@ -166,7 +166,7 @@ func runNew(args []string, stdout io.Writer) error {
 	config := options.config
 	stack, known := command.LookupStack(config.Language)
 	for key, value := range map[string]string{"name": config.Name, "lang": config.Language, "framework": config.Framework, "arch": config.Architecture, "runtime": config.Runtime} {
-		if value == "" && (key != "runtime" || known && len(stack.Runtimes) > 0) {
+		if value == "" && (key != "runtime" || known && len(stack.Runtimes) > 1) {
 			missing = append(missing, key)
 		}
 	}
@@ -224,8 +224,11 @@ func quoteName(name string) string {
 }
 
 func choose(title string, options []string) (string, error) {
-	if len(options) == 0 {
+	switch len(options) {
+	case 0:
 		return "", nil
+	case 1: // não há o que escolher
+		return options[0], nil
 	}
 	choice, confirmed, err := tui.ChooseOption(title, options)
 	if err == nil && !confirmed {

@@ -1,18 +1,15 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 {{- $name := .name.Pascal -}}
-import { HttpError, parseBody{{if $ts}}, type HttpRequest, type Route{{end}} } from "{{importPath .Layout.handler .Layout.http}}";
+import { HttpError, parseBody, type HttpRequest, type Route } from "{{importPath .Layout.handler .Layout.http}}";
 import { {{$name}}ConflictError, {{$name}}Create, {{$name}}Patch } from "{{importPath .Layout.handler .Layout.model}}";
-{{- if $ts}}
 import type { {{template "service-class" .}} } from "{{importPath .Layout.handler .Layout.service}}";
-{{- end}}
 
-function notFound(){{if $ts}}: HttpError{{end}} {
+function notFound(): HttpError {
   return new HttpError(404, "{{.name}} não encontrado");
 }
 
-function itemId(request{{if $ts}}: HttpRequest{{end}}){{if $ts}}: number{{end}} {
+function itemId(request: HttpRequest): number {
   const { id } = request.params;
-  if (!/^\d{1,15}$/.test(id{{if $ts}} ?? ""{{end}})) {
+  if (!/^\d{1,15}$/.test(id ?? "")) {
     throw new HttpError(400, "id inválido");
   }
   return Number(id);
@@ -20,7 +17,7 @@ function itemId(request{{if $ts}}: HttpRequest{{end}}){{if $ts}}: number{{end}} 
 {{- if .fields.Owner}}
 
 // Os registros são do usuário autenticado.
-function ownerOf(request{{if $ts}}: HttpRequest{{end}}){{if $ts}}: string{{end}} {
+function ownerOf(request: HttpRequest): string {
   if (!request.user) {
     throw new HttpError(401, "não autenticado");
   }
@@ -28,13 +25,13 @@ function ownerOf(request{{if $ts}}: HttpRequest{{end}}){{if $ts}}: string{{end}}
 }
 {{- end}}
 
-function conflict(error{{if $ts}}: unknown{{end}}){{if $ts}}: never{{end}} {
+function conflict(error: unknown): never {
   throw error instanceof {{$name}}ConflictError ? new HttpError(409, error.message) : error;
 }
 
 {{- $first := ""}}{{if .fields.Owner}}{{$first = "ownerOf(request), "}}{{end}}
 
-export function {{.name.Camel}}Routes(service{{if $ts}}: {{template "service-class" .}}{{end}}){{if $ts}}: Route[]{{end}} {
+export function {{.name.Camel}}Routes(service: {{template "service-class" .}}): Route[] {
   return [
     {
       method: "GET",

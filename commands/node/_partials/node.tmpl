@@ -7,8 +7,8 @@
 {{- define "service-class"}}{{.name.Pascal}}{{if .Layout.Has "use_cases"}}Controller{{else}}Service{{end}}{{end -}}
 
 {{- /* Dono dos registros (campo owner) nas assinaturas e chamadas. */ -}}
-{{- define "owner-param"}}{{if .fields.Owner}}owner{{if eq .Project.Runtime "ts"}}: string{{end}}, {{end}}{{end -}}
-{{- define "owner-only-param"}}{{if .fields.Owner}}owner{{if eq .Project.Runtime "ts"}}: string{{end}}{{end}}{{end -}}
+{{- define "owner-param"}}{{if .fields.Owner}}owner: string, {{end}}{{end -}}
+{{- define "owner-only-param"}}{{if .fields.Owner}}owner: string{{end}}{{end -}}
 {{- define "owner-arg"}}{{if .fields.Owner}}owner, {{end}}{{end -}}
 {{- define "owner-only-arg"}}{{if .fields.Owner}}owner{{end}}{{end -}}
 
@@ -24,9 +24,9 @@
 {{- /* Começo da classe de um caso de uso, que só tem o repository. */ -}}
 {{- define "use-case-class"}}{{with .root -}}
 export class {{$.class}}{{.name.Pascal}} {
-  #repository{{if eq .Project.Runtime "ts"}}: {{.name.Pascal}}Repository{{end}};
+  #repository: {{.name.Pascal}}Repository;
 
-  constructor(repository{{if eq .Project.Runtime "ts"}}: {{.name.Pascal}}Repository{{end}}) {
+  constructor(repository: {{.name.Pascal}}Repository) {
     this.#repository = repository;
   }
 {{- end}}{{end -}}

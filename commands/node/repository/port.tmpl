@@ -1,7 +1,6 @@
 {{- $name := .name.Pascal -}}
 // O que as regras de {{.name}} precisam do armazenamento. Quem implementa é
 // {{template "repository-class" .}}, em {{.Layout.repository.Dir}}.
-{{- if eq .Project.Runtime "ts"}}
 import type { {{$name}} } from "{{importPath .Layout.repository_port .Layout.model}}";
 
 export interface {{$name}}Repository {
@@ -11,18 +10,3 @@ export interface {{$name}}Repository {
   update(item: {{$name}}): Promise<{{$name}}>;
   delete({{template "owner-param" .}}id: number): Promise<boolean>;
 }
-{{- else}}
-
-/**
- * @typedef {import("{{importPath .Layout.repository_port .Layout.model}}").{{$name}}} {{$name}}
- *
- * @typedef {object} {{$name}}Repository
- * @property {({{if .fields.Owner}}owner: string{{end}}) => Promise<{{$name}}[]>} findAll
- * @property {({{if .fields.Owner}}owner: string, {{end}}id: number) => Promise<{{$name}} | null>} findById
- * @property {(data: Omit<{{$name}}, "id">) => Promise<{{$name}}>} create
- * @property {(item: {{$name}}) => Promise<{{$name}}>} update
- * @property {({{if .fields.Owner}}owner: string, {{end}}id: number) => Promise<boolean>} delete
- */
-
-export {};
-{{- end}}

@@ -1,7 +1,6 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 {{- $here := printf "%s/routes" .Layout.auth -}}
 import { z } from "zod";
-import { parseBody{{if $ts}}, type Route{{end}} } from "{{importPath $here .Layout.http}}";
+import { parseBody, type Route } from "{{importPath $here .Layout.http}}";
 import { authenticate } from "./middleware.js";
 import * as service from "./service.js";
 
@@ -12,7 +11,7 @@ const Login = z.object({ email: z.string().trim().toLowerCase(), password: z.str
 const Refresh = z.object({ refresh_token: z.string().min(1) });
 {{- end}}
 
-export const authRoutes{{if $ts}}: Route[]{{end}} = [
+export const authRoutes: Route[] = [
   {
     method: "POST",
     path: "/auth/register",

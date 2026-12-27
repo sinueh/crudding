@@ -115,9 +115,6 @@ func TestNodeImports(t *testing.T) {
 						t.Errorf("%s importa %s, que não existe", name, target)
 					}
 				}
-				if config.Runtime == "js" && (strings.Contains(content, ": string") && !strings.Contains(content, "@typedef") || strings.Contains(content, "import type")) {
-					t.Errorf("%s tem tipos do TS:\n%s", name, content)
-				}
 			}
 		})
 	}
@@ -147,6 +144,19 @@ func TestPieceBringsOnlyItsCode(t *testing.T) {
 	}
 }
 
+// Node é só TypeScript: o runtime vem sozinho, e um projeto antigo em JavaScript
+// é recusado em vez de ganhar código TS.
+func TestNodeIsTypeScript(t *testing.T) {
+	root := newProject(t, command.Config{Language: "node", Framework: "express", Architecture: "flat"}, "")
+	if m := loadProject(t, root); m.Runtime != "ts" || !exists(root, "tsconfig.json") || !exists(root, "src/main.ts") {
+		t.Fatalf("runtime = %q", m.Runtime)
+	}
+	writeFile(t, root, manifest.FileName, strings.Replace(readFile(t, root, manifest.FileName), `"runtime": "ts"`, `"runtime": "js"`, 1))
+	before := readTree(t, root)
+	failAdd(t, root, "crud product name:str", `o runtime "js" não é mais suportado em Node (opções: ts)`)
+	assertSameTree(t, before, readTree(t, root))
+}
+
 func TestBuiltinDependencies(t *testing.T) {
 	root := newProject(t, command.Config{Language: "python", Framework: "fastapi", Architecture: "modular"}, "db postgres")
 	failAdd(t, root, "crud product name:str category:ref", "crudding add crud category")
@@ -158,7 +168,7 @@ func TestBuiltinDependencies(t *testing.T) {
 	failAdd(t, root, "crud class name:str", "palavra reservada")
 	failAdd(t, root, "crud decimal name:str", "quebraria o código gerado")
 	failAdd(t, root, "base", "já foi executado")
-	node := newProject(t, command.Config{Language: "node", Runtime: "js", Framework: "express", Architecture: "flat"}, "")
+	node := newProject(t, command.Config{Language: "node", Framework: "express", Architecture: "flat"}, "")
 	failAdd(t, node, "crud date name:str", "quebraria o código gerado")
 	failAdd(t, node, "crud note text:str --protected", "crudding add auth")
 	mustAdd(t, root, "crud category name:str -- crud product name:str category:ref")

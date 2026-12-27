@@ -1,4 +1,3 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
@@ -21,25 +20,25 @@ export const pool = new pg.Pool(
 );
 // Sem um listener, a queda de uma conexão parada derrubaria o processo.
 pool.on("error", (error) => console.error("postgres:", error.message));
-{{if $ts}}
+
 export interface QueryResult<T> {
   rows: T[];
   count: number; // linhas lidas ou alteradas
 }
-{{end}}
+
 // Executa um comando com os valores em params ($1, $2...), nunca dentro do texto.
-export async function query{{if $ts}}<T extends pg.QueryResultRow>{{end}}(sql{{if $ts}}: string{{end}}, params{{if $ts}}: unknown[]{{end}} = []){{if $ts}}: Promise<QueryResult<T>>{{end}} {
-  const result = await pool.query{{if $ts}}<T>{{end}}(sql, params);
+export async function query<T extends pg.QueryResultRow>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
+  const result = await pool.query<T>(sql, params);
   return { rows: result.rows, count: result.rowCount ?? 0 };
 }
 
 // O banco recusou por uma regra dele: valor repetido, referência inexistente ou em uso.
-export function isConstraintError(error{{if $ts}}: unknown{{end}}){{if $ts}}: error is Error{{end}} {
+export function isConstraintError(error: unknown): error is Error {
   return error instanceof pg.DatabaseError && error.code?.startsWith("23") === true;
 }
 
 // Aplica, em ordem, os *.up.sql de dir que ainda não estão em schema_migrations.
-export async function runMigrations(dir = "migrations"){{if $ts}}: Promise<void>{{end}} {
+export async function runMigrations(dir = "migrations"): Promise<void> {
   if (!existsSync(dir)) {
     return;
   }

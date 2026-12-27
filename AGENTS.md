@@ -180,6 +180,6 @@ Em sandbox Flatpak, com o `go` só no host: `flatpak-spawn --host sh -c 'cd /cam
 
 ### Node
 
-Um template serve a JS e TS: o que é só do TS fica em `{{if $ts}}`. Também serve a todos os frameworks: controllers recebem `{ params, query, headers, body, user }` e devolvem `{ status, body }`, e só `base/servers/<framework>.tmpl` conhece o framework. Não ponha código de framework nas outras peças. Os caminhos dos imports saem de `importPath`.
+Node é só TypeScript: o `runtime` do `stack.json` tem só `ts`, que o `new` escolhe sozinho, e um projeto em `js` é recusado. Um template serve a todos os frameworks: controllers recebem `{ params, query, headers, body, user }` e devolvem `{ status, body }`, e só `base/servers/<framework>.tmpl` conhece o framework. Não ponha código de framework nas outras peças. Os caminhos dos imports saem de `importPath`.
 
-Para validar, gere as stacks com o `genall` e, em cada uma, rode `npm install && npm test` (e `npm run typecheck` em TS), sem banco, com postgres e com mysql: os drivers devolvem tipos diferentes.
+Para validar, gere as stacks com o `genall` e, em cada uma, rode `npm install && npm test && npm run typecheck`, sem banco, com postgres e com mysql: os drivers devolvem tipos diferentes.

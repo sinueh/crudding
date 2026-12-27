@@ -28,14 +28,14 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 ## Criar projeto
 
 ```sh
-crudding new n:<nome> l:<lang> [r:<runtime>] f:<framework> a:<arch> [-- <comando> [args]]...
+crudding new n:<nome> l:<lang> f:<framework> a:<arch> [-- <comando> [args]]...
 ```
 
-| `l:` | `r:` | `f:` |
-| :--- | :--- | :--- |
-| `go` | — | `raw`, `gin`, `fiber`, `chi` |
-| `python` | — | `raw`, `fastapi`, `django`, `flask` |
-| `node` | `js`, `ts` (obrigatório) | `raw`, `express`, `fastify`, `nest` |
+| `l:` | `f:` |
+| :--- | :--- |
+| `go` | `raw`, `gin`, `fiber`, `chi` |
+| `python` | `raw`, `fastapi`, `django`, `flask` |
+| `node` | `raw`, `express`, `fastify`, `nest` (sempre TypeScript) |
 
 `a:` é `flat`, `layered`, `modular`, `hexagonal` ou `clean_arch`.
 
@@ -115,7 +115,7 @@ O `databaseAPI` usa `TEST_DATABASE_URL` (exemplo no `.env.example`); sem ela, o 
 
 Os helpers ficam em `tests/`. Com banco, cada arquivo de teste ganha um espaço novo e já migrado, apagado no fim; precisa do banco no ar (`docker compose up -d --wait`):
 
-```js
+```ts
 import { test } from "node:test";
 import { expect, request } from "./api.js"; // antes de qualquer import de src/
 import { login } from "./login.js";

@@ -1,10 +1,7 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 {{- $here := printf "%s/security" .Layout.auth -}}
 import { {{if .refresh}}createHash, {{end}}randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { errors, jwtVerify, SignJWT } from "jose";
-{{- if $ts}}
 import type { RequestUser } from "{{importPath $here .Layout.http}}";
-{{- end}}
 
 export const ACCESS_TOKEN_SECONDS = 15 * 60;
 {{- if .refresh}}
@@ -21,20 +18,20 @@ if (secret.length < 32) {
 // Custo do scrypt recomendado pela OWASP; fica gravado no hash, para poder mudar.
 const COST = { N: 2 ** 15, r: 8, p: 3 };
 
-function derive(password{{if $ts}}: string{{end}}, salt{{if $ts}}: Buffer{{end}}, cost{{if $ts}}: typeof COST{{end}}, length = 32){{if $ts}}: Promise<Buffer>{{end}} {
+function derive(password: string, salt: Buffer, cost: typeof COST, length = 32): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     scrypt(password, salt, length, { ...cost, maxmem: 256 * cost.N * cost.r }, (error, key) => (error ? reject(error) : resolve(key)));
   });
 }
 
-export async function hashPassword(password{{if $ts}}: string{{end}}){{if $ts}}: Promise<string>{{end}} {
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   const key = await derive(password, salt, COST);
   return ["scrypt", COST.N, COST.r, COST.p, salt.toString("base64url"), key.toString("base64url")].join("$");
 }
 
 // Compara em tempo constante; um hash inválido conta como senha errada.
-export async function verifyPassword(password{{if $ts}}: string{{end}}, hash{{if $ts}}: string{{end}}){{if $ts}}: Promise<boolean>{{end}} {
+export async function verifyPassword(password: string, hash: string): Promise<boolean> {
   const [kind, N, r, p, salt, key] = hash.split("$");
   if (kind !== "scrypt" || !salt || !key) {
     return false;
@@ -44,7 +41,7 @@ export async function verifyPassword(password{{if $ts}}: string{{end}}, hash{{if
   return timingSafeEqual(await derive(password, Buffer.from(salt, "base64url"), cost, expected.length), expected);
 }
 
-export async function createAccessToken(user{{if $ts}}: RequestUser{{end}}){{if $ts}}: Promise<string>{{end}} {
+export async function createAccessToken(user: RequestUser): Promise<string> {
   return new SignJWT({ email: user.email, role: user.role })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
@@ -54,7 +51,7 @@ export async function createAccessToken(user{{if $ts}}: RequestUser{{end}}){{if 
 }
 
 // O usuário do token, ou null se ele for inválido ou tiver expirado.
-export async function readAccessToken(token{{if $ts}}: string{{end}}){{if $ts}}: Promise<RequestUser | null>{{end}} {
+export async function readAccessToken(token: string): Promise<RequestUser | null> {
   try {
     const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"], requiredClaims: ["sub", "exp", "email", "role"] });
     return { id: String(payload.sub), email: String(payload.email), role: String(payload.role) };
@@ -67,12 +64,12 @@ export async function readAccessToken(token{{if $ts}}: string{{end}}){{if $ts}}:
 }
 {{- if .refresh}}
 
-export function newRefreshToken(){{if $ts}}: string{{end}} {
+export function newRefreshToken(): string {
   return randomBytes(32).toString("hex");
 }
 
 // Só o hash do refresh token é guardado.
-export function hashToken(token{{if $ts}}: string{{end}}){{if $ts}}: string{{end}} {
+export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 {{- end}}

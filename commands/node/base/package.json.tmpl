@@ -1,6 +1,4 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 {{- $fw := .Project.Framework -}}
-{{- $node := "node"}}{{if $ts}}{{$node = "tsx"}}{{end -}}
 {
   "name": "{{.Project.Slug}}",
   "version": "1.0.0",
@@ -10,12 +8,10 @@
     "node": ">=22.1"
   },
   "scripts": {
-    "start": "{{$node}} {{.Layout.main}}",
-    "dev": "{{if $ts}}tsx watch{{else}}node --watch{{end}} {{.Layout.main}}",
-    "test": "{{$node}} --test \"{{.Layout.tests}}/**/*.test.{{.Project.Runtime}}\""
-{{- if $ts}},
+    "start": "tsx {{.Layout.main}}",
+    "dev": "tsx watch {{.Layout.main}}",
+    "test": "tsx --test \"{{.Layout.tests}}/**/*.test.{{.Project.Runtime}}\"",
     "typecheck": "tsc --noEmit"
-{{- end}}
   },
   "dependencies": {
 {{- if eq $fw "express"}}
@@ -30,8 +26,7 @@
     "rxjs": "^7.8.2",
 {{- end}}
     "zod": "^4.1.0"
-  }
-{{- if $ts}},
+  },
   "devDependencies": {
 {{- if or (eq $fw "express") (eq $fw "nest")}}
     "@types/express": "^5.0.6",
@@ -40,5 +35,4 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
-{{- end}}
 }

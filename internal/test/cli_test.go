@@ -130,7 +130,7 @@ func TestCLIErrorsAndHelp(t *testing.T) {
 	runFail(t, "não encontrado", "template", "use", "nada", "x")
 	runFail(t, "uso:", "template", "use", "nada", "--json") // sem o nome, perguntaria
 	runFail(t, "arch, framework", "new", "n:x", "l:go")
-	runFail(t, "runtime", "new", "n:x", "l:node", "f:express", "a:flat")
+	runFail(t, `runtime Node não suportado(a): "js" (opções: ts)`, "new", "n:x", "l:node", "r:js", "f:express", "a:flat")
 	runFail(t, "não suportado", "new", "n:x", "l:go", "f:django", "a:flat")
 	runFail(t, "argumento desconhecido", "new", "n:x", "cor:azul")
 	runFail(t, "informe também db", "new", "n:x", "l:python", "f:flask", "a:flat", "orm:sqlalchemy")

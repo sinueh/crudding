@@ -1,16 +1,13 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 import "reflect-metadata";
-import { {{if $ts}}type ArgumentsHost, {{end}}Catch, Controller, Delete, Get, HttpException, Module, Patch, Post, Put, Req, Res } from "@nestjs/common";
+import { type ArgumentsHost, Catch, Controller, Delete, Get, HttpException, Module, Patch, Post, Put, Req, Res } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-{{- if $ts}}
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { Request, Response } from "express";
-{{- end}}
-import { errorResponse, HttpError{{if $ts}}, type HttpResponse, type Route, type RunningServer{{end}} } from "{{importPath .Layout.server .Layout.http}}";
+import { errorResponse, HttpError, type HttpResponse, type Route, type RunningServer } from "{{importPath .Layout.server .Layout.http}}";
 
 const methodDecorators = { GET: Get, POST: Post, PUT: Put, PATCH: Patch, DELETE: Delete };
 
-function send(response{{if $ts}}: Response{{end}}, result{{if $ts}}: HttpResponse{{end}}) {
+function send(response: Response, result: HttpResponse) {
   response.status(result.status);
   if (result.body === undefined) {
     response.end();
@@ -21,15 +18,15 @@ function send(response{{if $ts}}: Response{{end}}, result{{if $ts}}: HttpRespons
 
 // Monta um controller do Nest com a tabela de rotas. Os decorators são chamados
 // como funções para o código não depender de compilação.
-function createController(routes{{if $ts}}: Route[]{{end}}) {
+function createController(routes: Route[]) {
   class RoutesController {}
   routes.forEach((route, index) => {
     const name = `route${index}`;
-    const handler = async ({ params, query, headers, body }{{if $ts}}: Request{{end}}, response{{if $ts}}: Response{{end}}) => {
-      send(response, await route.handler({ params{{if $ts}}: params as Record<string, string>{{end}}, query, headers, body }));
+    const handler = async ({ params, query, headers, body }: Request, response: Response) => {
+      send(response, await route.handler({ params: params as Record<string, string>, query, headers, body }));
     };
     Object.defineProperty(RoutesController.prototype, name, { configurable: true, writable: true, value: handler });
-    const descriptor = Object.getOwnPropertyDescriptor(RoutesController.prototype, name){{if $ts}}!{{end}};
+    const descriptor = Object.getOwnPropertyDescriptor(RoutesController.prototype, name)!;
     methodDecorators[route.method](route.path)(RoutesController.prototype, name, descriptor);
     Req()(RoutesController.prototype, name, 0);
     Res()(RoutesController.prototype, name, 1);
@@ -39,7 +36,7 @@ function createController(routes{{if $ts}}: Route[]{{end}}) {
 }
 
 class ErrorFilter {
-  catch(error{{if $ts}}: unknown{{end}}, host{{if $ts}}: ArgumentsHost{{end}}) {
+  catch(error: unknown, host: ArgumentsHost) {
     // Erros do próprio Nest (ex.: JSON inválido, rota não encontrada) são HttpException.
     const known = error instanceof HttpException;
     send(host.switchToHttp().getResponse(), errorResponse(known ? new HttpError(error.getStatus(), error.message) : error));
@@ -47,16 +44,16 @@ class ErrorFilter {
 }
 Catch()(ErrorFilter);
 
-export async function startServer(routes{{if $ts}}: Route[]{{end}}, port = Number(process.env.PORT ?? 3000)){{if $ts}}: Promise<RunningServer>{{end}} {
+export async function startServer(routes: Route[], port = Number(process.env.PORT ?? 3000)): Promise<RunningServer> {
   class AppModule {}
   Module({ controllers: [createController(routes)] })(AppModule);
 
-  const app = await NestFactory.create{{if $ts}}<NestExpressApplication>{{end}}(AppModule, { logger: ["error", "warn"] });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"] });
   app.disable("x-powered-by");
   app.useBodyParser("json", { limit: "1mb" });
   app.useGlobalFilters(new ErrorFilter());
   await app.listen(port);
-  const address = app.getHttpServer().address(){{if $ts}} as { port: number }{{end}};
+  const address = app.getHttpServer().address() as { port: number };
   console.log(`API em http://localhost:${address.port}`);
   return { port: address.port, close: () => app.close() };
 }

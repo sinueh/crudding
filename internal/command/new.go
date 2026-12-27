@@ -21,6 +21,23 @@ type Config struct {
 	Name, Language, Runtime, Framework, Architecture string
 }
 
+// complete escolhe o runtime quando a stack só tem um.
+func (c *Config) complete() {
+	if stack, ok := LookupStack(c.Language); ok && c.Runtime == "" && len(stack.Runtimes) == 1 {
+		c.Runtime = stack.Runtimes[0]
+	}
+}
+
+// checkRuntime recusa um projeto cujo runtime a stack não tem mais (ex.: Node em
+// JavaScript): as receitas gerariam código que não serve para ele.
+func checkRuntime(m manifest.Manifest) error {
+	stack, ok := LookupStack(m.Language)
+	if !ok || m.Runtime == "" || len(stack.Runtimes) == 0 || slices.Contains(stack.Runtimes, m.Runtime) {
+		return nil
+	}
+	return fmt.Errorf("%s: o runtime %q não é mais suportado em %s (opções: %s); converta o projeto e troque o runtime no %s", manifest.FileName, m.Runtime, stack.Label, strings.Join(stack.Runtimes, ", "), manifest.FileName)
+}
+
 // Validate confere a stack e devolve o layout da arquitetura.
 func (c Config) Validate() (map[string]string, error) {
 	stack, ok := LookupStack(c.Language)
@@ -62,6 +79,7 @@ func New(destination string, config Config, catalog *Catalog, steps []Step) (res
 	if err := project.ValidateName(config.Name); err != nil {
 		return Result{}, err
 	}
+	config.complete()
 	layout, err := config.Validate()
 	if err != nil {
 		return Result{}, err
@@ -96,6 +114,7 @@ func Init(root string, config Config) (manifest.Manifest, error) {
 	if _, err := os.Lstat(target); err == nil {
 		return manifest.Manifest{}, fmt.Errorf("%s já existe", target)
 	}
+	config.complete()
 	var layout map[string]string
 	if config.Language != "" {
 		stack, ok := LookupStack(config.Language)

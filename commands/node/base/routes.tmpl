@@ -1,9 +1,8 @@
-{{- if eq .Project.Runtime "ts"}}import type { Route } from "{{importPath .Layout.routes .Layout.http}}";
-{{end -}}
+import type { Route } from "{{importPath .Layout.routes .Layout.http}}";
 // crudding:imports
 
 // Todas as rotas da API. Aqui cada peça recebe as de que depende.
-export const routes{{if eq .Project.Runtime "ts"}}: Route[]{{end}} = [
+export const routes: Route[] = [
   { method: "GET", path: "/health", handler: () => ({ status: 200, body: { status: "ok" } }) },
   // crudding:routes
 ];

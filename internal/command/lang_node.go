@@ -9,8 +9,8 @@ import (
 	"github.com/sinueh/crudding/internal/fields"
 )
 
-// nodeLanguage vale para JS e TS: os corpos são validados com zod, que também dá
-// os tipos no TS.
+// nodeLanguage gera TypeScript: os corpos são validados com zod, que também dá
+// os tipos.
 type nodeLanguage struct{}
 
 var (

@@ -58,7 +58,7 @@ Antes, ponha a linha `// crudding:workers` no `main`, onde as chamadas devem ent
 | `vars` | dados publicados para os outros comandos, em `.Project` |
 | `routes`, `next`, `warnings` | listas mostradas no resumo. `routes` também aparece em `crudding info` |
 | `edit` | arquivos que a pessoa deve completar: `{ "path", "reason" }` |
-| `outline` | arquivos (`.go`, `.py`, `.js` e `.ts`) de que o `--json` mostra as assinaturas: o que o código da pessoa vai chamar |
+| `outline` | arquivos (`.go`, `.py` e `.ts`) de que o `--json` mostra as assinaturas: o que o código da pessoa vai chamar |
 
 ### `args`
 

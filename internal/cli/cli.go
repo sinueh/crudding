@@ -30,7 +30,7 @@ type verb struct {
 func verbs() []verb {
 	return []verb{
 		{"", "", "cria um projeto pelo menu interativo", nil, runInteractive},
-		{"new", "name:<nome> lang:<l> framework:<f> arch:<a> [runtime:<r>] [-- <comando>...]", "cria um projeto", NewUsage, runNew},
+		{"new", "name:<nome> lang:<l> framework:<f> arch:<a> [-- <comando>...]", "cria um projeto", NewUsage, runNew},
 		{"init", "[lang:<l>] [framework:<f>] [arch:<a>]", "prepara um projeto existente para usar os comandos, ou converte um da versão antiga", initUsage, runInit},
 		{"add", "<comando> [args] [-- <comando> [args]]...", "executa comandos no projeto atual", addUsage, runAdd},
 		{"remove", "<comando> [nome]", "desfaz um comando", removeUsage, runRemove},
@@ -290,7 +290,7 @@ Num projeto com project.crud da versão antiga, converte-o: o endpoint de exempl
 (template_endpoint), que "add endpoint" copiava, vira um comando do projeto.
 
 uso:
-  crudding init [name:<nome>] [lang:<linguagem>] [runtime:<runtime>] [framework:<framework>] [arch:<arquitetura>]
+  crudding init [name:<nome>] [lang:<linguagem>] [framework:<framework>] [arch:<arquitetura>]
 `
 }
 
@@ -304,7 +304,7 @@ func runInit(args []string, stdout io.Writer) error {
 		return err
 	}
 	if len(inspect) > 0 || len(options.steps) > 0 {
-		return errors.New("uso: crudding init [name:<nome>] [lang:<l>] [runtime:<r>] [framework:<f>] [arch:<a>]")
+		return errors.New("uso: crudding init [name:<nome>] [lang:<l>] [framework:<f>] [arch:<a>]")
 	}
 	root, err := os.Getwd()
 	if err != nil {

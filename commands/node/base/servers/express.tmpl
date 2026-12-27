@@ -1,8 +1,7 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
-import express{{if $ts}}, { type NextFunction, type Request, type Response }{{end}} from "express";
-import { errorResponse, HttpError{{if $ts}}, type HttpResponse, type Route, type RunningServer{{end}} } from "{{importPath .Layout.server .Layout.http}}";
+import express, { type NextFunction, type Request, type Response } from "express";
+import { errorResponse, HttpError, type HttpResponse, type Route, type RunningServer } from "{{importPath .Layout.server .Layout.http}}";
 
-function send(response{{if $ts}}: Response{{end}}, result{{if $ts}}: HttpResponse{{end}}) {
+function send(response: Response, result: HttpResponse) {
   response.status(result.status);
   if (result.body === undefined) {
     response.end();
@@ -11,25 +10,25 @@ function send(response{{if $ts}}: Response{{end}}, result{{if $ts}}: HttpRespons
   }
 }
 
-export function startServer(routes{{if $ts}}: Route[]{{end}}, port = Number(process.env.PORT ?? 3000)){{if $ts}}: Promise<RunningServer>{{end}} {
+export function startServer(routes: Route[], port = Number(process.env.PORT ?? 3000)): Promise<RunningServer> {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "1mb" }));
 
   for (const route of routes) {
-    const method = route.method.toLowerCase(){{if $ts}} as "get" | "post" | "put" | "patch" | "delete"{{end}};
+    const method = route.method.toLowerCase() as "get" | "post" | "put" | "patch" | "delete";
     // O Express 5 encaminha os erros de handlers async para o tratamento abaixo.
-    app[method](route.path, async (request{{if $ts}}: Request{{end}}, response{{if $ts}}: Response{{end}}) => {
+    app[method](route.path, async (request: Request, response: Response) => {
       const { params, query, headers, body } = request;
-      send(response, await route.handler({ params{{if $ts}}: params as Record<string, string>{{end}}, query, headers, body }));
+      send(response, await route.handler({ params: params as Record<string, string>, query, headers, body }));
     });
   }
 
-  app.use((_request{{if $ts}}: Request{{end}}, response{{if $ts}}: Response{{end}}) => send(response, { status: 404, body: { error: "rota não encontrada" } }));
-  app.use((error{{if $ts}}: Error & { status?: number }{{end}}, _request{{if $ts}}: Request{{end}}, response{{if $ts}}: Response{{end}}, _next{{if $ts}}: NextFunction{{end}}) => {
+  app.use((_request: Request, response: Response) => send(response, { status: 404, body: { error: "rota não encontrada" } }));
+  app.use((error: Error & { status?: number }, _request: Request, response: Response, _next: NextFunction) => {
     // Erros do próprio express (ex.: JSON inválido) têm status 4xx.
     const known = !(error instanceof HttpError) && error.status !== undefined && error.status < 500;
-    send(response, errorResponse(known ? new HttpError(error.status{{if $ts}}!{{end}}, error.message) : error));
+    send(response, errorResponse(known ? new HttpError(error.status!, error.message) : error));
   });
 
   return new Promise((resolve, reject) => {
@@ -38,7 +37,7 @@ export function startServer(routes{{if $ts}}: Route[]{{end}}, port = Number(proc
         reject(error);
         return;
       }
-      const address = server.address(){{if $ts}} as { port: number }{{end}};
+      const address = server.address() as { port: number };
       console.log(`API em http://localhost:${address.port}`);
       resolve({ port: address.port, close: () => new Promise((done) => server.close(() => done())) });
     });

@@ -56,7 +56,7 @@ Run `crudding commands` to list what the current project can use and `crudding a
 | :--- | :--- | :--- |
 | Go | `raw` (net/http), `gin`, `fiber`, `chi` | all |
 | Python | `raw` (http.server), `fastapi`, `django`, `flask` | all; `db` accepts `orm:sqlalchemy` |
-| Node (`js`, `ts`) | `raw` (node:http), `express`, `fastify`, `nest` | all |
+| Node (TypeScript) | `raw` (node:http), `express`, `fastify`, `nest` | all |
 
 Architectures, in every language: `flat`, `layered`, `modular`, `hexagonal`, `clean_arch`. `crudding stacks` prints this list.
 

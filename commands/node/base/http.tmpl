@@ -1,7 +1,5 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 // O HTTP sem framework: um handler recebe { params, query, headers, body, user } e
 // devolve { status, body }. Só o server.{{.Project.Runtime}} conhece o framework.
-{{- if $ts}}
 import type { IncomingHttpHeaders } from "node:http";
 import type { z } from "zod";
 
@@ -34,15 +32,13 @@ export interface RunningServer {
   port: number;
   close: () => Promise<void>;
 }
-{{- end}}
 
 // Lançado em qualquer ponto de um handler, vira a resposta { error, details }.
 export class HttpError extends Error {
-{{- if $ts}}
   readonly status: number;
   readonly details?: unknown;
-{{end}}
-  constructor(status{{if $ts}}: number{{end}}, message{{if $ts}}: string{{end}}, details{{if $ts}}?: unknown{{end}}) {
+
+  constructor(status: number, message: string, details?: unknown) {
     super(message);
     this.status = status;
     this.details = details;
@@ -50,7 +46,7 @@ export class HttpError extends Error {
 }
 
 // Valida o corpo com um schema do zod; se não servir, responde 400 com os campos.
-export function parseBody{{if $ts}}<S extends z.ZodType>{{end}}(schema{{if $ts}}: S{{end}}, body{{if $ts}}: unknown{{end}}){{if $ts}}: z.output<S>{{end}} {
+export function parseBody<S extends z.ZodType>(schema: S, body: unknown): z.output<S> {
   const result = schema.safeParse(body ?? {});
   if (!result.success) {
     const details = result.error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message }));
@@ -60,7 +56,7 @@ export function parseBody{{if $ts}}<S extends z.ZodType>{{end}}(schema{{if $ts}}
 }
 
 // A resposta de um erro: o que não é HttpError vai para o log e vira 500.
-export function errorResponse(error{{if $ts}}: unknown{{end}}){{if $ts}}: HttpResponse{{end}} {
+export function errorResponse(error: unknown): HttpResponse {
   if (error instanceof HttpError) {
     return { status: error.status, body: { error: error.message, details: error.details } };
   }

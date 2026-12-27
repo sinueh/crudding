@@ -1,7 +1,6 @@
 {
   "label": "Node",
   "runtimes": [
-    "js",
     "ts"
   ],
   "frameworks": [

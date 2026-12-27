@@ -92,6 +92,9 @@ func (s *session) commit(steps func() error) (Result, error) {
 // nada: se um falhar, o projeto fica como estava.
 func Add(root string, catalog *Catalog, steps []Step) (Result, error) {
 	m, err := load(root, catalog)
+	if err == nil {
+		err = checkRuntime(m)
+	}
 	if err != nil {
 		return Result{}, err
 	}

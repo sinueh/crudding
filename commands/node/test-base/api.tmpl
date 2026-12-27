@@ -1,4 +1,3 @@
-{{- $ts := eq .Project.Runtime "ts" -}}
 {{- $here := printf "%s/api" .Layout.tests -}}
 import assert from "node:assert/strict";
 import { after } from "node:test";
@@ -11,20 +10,16 @@ import { startServer } from "{{importPath $here .Layout.server}}";
 // A API inteira, com os dados só deste arquivo de teste.
 const server = await startServer(routes, 0);
 after(() => server.close());
-{{if $ts}}
+
 export interface RequestOptions {
   token?: string; // sem ele, vai sem login
   body?: unknown;
 }
-{{end}}
+
 // Devolve o status e o corpo da resposta.
-{{- if $ts}}
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function request(method: string, path: string, { token, body }: RequestOptions = {}): Promise<{ status: number; body: any }> {
-{{- else}}
-export async function request(method, path, { token, body } = {}) {
-{{- end}}
-  const headers{{if $ts}}: Record<string, string>{{end}} = { "content-type": "application/json" };
+  const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) {
     headers.authorization = `Bearer ${token}`;
   }
@@ -34,12 +29,8 @@ export async function request(method, path, { token, body } = {}) {
 }
 
 // O request que falha o teste se o status não for o esperado; devolve só o corpo.
-{{- if $ts}}
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function expect(status: number, method: string, path: string, options?: RequestOptions): Promise<any> {
-{{- else}}
-export async function expect(status, method, path, options) {
-{{- end}}
   const response = await request(method, path, options);
   assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(response.body)}`);
   return response.body;
