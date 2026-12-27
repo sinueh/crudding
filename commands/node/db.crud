@@ -1,12 +1,19 @@
 {
-  "summary": "conexão com o banco e docker-compose",
+  "summary": "conexão com o banco, migrações ao subir e docker-compose",
   "args": [
     { "name": "engine", "type": "name", "choices": ["postgres", "mysql", "mongo"], "help": "banco de dados" }
   ],
-  "once": true,
+  "requires": ["{{if installed \"base\"}}base{{end}}"],
+  "conflicts": ["{{if eq .engine.Snake \"postgres\"}}db mysql{{else if eq .engine.Snake \"mysql\"}}db postgres{{end}}"],
   "use": [{ "command": "compose", "args": { "engine": "{{.engine}}" } }],
-  "vars": { "Database": "{{.engine}}" },
-  "files": [{ "from": "{{.engine}}.tmpl", "to": "{{.Layout.database}}" }],
-  "merge": [{ "into": "package.json", "from": "{{.engine}}.json.tmpl" }],
-  "next": ["npm install"]
+  "vars": { "Database": "{{if or (ne .engine.Snake \"mongo\") (not .Project.Database)}}{{.engine}}{{end}}" },
+  "files": [{ "from": "{{.engine}}/database.tmpl", "to": "{{if eq .engine.Snake \"mongo\"}}{{.Layout.mongo}}{{else}}{{.Layout.database}}{{end}}" }],
+  "inserts": [
+    { "when": "{{ne .engine.Snake \"mongo\"}}", "into": "{{.Layout.main}}", "marker": "// crudding:db-imports", "lines": ["import { runMigrations } from \"{{importPath .Layout.main .Layout.database}}\";"] },
+    { "when": "{{ne .engine.Snake \"mongo\"}}", "into": "{{.Layout.main}}", "marker": "// crudding:db-init", "lines": ["await runMigrations();"] }
+  ],
+  "merge": [{ "into": "package.json", "from": "{{.engine}}/package.json.tmpl" }],
+  "next": ["npm install"],
+  "warnings": ["{{template \"late-db\" .}}"],
+  "outline": ["{{if ne .engine.Snake \"mongo\"}}{{.Layout.database}}{{end}}"]
 }
