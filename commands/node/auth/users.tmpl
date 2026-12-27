@@ -1,0 +1,86 @@
+{{- $ts := eq .Project.Runtime "ts" -}}
+{{- $here := printf "%s/users" .Layout.auth -}}
+{{- $sql := or (eq .Project.Database "postgres") (eq .Project.Database "mysql") -}}
+{{- $p1 := "$1"}}{{$p2 := "$2"}}{{$p3 := "$3"}}{{$p4 := "$4"}}{{$p5 := "$5" -}}
+{{- if eq .Project.Database "mysql"}}{{$p1 = "?"}}{{$p2 = "?"}}{{$p3 = "?"}}{{$p4 = "?"}}{{$p5 = "?"}}{{end -}}
+{{- if $sql}}
+{{- if .refresh -}}
+import { randomUUID } from "node:crypto";
+{{end -}}
+import { query } from "{{importPath $here .Layout.database}}";
+{{end -}}
+{{- if $ts}}
+{{- if $sql}}
+{{end -}}
+export interface User {
+  id: string;
+  email: string;
+  password_hash: string;
+  role: string;
+  created_at: Date;
+}
+{{end -}}
+{{- if $sql}}
+export async function findUser(column{{if $ts}}: "id" | "email"{{end}}, value{{if $ts}}: string{{end}}){{if $ts}}: Promise<User | null>{{end}} {
+  const { rows } = await query{{if $ts}}<User>{{end}}(`SELECT id, email, password_hash, role, created_at FROM users WHERE ${column} = {{$p1}}`, [value]);
+  return rows[0] ?? null;
+}
+
+// Falha com um erro de isConstraintError se o email já existe.
+export async function saveUser(user{{if $ts}}: User{{end}}){{if $ts}}: Promise<void>{{end}} {
+  await query("INSERT INTO users (id, email, password_hash, role, created_at) VALUES ({{$p1}}, {{$p2}}, {{$p3}}, {{$p4}}, {{$p5}})", [
+    user.id,
+    user.email,
+    user.password_hash,
+    user.role,
+    user.created_at,
+  ]);
+}
+{{- if .refresh}}
+
+export async function saveRefreshToken(hash{{if $ts}}: string{{end}}, userId{{if $ts}}: string{{end}}, expiresAt{{if $ts}}: Date{{end}}){{if $ts}}: Promise<void>{{end}} {
+  await query("INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at) VALUES ({{$p1}}, {{$p2}}, {{$p3}}, {{$p4}})", [randomUUID(), userId, hash, expiresAt]);
+}
+
+// Revoga o refresh token e devolve o id do usuário, se ele ainda valia. O UPDATE
+// garante que, de duas requisições com o mesmo token, só uma passe.
+export async function takeRefreshToken(hash{{if $ts}}: string{{end}}){{if $ts}}: Promise<string | null>{{end}} {
+  const now = new Date();
+  const { count } = await query("UPDATE refresh_tokens SET revoked_at = {{$p1}} WHERE token_hash = {{$p2}} AND revoked_at IS NULL AND expires_at > {{$p3}}", [now, hash, now]);
+  if (count === 0) {
+    return null;
+  }
+  const { rows } = await query{{if $ts}}<{ user_id: string }>{{end}}("SELECT user_id FROM refresh_tokens WHERE token_hash = {{$p1}}", [hash]);
+  return rows[0]?.user_id ?? null;
+}
+{{- end}}
+{{- else}}
+{{- if $ts}}
+{{end -}}
+// Projeto sem banco SQL: os usuários ficam em memória.
+const users = new Map{{if $ts}}<string, User>{{end}}();
+{{- if .refresh}}
+const refreshTokens = new Map{{if $ts}}<string, { userId: string; expiresAt: Date }>{{end}}();
+{{- end}}
+
+export async function findUser(column{{if $ts}}: "id" | "email"{{end}}, value{{if $ts}}: string{{end}}){{if $ts}}: Promise<User | null>{{end}} {
+  return [...users.values()].find((user) => user[column] === value) ?? null;
+}
+
+export async function saveUser(user{{if $ts}}: User{{end}}){{if $ts}}: Promise<void>{{end}} {
+  users.set(user.id, user);
+}
+{{- if .refresh}}
+
+export async function saveRefreshToken(hash{{if $ts}}: string{{end}}, userId{{if $ts}}: string{{end}}, expiresAt{{if $ts}}: Date{{end}}){{if $ts}}: Promise<void>{{end}} {
+  refreshTokens.set(hash, { userId, expiresAt });
+}
+
+// Revoga o refresh token e devolve o id do usuário, se ele ainda valia.
+export async function takeRefreshToken(hash{{if $ts}}: string{{end}}){{if $ts}}: Promise<string | null>{{end}} {
+  const token = refreshTokens.get(hash);
+  refreshTokens.delete(hash);
+  return token && token.expiresAt > new Date() ? token.userId : null;
+}
+{{- end}}
+{{- end}}

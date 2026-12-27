@@ -1,6 +1,6 @@
 {
   "summary": "migração SQL das tabelas do auth (users e refresh_tokens)",
-  "languages": ["go", "python"],
+  "languages": ["go", "node", "python"],
   "args": [{ "name": "refresh", "type": "flag", "help": "tabela refresh_tokens" }],
   "once": true,
   "requires": ["db {{or .Project.Database \"postgres\"}}"],
