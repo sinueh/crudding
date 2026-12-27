@@ -307,3 +307,15 @@ func TestGlobStaysInProject(t *testing.T) {
 	mustRemove(t, root, "g")
 	failAdd(t, root, "g p:../*", "inválido")
 }
+
+// O DATETIME do MySQL não guarda o fuso: em Python, o repository grava em UTC e
+// lê como UTC. No Postgres (TIMESTAMPTZ) o banco cuida disso.
+func TestPythonMySQLDatetimeInUTC(t *testing.T) {
+	for db, want := range map[string]bool{"mysql": true, "postgres": false} {
+		root := newProject(t, command.Config{Language: "python", Framework: "fastapi", Architecture: "flat"}, "db "+db+" -- crud slot starts:datetime")
+		got := readFile(t, root, "src/slot_repository.py")
+		if strings.Contains(got, "astimezone(timezone.utc)") != want || strings.Contains(got, "replace(tzinfo=timezone.utc)") != want {
+			t.Errorf("%s:\n%s", db, got)
+		}
+	}
+}

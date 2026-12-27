@@ -1,5 +1,8 @@
 {{- if eq .fields.Store "sql" -}}
 from contextlib import closing
+{{- if eq .fields.Dialect "mysql"}}
+from datetime import datetime, timezone
+{{- end}}
 from uuid import UUID
 
 {{if eq .fields.Dialect "mysql"}}from pymysql.err import IntegrityError{{else}}from psycopg2 import IntegrityError{{end}}
@@ -39,6 +42,10 @@ def _execute(query: str, params: tuple = (), fetch: bool = False) -> tuple[list[
             if fetch:
                 columns = [column[0] for column in cursor.description]
                 rows = [row if isinstance(row, dict) else dict(zip(columns, row)) for row in cursor.fetchall()]
+{{- if eq .fields.Dialect "mysql"}}
+                # O DATETIME do MySQL não guarda o fuso: é gravado em UTC (_params).
+                rows = [{key: value.replace(tzinfo=timezone.utc) if isinstance(value, datetime) and value.tzinfo is None else value for key, value in row.items()} for row in rows]
+{{- end}}
             connection.commit()
             return rows, cursor.rowcount, cursor.lastrowid
         except IntegrityError as exc:
@@ -48,8 +55,18 @@ def _execute(query: str, params: tuple = (), fetch: bool = False) -> tuple[list[
             cursor.close()
 
 
+def _param(value):
+    if isinstance(value, UUID):
+        return str(value)
+{{- if eq .fields.Dialect "mysql"}}
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)  # o driver jogaria o fuso fora
+{{- end}}
+    return value
+
+
 def _params(data: dict) -> tuple:
-    return tuple(str(data[column]) if isinstance(data[column], UUID) else data[column] for column in _COLUMNS)
+    return tuple(_param(data[column]) for column in _COLUMNS)
 
 
 def _select_all({{template "owner-only-param" .}}) -> list[dict]:
