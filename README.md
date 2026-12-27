@@ -133,12 +133,14 @@ Add `--json` to get a single JSON object on stdout (`executed`, `created`, `modi
 
 ## Upgrading from earlier versions
 
-The `project.crud` of projects created before this version (`version: 1`) is refused: create a new one with `crudding init`. `db`, `auth` and `crud` do not recognize what the old version generated, so use them in new projects.
+Run `crudding init` in projects created before this version: it converts their `project.crud` (`version: 1`). The example endpoint that `add endpoint` used to copy becomes a command of the project. `db`, `auth` and `crud` do not recognize what the old version generated, so use them in new projects.
 
 What changed:
 
 | Before | Now |
 | :--- | :--- |
+| `add endpoint order` in a project made from a template | the command named after its example: `add item order` (see `crudding commands`) |
+| `template_endpoint` in `project.crud` | `crudding commands create` |
 | `add endpoint product name:str` | `add crud product name:str` |
 | `add endpoint ... --owner` | a field of type `owner`: `add crud note text:str user:owner` |
 | `add skill` | `skill` |

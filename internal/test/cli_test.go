@@ -85,7 +85,10 @@ func TestCLIInit(t *testing.T) {
 	t.Chdir(root)
 	runFail(t, "project.crud", "info")
 	runOK(t, "init", "l:go", "f:gin", "a:layered")
-	runFail(t, "já existe", "init")
+	runFail(t, "já existe", "init", "l:go")
+	before := readTree(t, root)
+	runOK(t, "init") // os templates antigos mandavam rodar de novo
+	assertSameTree(t, before, readTree(t, root))
 	runOK(t, "add", "model", "item", "name:str")
 	runFail(t, "internal/routes/routes.go não existe", "add", "crud", "other", "name:str")
 	writeFile(t, root, "internal/routes/routes.go", "package routes\n")

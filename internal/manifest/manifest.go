@@ -36,6 +36,9 @@ type Manifest struct {
 	// Layout diz onde cada comando grava seus arquivos (ex.: "model":
 	// "internal/models/{{.name}}.go"). Vem da arquitetura e pode ser editado.
 	Layout map[string]string `json:"layout"`
+	// Ignore são os arquivos e pastas que não vão para um template feito deste
+	// projeto, na sintaxe simples do .gitignore.
+	Ignore []string `json:"ignore,omitempty"`
 	// Commands são as execuções de "crudding add", na ordem.
 	Commands []Run `json:"commands"`
 }
@@ -157,7 +160,7 @@ func Read(path string) (Manifest, error) {
 	switch version.Version {
 	case Version:
 	case 1:
-		return Manifest{}, fmt.Errorf("%s: %w; crie um novo com: crudding init", path, ErrOld)
+		return Manifest{}, fmt.Errorf("%s: %w; converta com: crudding init", path, ErrOld)
 	default:
 		return Manifest{}, fmt.Errorf("%s: versão %d não suportada (esperado %d)", path, version.Version, Version)
 	}

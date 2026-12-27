@@ -46,6 +46,7 @@ internal/command/            # o motor
 ├── remove.go                # desfaz pelo registro
 ├── new.go                   # new e init
 ├── example.go               # commands create: um exemplo do projeto vira receita
+├── upgrade.go               # project.crud da versão 1 -> atual
 └── pack.go                  # pacotes de comandos baixados do git
 internal/remote/             # git clone e .remotes.json
 internal/patch/              # aplica mudanças num projeto, com Journal para o rollback
@@ -81,7 +82,7 @@ Usa só o `Run` gravado, nunca a receita. Desfaz também os `uses`, na ordem inv
 
 ### `project.crud`
 
-`version: 2`. Guarda a stack, o `layout` (onde cada peça grava, copiado do `stack.json` e editável) e `commands`. A versão 1 é recusada, com a indicação de rodar `crudding init`. Argumentos ficam gravados porque outros comandos os herdam: é assim que `service product` conhece os campos de `model product`.
+`version: 2`. Guarda a stack, o `layout` (onde cada peça grava, copiado do `stack.json` e editável), `ignore` (o que não vai para um template) e `commands`. A versão 1 é recusada, com a indicação de rodar `crudding init`. Argumentos ficam gravados porque outros comandos os herdam: é assim que `service product` conhece os campos de `model product`.
 
 ---
 

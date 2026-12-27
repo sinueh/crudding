@@ -31,7 +31,7 @@ func verbs() []verb {
 	return []verb{
 		{"", "", "cria um projeto pelo menu interativo", nil, runInteractive},
 		{"new", "name:<nome> lang:<l> framework:<f> arch:<a> [runtime:<r>] [-- <comando>...]", "cria um projeto", NewUsage, runNew},
-		{"init", "[lang:<l>] [framework:<f>] [arch:<a>]", "prepara um projeto existente para usar os comandos", initUsage, runInit},
+		{"init", "[lang:<l>] [framework:<f>] [arch:<a>]", "prepara um projeto existente para usar os comandos, ou converte um da versão antiga", initUsage, runInit},
 		{"add", "<comando> [args] [-- <comando> [args]]...", "executa comandos no projeto atual", addUsage, runAdd},
 		{"remove", "<comando> [nome]", "desfaz um comando", removeUsage, runRemove},
 		{"commands", "[copy|create|pull|update]", "lista os comandos disponíveis, copia ou cria um no projeto, ou baixa pacotes", commandsUsage, runCommands},
@@ -270,6 +270,9 @@ preenchido com o padrão da arquitetura; ajuste-o às pastas do projeto.
 Os comandos inserem código em linhas como "// crudding:routes" (Go) ou
 "# crudding:routes" (Python); ponha-as nos pontos certos dos seus arquivos.
 
+Num projeto com project.crud da versão antiga, converte-o: o endpoint de exemplo
+(template_endpoint), que "add endpoint" copiava, vira um comando do projeto.
+
 uso:
   crudding init [name:<nome>] [lang:<linguagem>] [runtime:<runtime>] [framework:<framework>] [arch:<arquitetura>]
 `
@@ -290,6 +293,23 @@ func runInit(args []string, stdout io.Writer) error {
 	root, err := os.Getwd()
 	if err != nil {
 		return err
+	}
+	if m, err := manifest.Read(filepath.Join(root, manifest.FileName)); errors.Is(err, manifest.ErrOld) {
+		if options.config != (command.Config{}) {
+			return errors.New("este projeto é da versão antiga e já tem a stack; converta com: crudding init")
+		}
+		result, err := command.Upgrade(root)
+		if err != nil {
+			return err
+		}
+		result.Next = append(result.Next, "crudding commands")
+		return newSummary("init", root, result).write(stdout, asJSON)
+	} else if err == nil && options.config == (command.Config{}) {
+		// Sem argumentos não há o que mudar: nenhum arquivo precisa ser listado nele.
+		if !asJSON {
+			fmt.Fprintf(stdout, "O projeto %s já está pronto; nada mudou.\n", m.Name)
+		}
+		return newSummary("init", root, command.Result{Next: []string{"crudding commands"}}).write(stdout, asJSON)
 	}
 	if options.config.Name == "" {
 		options.config.Name = filepath.Base(root)
