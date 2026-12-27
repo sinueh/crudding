@@ -7,11 +7,10 @@
   "conflicts": ["{{if eq .engine.Snake \"postgres\"}}db mysql{{else if eq .engine.Snake \"mysql\"}}db postgres{{end}}"],
   "use": [{ "command": "compose", "args": { "engine": "{{.engine}}" } }],
   "vars": { "Database": "{{if or (ne .engine.Snake \"mongo\") (not .Project.Database)}}{{.engine}}{{end}}" },
+  "files": [{ "from": "{{.engine}}/database.go.tmpl", "to": "{{.Layout.config.Sibling .engine}}" }],
   "inserts": [
-    { "into": "{{.Layout.config}}", "marker": "// crudding:db-imports", "unique": true, "from": "{{.engine}}/imports.go.tmpl" },
     { "into": "{{.Layout.config}}", "marker": "// crudding:db-struct", "from": "{{.engine}}/struct.go.tmpl" },
     { "into": "{{.Layout.config}}", "marker": "// crudding:db-load", "from": "{{.engine}}/load.go.tmpl" },
-    { "into": "{{.Layout.config}}", "marker": "// crudding:db-methods", "from": "{{.engine}}/methods.go.tmpl" },
     { "when": "{{ne .engine.Snake \"mongo\"}}", "into": "{{.Layout.main}}", "marker": "// crudding:db-init", "from": "{{.engine}}/init.go.tmpl" }
   ],
   "append": [{ "into": "go.mod", "from": "{{.engine}}/go.mod.tmpl" }],

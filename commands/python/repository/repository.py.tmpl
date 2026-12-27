@@ -4,7 +4,7 @@ from uuid import UUID
 
 {{if eq .fields.Dialect "mysql"}}from pymysql.err import IntegrityError{{else}}from psycopg2 import IntegrityError{{end}}
 
-{{if eq .Project.ORM "sqlalchemy"}}from {{.Layout.config.Module}} import engine{{else}}from {{.Layout.config.Module}} import get_connection{{end}}
+{{if eq .Project.ORM "sqlalchemy"}}from {{include "database-module" .}} import engine{{else}}from {{include "database-module" .}} import get_connection{{end}}
 {{- else -}}
 import itertools
 import threading

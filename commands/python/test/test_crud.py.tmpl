@@ -99,7 +99,7 @@ def item(item_id: int) -> str:
 def _database():
     """Os testes usam o banco configurado: pulados se ele estiver fora do ar."""
     try:
-        from {{.Layout.config.Module}} import run_migrations
+        from {{include "database-module" .}} import run_migrations
 
         run_migrations()
     except Exception as exc:  # noqa: BLE001

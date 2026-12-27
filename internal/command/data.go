@@ -50,6 +50,12 @@ type Place struct {
 
 func (p Place) String() string { return p.Path }
 
+// Sibling é o arquivo name na mesma pasta e com a mesma extensão: de
+// internal/config/config.go, Sibling "postgres" dá internal/config/postgres.go.
+func (p Place) Sibling(name any) Place {
+	return newPlace(path.Join(p.Dir, fmt.Sprint(name)+path.Ext(p.Path)))
+}
+
 func newPlace(rel string) Place {
 	place := Place{Path: rel, Dir: path.Dir(rel), Package: "main"}
 	if place.Dir != "." {
@@ -126,7 +132,7 @@ func newScope(root string, m manifest.Manifest, recipe Recipe, values map[string
 	}
 
 	layout := Layout{}
-	s.funcs = templateFuncs(m, layout, projectData["GoModule"])
+	s.funcs = templateFuncs(root, m, layout, projectData["GoModule"])
 	// As entradas do layout usam sempre .name, qualquer que seja o nome do
 	// argumento na receita. Sem argumento name, as que dependem dele ficam fora.
 	layoutData := map[string]any{"Project": projectData}
@@ -151,7 +157,7 @@ func newScope(root string, m manifest.Manifest, recipe Recipe, values map[string
 	return s, nil
 }
 
-func templateFuncs(m manifest.Manifest, layout Layout, module string) template.FuncMap {
+func templateFuncs(root string, m manifest.Manifest, layout Layout, module string) template.FuncMap {
 	return template.FuncMap{
 		"replace": strings.ReplaceAll,
 		// quoted imprime uma lista como "a", "b".
@@ -178,6 +184,15 @@ func templateFuncs(m manifest.Manifest, layout Layout, module string) template.F
 		"fail": func(message string) (string, error) { return "", failure(message) },
 		// installed lista os nomes com que um comando já foi executado.
 		"installed": func(command string) []string { return m.Names(command) },
+		// exists diz se um arquivo do projeto existe.
+		"exists": func(rel any) (bool, error) {
+			name := fmt.Sprint(rel)
+			if err := checkPath(name); err != nil {
+				return false, err
+			}
+			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
+			return err == nil, nil
+		},
 		// imports lista os pacotes Go das entradas keys vistos do arquivo from,
 		// sem repetir e sem o próprio pacote de from.
 		"imports": func(from string, keys ...string) []string {

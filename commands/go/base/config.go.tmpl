@@ -1,9 +1,6 @@
 package config
 
-import (
-	"os"
-	// crudding:db-imports
-)
+import "os"
 
 type Config struct {
 	Port string
@@ -18,8 +15,6 @@ func Load() *Config {
 		// crudding:db-load
 	}
 }
-
-// crudding:db-methods
 
 func getEnv(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {

@@ -1,4 +1,8 @@
-{{if eq .orm "sqlalchemy"}}
+{{if eq .orm "sqlalchemy"}}import os
+from pathlib import Path
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import declarative_base, sessionmaker
 
 Base = declarative_base()
 
@@ -50,7 +54,11 @@ run_migrations = init_db
 
 if __name__ == "__main__":
     run_migrations()
-{{else}}
+{{else}}import os
+from pathlib import Path
+
+import psycopg2
+from psycopg2.extras import RealDictCursor
 
 def get_postgres_connection():
     """Retorna uma conexão ativa com o banco PostgreSQL."""

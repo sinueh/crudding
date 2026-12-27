@@ -200,3 +200,14 @@ func TestNewCleansUpOnFailure(t *testing.T) {
 		t.Error("New mexeu na pasta existente")
 	}
 }
+
+// O bloco grande do banco fica num arquivo próprio, e não no meio do config.
+func TestDatabaseHasItsOwnFile(t *testing.T) {
+	for _, config := range []command.Config{goLayered, pythonLayered} {
+		root := newProject(t, config, "db postgres")
+		file := map[string]string{"go": "internal/config/postgres.go", "python": "src/app/config/postgres.py"}[config.Language]
+		if got := readFile(t, root, file); !strings.Contains(got, "schema_migrations") {
+			t.Errorf("%s = %s", file, got)
+		}
+	}
+}

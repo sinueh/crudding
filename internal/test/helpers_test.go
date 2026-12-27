@@ -15,6 +15,12 @@ import (
 	"github.com/sinueh/crudding/internal/template"
 )
 
+var (
+	goLayered     = command.Config{Language: "go", Framework: "gin", Architecture: "layered"}
+	pythonLayered = command.Config{Language: "python", Framework: "fastapi", Architecture: "layered"}
+	nodeLayered   = command.Config{Language: "node", Runtime: "ts", Framework: "express", Architecture: "layered"}
+)
+
 // TestMain isola os testes dos pacotes de comandos e dos templates do usuário.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "crudding-packs-")

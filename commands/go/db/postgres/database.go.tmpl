@@ -1,3 +1,16 @@
+package {{.Layout.config.Package}}
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	_ "github.com/lib/pq"
+)
+
 type PostgresConfig struct {
 	URL string
 }

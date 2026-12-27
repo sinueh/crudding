@@ -13,5 +13,8 @@
 {{- /* "true" se as rotas exigem autenticação. */ -}}
 {{- define "protected"}}{{if or .protected .roles .fields.Owner}}true{{end}}{{end -}}
 
+{{- /* Módulo com a conexão. Num projeto antigo, o db pôs tudo no config. */ -}}
+{{- define "database-module"}}{{or (index .Project "DatabaseModule") .Layout.config.Module}}{{end -}}
+
 {{- /* Comando que inicia a aplicação. */ -}}
 {{- define "run"}}{{if eq .Project.Framework "fastapi"}}uvicorn {{.Layout.main.Module}}:app --reload{{else}}python -m {{.Layout.main.Module}}{{if eq .Project.Framework "django"}} runserver{{end}}{{end}}{{end -}}

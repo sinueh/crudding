@@ -23,9 +23,9 @@ from {{.Layout.auth.Module}}.security import (
 )
 {{- if or (eq .Project.Database "postgres") (eq .Project.Database "mysql")}}
 {{- if eq .Project.ORM "sqlalchemy"}}
-from {{.Layout.config.Module}} import engine
+from {{include "database-module" .}} import engine
 {{- else}}
-from {{.Layout.config.Module}} import get_connection
+from {{include "database-module" .}} import get_connection
 {{- end}}
 {{- end}}
 

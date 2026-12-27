@@ -1,4 +1,10 @@
-{{if eq .orm "sqlalchemy"}}
+{{if eq .orm "sqlalchemy"}}import os
+from pathlib import Path
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import declarative_base, sessionmaker
+
+from {{.Layout.config.Module}} import config
 
 Base = declarative_base()
 
@@ -68,7 +74,12 @@ run_migrations = init_db
 
 if __name__ == "__main__":
     run_migrations()
-{{else}}
+{{else}}from pathlib import Path
+
+import pymysql
+from pymysql.cursors import DictCursor
+
+from {{.Layout.config.Module}} import config
 
 def get_mysql_connection():
     """Retorna uma conexão ativa com o banco MySQL."""
