@@ -10,7 +10,7 @@ description: >-
 
 # crudding
 
-CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só o código dele e pode ser desfeito. Comandos maiores só combinam os menores.
+CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só o código dele e pode ser desfeito. Ela cuida do boilerplate (configuração, banco, rotas, autenticação, CRUD, testes); você escreve a regra de negócio.
 
 ## Regras
 
@@ -19,8 +19,11 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
 4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud`: é o registro que o `remove` usa.
 5. **O crudding gera o CRUD básico por tabela.** Ao montar um sistema:
-   - modele também as tabelas de relação com `<entidade>:ref`. Além de `cart` e `order`, crie `product`, `cart_item` e `order_item`;
+   - modele também as tabelas de relação com `<entidade>:ref` (ex.: `cart_item`, `order_item`);
+   - use `crud` só no que o cliente da API cria e edita campo a campo. Uma tabela preenchida por uma ação (o pedido que nasce do carrinho, os itens dele) precisa só de `model` e `migration`; as rotas dela são regra de negócio, escritas à mão;
    - depois, edite os arquivos listados em `edit` (os services) para regras de negócio, totais, estoque, JOINs e transações.
+6. **Não leia o projeto gerado inteiro.** Os CRUDs seguem todos o mesmo padrão: leia no máximo um de exemplo e os arquivos que for alterar.
+7. **Os `references/` são para quando precisar**: `commands.md` só para escrever receitas, `templates.md` só para templates de projeto.
 
 ## Criar projeto
 
@@ -42,9 +45,12 @@ crudding new n:loja l:go f:gin a:layered --json -- \
   auth --refresh -- \
   crud category name:str -- \
   crud product category:ref name:str price:decimal stock:int image_url:str? -- \
-  crud cart buyer:owner -- \
-  crud cart_item cart:ref product:ref quantity:int --protected
+  crud cart_item buyer:owner product:ref quantity:int -- \
+  model order buyer:owner total:decimal created_at:datetime -- migration order -- \
+  model order_item order:ref product:ref unit_price:decimal quantity:int -- migration order_item
 ```
+
+O `new` cria a pasta `<nome>/` dentro do diretório atual.
 
 **Faça tudo num comando só**, separando com `--`. Os comandos rodam na ordem dada e é tudo ou nada: se um falhar, nada é criado. Quem é citado em `ref` vem antes.
 

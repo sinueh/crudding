@@ -8,7 +8,14 @@ O guia de **uso** da CLI fica na skill [`.agents/skills/crudding/SKILL.md`](.age
 
 ## 1. Visão geral
 
-**crudding** é uma CLI em **Go 1.27** que monta APIs por peças. Há **um motor só**, `internal/command`: ele executa receitas (`<comando>.crud` mais uma pasta de templates). Todo código gerado sai de uma receita. As que vêm no binário ficam em `commands/` e usam exatamente o mesmo formato das que o usuário escreve em `.crudding/commands/`.
+**crudding** é uma CLI em **Go 1.27** que monta APIs por peças.
+
+**O objetivo é tirar o boilerplate do caminho**: configuração, banco, migrações, rotas, autenticação, validação básica e base de testes saem prontos e seguros, para quem usa (pessoa ou agente) escrever só regra de negócio. Isso decide o que entra nas receitas:
+
+- se todo projeto escreveria igual, é boilerplate: gere, e de um jeito que ninguém precise corrigir depois;
+- se depende do domínio (fechar um carrinho, calcular um total), é regra de negócio: não gere.
+
+Há **um motor só**, `internal/command`: ele executa receitas (`<comando>.crud` mais uma pasta de templates). Todo código gerado sai de uma receita. As que vêm no binário ficam em `commands/` e usam exatamente o mesmo formato das que o usuário escreve em `.crudding/commands/`.
 
 Daí a regra principal: **não escreva código Go para gerar uma funcionalidade**. Escreva ou altere uma receita. Se a receita não consegue expressar algo, estenda o formato de um jeito que sirva a qualquer comando. O motor não conhece nomes como `auth`, `db` ou `crud`; a exceção é o `base`, que o `new` executa primeiro.
 
