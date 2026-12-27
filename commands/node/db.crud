@@ -1,0 +1,12 @@
+{
+  "summary": "conexão com o banco e docker-compose",
+  "args": [
+    { "name": "engine", "type": "name", "choices": ["postgres", "mysql", "mongo"], "help": "banco de dados" }
+  ],
+  "once": true,
+  "use": [{ "command": "compose", "args": { "engine": "{{.engine}}" } }],
+  "vars": { "Database": "{{.engine}}" },
+  "files": [{ "from": "{{.engine}}.tmpl", "to": "{{.Layout.database}}" }],
+  "merge": [{ "into": "package.json", "from": "{{.engine}}.json.tmpl" }],
+  "next": ["npm install"]
+}
