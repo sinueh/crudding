@@ -17,7 +17,7 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `outline`, `routes`, `next`, `warnings`).
 2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new`, `init` e `template`.
 3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
-4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud`: é o registro que o `remove` usa.
+4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud` nem o `.crudding/lock.json`: é por eles que o `remove` e o `update` sabem o que cada comando fez. Os dois vão para o git.
 5. **O crudding gera o CRUD básico por tabela.** Ao montar um sistema:
    - modele também as tabelas de relação com `<entidade>:ref` (ex.: `cart_item`, `order_item`);
    - use `crud` só no que o cliente da API cria e edita campo a campo. Uma tabela preenchida por uma ação (o pedido que nasce do carrinho, os itens dele) precisa só de `model` e `migration`; as rotas dela são regra de negócio, escritas à mão;
@@ -167,4 +167,15 @@ crudding template use <template> <nome-do-projeto> [-- <comando> [args]]...
 crudding add template <pasta> [nome]
 ```
 
-Um template é um projeto inteiro guardado em `~/.crudding/templates/`. O que ele sabe acrescentar são os comandos dele: rode `crudding commands` no projeto criado. Exportar, importar, baixar do git e projetos de versões antigas (`add endpoint`, `template_endpoint`): [references/templates.md](references/templates.md).
+Um template é um projeto inteiro guardado em `~/.crudding/templates/`. O que ele sabe acrescentar são os comandos dele: rode `crudding commands` no projeto criado. Para levar um projeto a outra versão do template (as versões são as tags do repositório git dele):
+
+```sh
+crudding update list --json                  # versões, a atual e a mais nova
+crudding update [<versão>] --dry-run --json  # sem versão, a mais nova; não grava nada
+crudding update [<versão>] --json
+crudding update rollback                     # desfaz o último update
+```
+
+Depois de um update, resolva os arquivos em `conflicts` (marcas `<<<<<<<`), leia `warnings` e rode os testes. Detalhes: [references/templates.md](references/templates.md).
+
+Exportar, importar, baixar do git e projetos de versões antigas (`add endpoint`, `template_endpoint`): [references/templates.md](references/templates.md).

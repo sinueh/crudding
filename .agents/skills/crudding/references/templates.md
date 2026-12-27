@@ -10,7 +10,7 @@ crudding template use api-padrao loja -- tarefa enviar_email   # e já executa c
 crudding template export api-padrao [destino]      # ./api-padrao.zip
 crudding template import api-padrao.zip
 crudding template pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
-crudding template update api-padrao                # só os baixados com pull
+crudding template update api-padrao                # só os baixados com pull; não mexe nos projetos
 ```
 
 - **Passe sempre o nome do projeto** em `template use`: sem ele, a CLI pergunta.
@@ -39,6 +39,27 @@ crudding remove tarefa tarefa_exemplo  # o exemplo também pode sair
 - Daí em diante, o que o comando gera está em `.crudding/commands/tarefa/`. Mudou o padrão no exemplo? Mude lá também.
 
 Para algo além de trocar o nome (campos, opções), escreva a receita: [commands.md](commands.md).
+
+## Levar um projeto a outra versão do template
+
+Vale para templates que estão num repositório git (pode ser uma pasta local: `crudding template pull ../api-padrao`). As versões são as tags: `git tag v3`. Dentro do projeto:
+
+```sh
+crudding update list               # as versões; mostra a atual e a mais nova
+crudding update --dry-run          # o que mudaria, sem gravar
+crudding update                    # a mais nova; o mesmo que crudding update latest
+crudding update v3                 # uma tag (ou 3), branch ou commit, mais novo ou mais antigo
+crudding update rollback           # desfaz o último; repita para os anteriores
+```
+
+- **Mais nova** é a maior tag de versão (`v3`, `3.1`, `v3.1.4`), sem contar pré-lançamentos (`v4.0.0-rc.1`). Sem tags, é o topo da branch padrão. Um projeto que está numa branch (`crudding update main`) vai ao topo dela.
+- O update gera o projeto nas duas versões e aplica só a diferença. O que o projeto mudou fica, inclusive os comandos executados nele. O que os comandos já geraram não é gerado de novo, mas as receitas em `.crudding/commands/` são atualizadas.
+- **Conflitos**: se os dois lados mudaram o mesmo trecho, ele fica entre `<<<<<<< projeto` e `>>>>>>>`; os arquivos saem em `conflicts` no `--json`. O código de saída continua 0. Resolva antes do próximo update.
+- **Avisos**: um arquivo que saiu do template mas foi alterado no projeto não é apagado; um que o projeto apagou não volta; num binário mudado dos dois lados fica o do projeto.
+- **Rollback** não usa a rede: o que cada update mudou fica em `.crudding/updates/`, fora do git. Por isso só funciona na cópia do projeto em que o update foi feito; nas outras, use `crudding update <versão>` ou o `git revert`. O que mudou depois do update é mantido.
+- O `project.crud` registra o template e a versão (campo `template`) ao usar um template baixado com `pull`. Num projeto mais antigo, informe uma vez: `crudding update v3 --template api-padrao --from v2`.
+
+Se o erro for que a versão atual não existe mais no repositório (push forçado, outro repositório), informe a mais próxima com `--from`.
 
 ## Templates e projetos de versões antigas
 

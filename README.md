@@ -72,7 +72,7 @@ crudding add crud category name:str -- crud product name:str category:ref
 
 Commands separated by `--` run in order, all or nothing: if one fails, the project is left untouched. Existing files are never overwritten.
 
-Every run is recorded in `project.crud`, at the project root. That is what `crudding remove` uses to delete the files and lines a command added, so it works even if the command no longer exists. It refuses to remove something another command still needs, leaves lines you have edited (with a warning) and keeps migrations, since they may already have been applied.
+`project.crud`, at the project root, lists the commands you ran, exactly as you typed them. `.crudding/lock.json` lists, for each command, the files it created and where it inserted code, without a copy of the code: commit it with the project. `crudding remove` uses it to delete what a command added, so it works even if the recipe changed or is gone. It refuses to remove something another command still needs, leaves lines you have edited (with a warning) and keeps migrations, since they may already have been applied. If the lock is lost, it is rebuilt from the recipes.
 
 `project.crud` also has `layout`: where each kind of file goes. Edit it to match your own folders:
 
@@ -142,13 +142,29 @@ crudding template update base-api
 
 A template brings its own commands, the ones in its `.crudding/commands/`, so `crudding add job send_email` works in every project made from it. `.git`, `.env`, dependency folders and whatever `ignore` lists in `project.crud` are left out. Details: [templates.md](.agents/skills/crudding/references/templates.md).
 
+### Moving a project to another version of its template
+
+When the template lives in a git repository, its tags are its versions. Inside a project made from it:
+
+```sh
+crudding update --dry-run        # what would change
+crudding update                  # to the newest version (same as: update latest)
+crudding update v3               # to a tag, branch or commit, newer or older
+crudding update list
+crudding update rollback         # undo the last update
+```
+
+Only what changed in the template between the two versions is applied, as a three-way merge: your edits stay, and if both sides changed the same lines you get conflict markers to resolve. `project.crud` records the template and version when the project is created with `template use` from a template downloaded with `template pull`; for older projects, say it once: `crudding update v3 --template base-api --from v2`.
+
 ## Scripts and AI agents
 
 Add `--json` to get a single JSON object on stdout (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`); errors go to stderr. `crudding info --json` describes the project. `crudding skill` installs the crudding guide for AI agents in `.agents/skills/crudding`.
 
 ## Upgrading from earlier versions
 
-Run `crudding init` in projects created before this version: it converts their `project.crud` (`version: 1`). The example endpoint that `add endpoint` used to copy becomes a command of the project. Saved templates need nothing, they are converted as they are used. `db`, `auth` and `crud` do not recognize what the old version generated, so use them in new projects.
+A `project.crud` with `version: 2` needs nothing: the next command that changes the project rewrites it with just the commands and creates `.crudding/lock.json`.
+
+Run `crudding init` in projects created before that: it converts their `project.crud` (`version: 1`). The example endpoint that `add endpoint` used to copy becomes a command of the project. Saved templates need nothing, they are converted as they are used. `db`, `auth` and `crud` do not recognize what the old version generated, so use them in new projects.
 
 What changed:
 
@@ -175,7 +191,7 @@ internal/template/   project templates
 internal/remote/     downloads from git repositories
 internal/patch/      applies a set of changes to a project, with rollback
 internal/fields/     typed fields and SQL
-internal/manifest/   project.crud
+internal/manifest/   project.crud and .crudding/lock.json
 internal/project/    project names
 internal/tui/        interactive menu
 internal/test/       tests

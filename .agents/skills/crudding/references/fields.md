@@ -41,5 +41,5 @@ Um model pode citar a si mesmo (`crud category name:str category:ref?`). Criar c
 
 - `migrations/NNNNNN_create_<nome>.up.sql` e `.down.sql`, criadas pelo comando `migration` quando há postgres ou mysql.
 - Cada uma roda uma vez (tabela `schema_migrations`). Para mudar uma tabela, crie outra migração em vez de editar a antiga.
-- Go e Node aplicam ao subir a API. Python: `python -m src.app.config.config` (`src.config.config` no `flat`).
+- Go e Node aplicam ao subir a API. Python: `python -m src.app.config.postgres`, ou `.mysql` (`src.config.postgres` no `flat`).
 - `remove` mantém os arquivos, porque podem já ter sido aplicados. Se não foram, apague-os; se foram, crie uma migração com `DROP TABLE`.

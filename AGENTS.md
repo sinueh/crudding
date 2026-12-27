@@ -36,10 +36,11 @@ commands/                    # catálogo embutido (crudding.Commands)
 cmd/crudding/                # entrada; delega para internal/cli
 cmd/genall/                  # gera todas as stacks: genall -out DIR -lang go -- db postgres -- crud ...
 internal/cli/                # linha de comando
-├── cli.go                   # verbos fixos (new, init, add, remove, commands, template, info, stacks, skill) e a ajuda
+├── cli.go                   # verbos fixos (new, init, add, remove, commands, template, update, info, stacks, skill) e a ajuda
 ├── new.go                   # new e o menu interativo
 ├── commands.go              # commands list|copy|create|pull|update
 ├── template.go              # add template, template list|use|export|import|pull|update
+├── update.go                # update, update list|rollback
 ├── info.go                  # info, stacks, skill
 ├── steps.go                 # separa os comandos em "--"
 └── summary.go               # resumo em texto e --json
@@ -53,16 +54,22 @@ internal/command/            # o motor
 ├── catalog.go               # onde as receitas são procuradas, copy e as stacks
 ├── add.go                   # execução: receita -> patch -> registro
 ├── outline.go               # assinaturas do código gerado, para o --json
-├── remove.go                # desfaz pelo registro
+├── remove.go                # desfaz uma execução
+├── resolve.go               # project.crud + lock -> o que cada comando fez (Load)
 ├── new.go                   # new e init
 ├── example.go               # commands create: um exemplo do projeto vira receita
 ├── upgrade.go               # project.crud da versão 1 -> atual
 └── pack.go                  # pacotes de comandos baixados do git
 internal/template/           # projetos guardados como modelo: copiar, renomear, zip
-internal/remote/             # git clone e .remotes.json, para pacotes e templates
+├── update.go                # leva um projeto a outra versão do template, e o rollback
+└── merge.go                 # merge de três vias dos arquivos e do project.crud
+internal/remote/             # git clone e .remotes.json, para pacotes e templates; repo.go: versões (tags)
 internal/patch/              # aplica mudanças num projeto, com Journal para o rollback
 internal/fields/             # leitura dos campos e SQL por dialeto
-internal/manifest/           # project.crud
+internal/manifest/           # o registro do projeto
+├── manifest.go              # Manifest e Run, como ficam na memória
+├── lock.go                  # formato do .crudding/lock.json
+└── store.go                 # em disco: project.crud e .crudding/lock.json
 internal/project/            # nome e slug do projeto
 internal/tui/                # menu Bubble Tea
 internal/test/               # testes
@@ -78,14 +85,14 @@ internal/test/               # testes
 
 ### `add`
 
-1. `cli.ParseSteps` separa os comandos em `--`; `command.Add` executa o lote numa `session` com um `patch.Journal` só. Qualquer erro faz `Rollback` de tudo, inclusive do `project.crud`.
+1. `cli.ParseSteps` separa os comandos em `--`; `command.Add` executa o lote numa `session` com um `patch.Journal` só. Qualquer erro faz `Rollback` de tudo, inclusive do `project.crud` e do `.crudding/lock.json`.
 2. Para cada passo (`session.run`): lê os argumentos (`parseArgs`), aplica herança, padrões e validação (`complete`), confere `once` e `conflicts`, executa `use`, confere `requires` e só então monta o patch (`build`).
 3. `patch.Apply` valida o patch inteiro antes de gravar: arquivo novo não pode existir e cada marker aparece uma vez só.
-4. O que foi feito vira um `manifest.Run` em `commands`, no `project.crud`.
+4. O que foi feito vira um `manifest.Run`: a linha que o usuário digitou vai para o `project.crud`, e o que ela criou, para o `.crudding/lock.json`.
 
 ### `remove`
 
-Usa só o `Run` gravado, nunca a receita. Desfaz também os `uses`, na ordem inversa, menos os que outra execução também usa (ex.: `test-base`), e recusa se outra execução tem em `requires` algo que sairia. Três tipos de registro têm regra própria:
+Usa só o que está no lock, nunca a receita. Desfaz também os `uses`, na ordem inversa, menos os que outra execução também usa (ex.: `test-base`), e recusa se outra execução tem em `requires` algo que sairia. Três tipos de registro têm regra própria:
 
 - `inserts` com `each` (linhas avulsas: imports, dependências) e `merges` (chaves acrescentadas a um JSON, como as dependências do `package.json`) podem ter mais de um dono e só saem com o último. O que já era do usuário nunca é anotado;
 - `shared` (`docker-compose.yml`, `.env.example`, `__init__.py`) só é apagado quando volta ao conteúdo inicial e ninguém mais usa;
@@ -93,11 +100,41 @@ Usa só o `Run` gravado, nunca a receita. Desfaz também os `uses`, na ordem inv
 
 ### `project.crud`
 
-`version: 2`. Guarda a stack, o `layout` (onde cada peça grava, copiado do `stack.json` e editável), `ignore` (o que não vai para um template) e `commands`. A versão 1 é recusada, com a indicação de rodar `crudding init`. Argumentos ficam gravados porque outros comandos os herdam: é assim que `service product` conhece os campos de `model product`.
+`version: 3`. Guarda só o que uma pessoa lê e edita: a stack, o `layout` (onde cada peça grava, copiado do `stack.json` e editável), `ignore` (o que não vai para um template), `template` e, em `commands`, a lista do que o usuário executou.
+
+### `.crudding/lock.json`
+
+Diz, para cada comando, a lista do que ele criou (`lock.go`):
+
+```json
+{
+  "crud product": [
+    {"usa": ["model product", "service product", "handler product"]}
+  ],
+  "handler product": [
+    "internal/handlers/product.go",
+    {"internal/routes/routes.go": "8 linhas 4a41fcc7"}
+  ]
+}
+```
+
+Um texto é um arquivo criado. Do código inserido só fica um código curto (`patch.Mark`, que ignora espaço em branco): **não grave cópias de código**. `avulsa` é um insert com `each`; `mantido`, `compartilhado` e `trocado` são `kept`, `shared` e `merged`; um objeto são os valores de um `merge`. A ordem é fixa, com um item por linha, e num conflito do git valem as linhas dos dois lados.
+
+`command.Load` (`resolve.go`) junta os dois arquivos: executa as linhas do `project.crud` de novo, na ordem, numa `session` com `replay` (sem gravar nada), para ter os argumentos e as `vars`, e troca o que a receita faria hoje pelo que está no lock. `manifest.Read` só dá as linhas. Casos especiais:
+
+- a receita sumiu ou falha: o `Run` fica com `Err` e sai do lock, e o `remove` dele funciona;
+- o lock não tem o comando (foi apagado): vale o que a receita diz, e a próxima gravação o refaz. O número da migração vira um padrão, e o arquivo é achado no disco;
+- as duas coisas: `Lost`, e o `remove` dele é recusado.
+
+Ao copiar um projeto para um template ou de um template, `renameRuns` refaz os códigos com as linhas já renomeadas.
+
+A versão 2 trazia o registro de cada execução no `project.crud`, e por pouco tempo ele ficou em `.crudding/runs/`. As duas são lidas (`Legacy`), usadas como estão no primeiro comando e convertidas na primeira gravação. A versão 1 é recusada, com a indicação de rodar `crudding init`. `service product` conhece os campos de `model product` porque um comando herda os argumentos de outro (`inherit`).
 
 ### Templates
 
 Um template é só uma pasta copiada com o nome trocado (`internal/template`); ele não gera código. O que os projetos dele sabem acrescentar são receitas em `.crudding/commands/`, executadas pelo mesmo motor. **Não crie outro mecanismo de geração para templates.**
+
+`crudding update` (`template.UpdateProject`) compara duas versões do template: gera o projeto em cada uma, com o mesmo `copyProject` do `pull` e do `use`, e leva a diferença ao projeto com `git merge-file`. O `project.crud` é juntado campo a campo (`mergeManifest`), não como texto. O que mudou fica num `snapshot` em `.crudding/updates/`, e o rollback é o mesmo merge ao contrário: sem mudanças posteriores, devolve tudo byte a byte. A URL gravada no `project.crud` passa por `Remote.Public`, que tira as credenciais.
 
 `command.CreateFromExample` escreve uma receita a partir de arquivos que já existem: troca o nome do exemplo por `{{.name}}` em todas as formas, põe os markers e registra o exemplo como um `Run`. `command.Upgrade` usa isso para converter o `template_endpoint` da versão 1. Os templates dos usuários podem ser da versão 1: `template.Use` converte a cópia e nunca altera o que está salvo.
 
@@ -127,11 +164,12 @@ Em sandbox Flatpak, com o `go` só no host: `flatpak-spawn --host sh -c 'cd /cam
 
 1. **Sem dependências novas** sem necessidade: a única externa é `bubbletea`.
 2. **Todo comando embutido precisa ser desfeito por inteiro.** `TestBuiltinCommandsRoundTrip` adiciona e remove tudo em todas as stacks e compara byte a byte.
-3. **Peças soltas precisam funcionar sozinhas.** Declare em `requires` o que falta para o código compilar, e use `inherit` em vez de repetir argumentos. `TestPiecesEqualCrud` garante que rodar as peças uma a uma dá o mesmo que o `crud`.
-4. **Use `{{.Layout.x}}`, não caminhos fixos**, para a receita servir a todas as arquiteturas. Diferenças de framework ficam em templates separados ou em `when`.
-5. **Não relaxe a segurança dos caminhos.** Receitas e `project.crud` podem vir de terceiros: todo caminho passa por `checkPath` (dentro do projeto, fora do `project.crud` e de `.crudding/commands/`), leituras passam por `os.Root`, o `git clone` recusa `ext::` e argumentos começando por `-`, e templates e `.zip` com symlinks ou caminhos para fora são recusados.
-6. **Nada é sobrescrito**, e todo efeito em disco durante um `add` ou `remove` passa pelo `Journal`.
-7. Erros com `fmt.Errorf("...: %w", err)`, dizendo o que fazer em seguida.
+3. **Peças soltas precisam funcionar sozinhas.** Declare em `requires` o que falta para o código compilar e tudo de que um `when` depende, e use `inherit` em vez de repetir argumentos. `TestPiecesEqualCrud` garante que rodar as peças uma a uma dá o mesmo que o `crud`.
+4. **Código grande vai num arquivo novo, não num insert.** O `remove` só apaga um insert em que ninguém mexeu; use-o só para as linhas que ligam o arquivo novo ao resto. `{{.Layout.config.Sibling "postgres"}}` dá um arquivo ao lado de outro.
+5. **Use `{{.Layout.x}}`, não caminhos fixos**, para a receita servir a todas as arquiteturas. Diferenças de framework ficam em templates separados ou em `when`.
+6. **Não relaxe a segurança dos caminhos.** Receitas e `project.crud` podem vir de terceiros: todo caminho passa por `checkPath` (dentro do projeto, fora do `project.crud`, de `.crudding/lock.json`, `commands/` e `updates/`), leituras passam por `os.Root`, o `git clone` recusa `ext::` e argumentos começando por `-`, e templates e `.zip` com symlinks ou caminhos para fora são recusados.
+7. **Nada é sobrescrito**, e todo efeito em disco durante um `add` ou `remove` passa pelo `Journal`.
+8. Erros com `fmt.Errorf("...: %w", err)`, dizendo o que fazer em seguida.
 
 ### Como acrescentar
 

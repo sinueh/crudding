@@ -81,11 +81,11 @@ Todo texto da receita e os arquivos de `from` passam pelo `text/template` do Go.
 | `{{.queue}}` | o argumento |
 | `{{.name}}` | snake_case; e `.name.Snake`, `.Kebab`, `.Pascal`, `.Camel` |
 | `{{.Project.X}}` | `Name`, `Slug`, `Language`, `Runtime`, `Framework`, `Architecture`, `Database`, `ORM`, `GoModule` (Go) e os `vars` dos comandos executados (o `base` publica `Run`, o comando que sobe o servidor) |
-| `{{.Layout.x}}` | caminho da entrada `x` do `layout`; e `.Dir`, `.Package` (Go), `.Module` (Python). `{{.Layout.Has "x"}}` diz se existe |
+| `{{.Layout.x}}` | caminho da entrada `x` do `layout`; e `.Dir`, `.Package` (Go), `.Module` (Python), `.Sibling "x"` (o arquivo `x` na mesma pasta, com a mesma extensão). `{{.Layout.Has "x"}}` diz se existe |
 | `{{.Migration}}` | número da próxima migração |
 | `{{.fields}}` | num argumento `fields`: `.List` (cada campo com `.Name`, `.Column`, `.Kind`, `.Type`, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL`, `.CreateTable`, `.DropTable`, `.ModelImports`, `.SamplePayload` |
 
-Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `exists "caminho"` (se um arquivo do projeto existe), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
 
 Arquivos `.go` gerados passam pelo gofmt.
 
@@ -99,7 +99,7 @@ Chaves dos projetos gerados: `main`, `config`, `auth`, `model`, `repository`, `s
 | :--- | :--- |
 | `crudding:imports`, `crudding:routes` | `routes` em Go e Node, `main` em Python |
 | `crudding:middlewares` | `routes`, em Go |
-| `crudding:db-imports`, `db-struct`, `db-load`, `db-methods` (Go); `db-imports`, `db-config`, `db-methods` (Python) | `config` |
+| `crudding:db-struct`, `db-load` (Go); `db-config` (Python) | `config`; a conexão fica num arquivo ao lado, com o nome do banco |
 | `crudding:db-init` | `main`, em Go e Node (que também tem `db-imports` ali) |
 | `crudding:test-database` | `tests/api`, em Node |
 | `crudding:compose-services`, `crudding:compose-volumes` | `docker-compose.yml` |
@@ -110,8 +110,10 @@ Crie os seus à vontade: um marker é só uma linha de comentário única no arq
 ## Garantias
 
 - Tudo é validado antes de gravar e nada é sobrescrito. Se algo falhar, inclusive no meio de um lote com `--`, o projeto volta ao que era.
-- Os caminhos precisam ficar dentro do projeto e fora do `project.crud` e de `.crudding/commands/`. Symlinks não saem da pasta das receitas.
-- Cada execução fica no `project.crud`, e o `remove` usa só esse registro. Uma linha avulsa (`unique`, `append`) ou uma chave de `merge` usada por dois comandos só sai com o último; um bloco que você alterou fica, com aviso.
+- Os caminhos precisam ficar dentro do projeto e fora do `project.crud` e de `.crudding/lock.json`, `commands/` e `updates/`. Symlinks não saem da pasta das receitas.
+- O que cada comando criou fica anotado em `.crudding/lock.json`, sem cópia do código, e o `remove` usa só isso: funciona mesmo que a receita tenha mudado ou sido apagada. Se o arquivo se perder, é refeito pelas receitas.
+- Se um `when` ou um template depende de outro comando (`installed`, `.Project.Database`), declare esse comando em `requires`: assim ele não sai antes.
+- Uma linha avulsa (`unique`, `append`) ou uma chave de `merge` usada por dois comandos só sai com o último, e a que já era sua fica. Um bloco que você alterou também fica, com aviso.
 
 ## Compartilhar
 
