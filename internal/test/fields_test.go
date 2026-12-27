@@ -99,3 +99,9 @@ func TestFieldRuleOnlyOnce(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Um argumento herdado de um comando que não rodou diz qual rodar.
+func TestMissingInheritedArgNamesTheCommand(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "flat"}, "db postgres")
+	failAdd(t, root, "migration d", "rode antes crudding add model d")
+}

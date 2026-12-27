@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/sinueh/crudding/internal/fields"
 	"github.com/sinueh/crudding/internal/manifest"
@@ -128,6 +129,9 @@ func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[str
 			value = arg.Default
 		}
 		if value == "" {
+			if arg.Required && arg.Inherit != "" {
+				return nil, fmt.Errorf("falta o argumento %s (%s): ele vem de %s, que ainda não foi executado; rode antes crudding add %s, ou informe-o aqui", arg.Name, arg.describe(), manifest.Key(arg.Inherit, r.runName(values)), manifest.Key(arg.Inherit, r.runName(values)))
+			}
 			if arg.Required {
 				return nil, fmt.Errorf("falta o argumento %s (%s)", arg.Name, arg.describe())
 			}
@@ -173,6 +177,11 @@ func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[str
 			}
 			if len(items) == 0 {
 				return nil, fmt.Errorf("argumento %s: %q não tem nenhum item (%s)", arg.Name, value, arg.describe())
+			}
+			// Os itens são palavras (papéis): um espaço é um erro de digitação, que
+			// geraria um papel que ninguém tem.
+			if index := slices.IndexFunc(items, func(item string) bool { return strings.ContainsFunc(item, unicode.IsSpace) }); index >= 0 {
+				return nil, fmt.Errorf("argumento %s: o item %q tem espaços; separe os itens só por vírgula", arg.Name, items[index])
 			}
 			value = strings.Join(items, ",")
 		case TypeFields:

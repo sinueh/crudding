@@ -82,10 +82,19 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	index := slices.IndexFunc(all, func(v verb) bool { return v.name == name })
 	if index < 0 {
 		message := "comando desconhecido: " + name
+		if strings.HasPrefix(name, "-") {
+			message = "falta o comando, antes de " + name
+		}
 		if hint := removedCommands[name]; hint != "" {
 			message += "; " + hint
 		}
 		fmt.Fprintf(stderr, "%s\n\n%s", message, Usage())
+		if _, asJSON, _ := splitJSONFlag(append([]string{name}, args...)); asJSON {
+			_ = writeJSON(stdout, struct {
+				Command string `json:"command"`
+				Error   string `json:"error"`
+			}{name, message + "; veja: crudding --help"})
+		}
 		return 2
 	}
 	v := all[index]

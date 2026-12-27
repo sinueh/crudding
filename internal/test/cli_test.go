@@ -182,6 +182,13 @@ func TestCLIFieldNamedJSON(t *testing.T) {
 
 // Com --json, um erro também sai no stdout, num objeto, além do texto no stderr.
 func TestCLIErrorAsJSON(t *testing.T) {
+	for args, want := range map[string]string{"bogus --json": "comando desconhecido: bogus", "--json": "falta o comando"} {
+		code, stdout, _ := runCLI(strings.Fields(args)...)
+		var got struct{ Error string }
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != 2 || !strings.Contains(got.Error, want) {
+			t.Errorf("crudding %s: código %d, stdout %q", args, code, stdout)
+		}
+	}
 	t.Chdir(t.TempDir())
 	runOK(t, "new", "n:loja", "l:go", "f:gin", "a:flat")
 	t.Chdir("loja")
@@ -193,6 +200,7 @@ func TestCLIErrorAsJSON(t *testing.T) {
 	if code != 1 || got.Command != "add" || !strings.Contains(got.Error, `tipo "nope" desconhecido`) || !strings.Contains(stderr, `tipo "nope"`) {
 		t.Errorf("código %d, %+v, stderr %q", code, got, stderr)
 	}
+	runFail(t, `o item "ad min" tem espaços`, "add", "crud", "z", "n:str", "roles:ad min")
 	if code, stdout, _ := runCLI("add", "crud", "bad", "x:nope"); code != 1 || stdout != "" {
 		t.Errorf("sem --json: código %d, stdout %q", code, stdout)
 	}
