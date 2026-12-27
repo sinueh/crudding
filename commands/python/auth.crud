@@ -33,7 +33,7 @@
   "routes": ["POST /auth/register", "POST /auth/login", "{{if .refresh}}POST /auth/refresh{{end}}", "GET /auth/me"],
   "next": ["python -m pip install -r requirements.txt"],
   "warnings": [
-    "Defina JWT_SECRET: sem ele o auth usa uma chave pública de desenvolvimento.",
+    "Defina JWT_SECRET (pelo menos 32 caracteres): sem ele o login não funciona.",
     "{{if not (or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\"))}}Sem postgres ou mysql, os usuários ficam em memória e somem quando o servidor reinicia.{{end}}"
   ]
 }

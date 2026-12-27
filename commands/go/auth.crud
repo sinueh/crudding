@@ -57,7 +57,7 @@
   ],
   "next": ["go mod tidy"],
   "warnings": [
-    "Defina JWT_SECRET: sem ele o auth usa uma chave pública de desenvolvimento.",
+    "Defina JWT_SECRET (pelo menos 32 caracteres): sem ele a API não sobe.",
     "{{if not (or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\"))}}Sem postgres ou mysql, os usuários ficam em memória e somem quando o servidor reinicia.{{end}}"
   ]
 }

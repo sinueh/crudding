@@ -6,13 +6,16 @@ import importlib
 import json
 {{- end}}
 {{- if include "protected" .}}
-import uuid
+import os
 {{- end}}
 {{- if eq .Project.Framework "raw"}}
 import threading
 import urllib.error
 import urllib.request
 from http.server import HTTPServer
+{{- end}}
+{{- if include "protected" .}}
+import uuid
 {{- end}}
 
 {{- if or (eq .fields.Store "sql") (include "protected" .)}}
@@ -54,6 +57,9 @@ client = Client()
 _server = HTTPServer(("127.0.0.1", 0), RouterHandler)
 threading.Thread(target=_server.serve_forever, daemon=True).start()
 BASE_URL = f"http://127.0.0.1:{_server.server_port}"
+{{- end}}
+{{- if include "protected" .}}
+os.environ.setdefault("JWT_SECRET", "segredo-usado-somente-nos-testes")
 {{- end}}
 BASE = "/{{.name}}/"
 PAYLOAD = {{.fields.SamplePayload}}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
@@ -31,10 +32,12 @@ type TokenService struct {
 	refreshExpiry time.Duration
 }
 
+// NewTokenService encerra o programa sem um JWT_SECRET forte: com um valor padrão,
+// qualquer um poderia assinar um token de administrador.
 func NewTokenService() *TokenService {
 	secret := os.Getenv("JWT_SECRET")
-	if secret == "" {
-		secret = "default-insecure-jwt-secret-minimum-32-bytes"
+	if len(secret) < 32 {
+		log.Fatal("defina JWT_SECRET com pelo menos 32 caracteres (ex.: openssl rand -hex 32)")
 	}
 	accessExp := 15 * time.Minute
 	if expStr := os.Getenv("JWT_EXPIRATION"); expStr != "" {

@@ -13,10 +13,18 @@ _hasher = PasswordHasher()
 import bcrypt
 {{- end}}
 
-JWT_SECRET = os.getenv("JWT_SECRET", "default-insecure-jwt-secret-minimum-32-bytes")
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 7
+
+
+def _jwt_secret() -> str:
+    """Sem um JWT_SECRET forte nenhum token é emitido nem aceito: com um valor
+    padrão, qualquer um poderia assinar um token de administrador."""
+    secret = os.getenv("JWT_SECRET", "")
+    if len(secret) < 32:
+        raise RuntimeError("defina JWT_SECRET com pelo menos 32 caracteres (ex.: openssl rand -hex 32)")
+    return secret
 
 
 def hash_password(password: str) -> str:
@@ -54,13 +62,13 @@ def create_access_token(user_id: str, email: str, role: str) -> Tuple[str, int]:
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
-    encoded_jwt = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    encoded_jwt = jwt.encode(payload, _jwt_secret(), algorithm=JWT_ALGORITHM)
     return encoded_jwt, int(expires_delta.total_seconds())
 
 
 def decode_access_token(token: str) -> Optional[dict]:
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALGORITHM])
         return payload
     except jwt.PyJWTError:
         return None
