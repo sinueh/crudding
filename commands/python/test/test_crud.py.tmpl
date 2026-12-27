@@ -120,8 +120,15 @@ def token() -> str:
 
 
 def test_requires_authentication():
+{{- if .read}}
+    status, _ = request("GET", BASE)  # a leitura é pública
+    assert status == 200
+    status, _ = request("POST", BASE, {})
+    assert status == 401
+{{- else}}
     status, _ = request("GET", BASE)
     assert status == 401
+{{- end}}
 {{- end}}
 {{- if .fields.HasRequired}}
 

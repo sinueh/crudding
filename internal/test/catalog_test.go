@@ -38,7 +38,7 @@ func TestBuiltinCommandsRoundTrip(t *testing.T) {
 				if database != "" {
 					mustAdd(t, root, "db "+database)
 				}
-				mustAdd(t, root, "auth --refresh -- crud category name:str -- crud product "+allFields+" -- crud log_line text:str --protected -- crud note text:str roles:admin")
+				mustAdd(t, root, "auth --refresh -- crud category name:str -- crud product "+allFields+" -- crud log_line text:str --protected -- crud note text:str roles:admin -- crud page text:str roles:admin read:public")
 				for name, content := range readTree(t, root) {
 					if strings.HasSuffix(name, ".go") {
 						if formatted, err := format.Source([]byte(content)); err != nil || string(formatted) != content {
@@ -46,7 +46,7 @@ func TestBuiltinCommandsRoundTrip(t *testing.T) {
 						}
 					}
 				}
-				for _, line := range []string{"crud product", "crud category", "crud note", "crud log_line", "auth"} {
+				for _, line := range []string{"crud product", "crud category", "crud note", "crud page", "crud log_line", "auth"} {
 					mustRemove(t, root, line)
 				}
 				if database != "" {
@@ -125,6 +125,8 @@ func TestBuiltinDependencies(t *testing.T) {
 	failAdd(t, root, "crud product name:str category:ref", "crudding add crud category")
 	failAdd(t, root, "crud note text:str --protected", "crudding add auth")
 	failAdd(t, root, "crud note text:str author:owner", "crudding add auth")
+	failAdd(t, root, "crud note text:str read:public", "precisa de --protected ou roles")
+	failAdd(t, root, "auth -- crud note text:str author:owner read:public", "não combina com um campo owner")
 	failAdd(t, root, "db mysql", "não pode ser usado junto")
 	failAdd(t, root, "crud class name:str", "palavra reservada")
 	failAdd(t, root, "crud decimal name:str", "quebraria o código gerado")

@@ -3,11 +3,12 @@
 {{- $target := printf "%s_router" .name -}}
 {{- if eq $fw "raw"}}{{$target = printf "handle_%s" .name}}{{else if eq $fw "django"}}{{$target = printf "%s_urls" .name}}{{end -}}
 {{- $roles := ""}}{{if .roles}}{{$roles = printf ", roles=[%s]" (quoted .roles)}}{{end}}
+{{- $public := ""}}{{if .read}}{{$public = ", public_read=True"}}{{end}}
 {{- if and $protected (ne $fw "fastapi")}}
-{{- $target = printf "protect(%s%s)" $target $roles}}
+{{- $target = printf "protect(%s%s%s)" $target $roles $public}}
 {{- end -}}
 {{if eq $fw "fastapi" -}}
-app.include_router({{$target}}, prefix="/{{.name}}", tags=["{{.name.Pascal}}"]{{if $protected}}, dependencies=[Depends({{if .roles}}require_roles([{{quoted .roles}}]){{else}}get_current_user{{end}})]{{end}})
+app.include_router({{$target}}, prefix="/{{.name}}", tags=["{{.name.Pascal}}"]{{if $protected}}, dependencies=[Depends({{if .read}}require_on_write({{if .roles}}[{{quoted .roles}}]{{end}}){{else if .roles}}require_roles([{{quoted .roles}}]){{else}}get_current_user{{end}})]{{end}})
 {{- else if eq $fw "flask" -}}
 app.register_blueprint({{$target}}, url_prefix="/{{.name}}")
 {{- else if eq $fw "django" -}}

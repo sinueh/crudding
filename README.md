@@ -35,7 +35,7 @@ Run `crudding` with no arguments for an interactive menu.
 | `migration <name>` | SQL migration for the model's table |
 | `repository <name>` | data access: SQL with postgres/mysql, in memory otherwise |
 | `service <name>` | business rules, on top of the repository |
-| `handler <name> [--protected] [roles:a,b]` | HTTP routes, registered in the server |
+| `handler <name> [--protected] [roles:a,b] [read:public]` | HTTP routes, registered in the server. `read:public` keeps GET open and protects only writes |
 | `test <name>` | tests for those routes. In Go it also brings the helpers your own tests can use: `test-base`, `test-auth` and `test-db` |
 | `crud <name> <field:type>...` | all of the model pieces above, in order |
 

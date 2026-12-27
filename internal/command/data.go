@@ -174,6 +174,8 @@ func templateFuncs(m manifest.Manifest, layout Layout, module string) template.F
 			}
 			return values, nil
 		},
+		// fail recusa a execução com uma mensagem para o usuário.
+		"fail": func(message string) (string, error) { return "", failure(message) },
 		// installed lista os nomes com que um comando já foi executado.
 		"installed": func(command string) []string { return m.Names(command) },
 		// imports lista os pacotes Go das entradas keys vistos do arquivo from,
@@ -238,6 +240,9 @@ func (s *scope) text(label, text string, data any) (string, error) {
 	}
 	var output strings.Builder
 	if err := parsed.ExecuteTemplate(&output, label, data); err != nil {
+		if failed := failure(""); errors.As(err, &failed) {
+			return "", failed
+		}
 		if strings.Contains(err.Error(), ".Layout.") && strings.Contains(err.Error(), "no entry for key") {
 			return "", fmt.Errorf("%s: %w; acrescente a chave em \"layout\" no %s", label, err, manifest.FileName)
 		}
@@ -245,6 +250,11 @@ func (s *scope) text(label, text string, data any) (string, error) {
 	}
 	return output.String(), nil
 }
+
+// failure é o erro da função fail: chega ao usuário sem a posição no template.
+type failure string
+
+func (f failure) Error() string { return string(f) }
 
 // render renderiza um texto da receita.
 func (s *scope) render(label, text string) (string, error) { return s.text(label, text, s.data) }

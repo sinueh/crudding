@@ -1,7 +1,7 @@
 {{- if eq .Project.Framework "fastapi" -}}
 from typing import List
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from {{.Layout.auth.Module}}.security import decode_access_token
@@ -39,6 +39,22 @@ def require_roles(allowed_roles: List[str]):
         return current_user
 
     return role_checker
+
+
+def require_on_write(allowed_roles: List[str] | None = None):
+    """Exige autenticação (e os papéis em allowed_roles) só na escrita: GET fica livre."""
+
+    def checker(
+        request: Request,
+        credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
+    ) -> None:
+        if request.method in ("GET", "HEAD"):
+            return
+        current_user = get_current_user(credentials)
+        if allowed_roles:
+            require_roles(allowed_roles)(current_user)
+
+    return checker
 {{- else -}}
 {{- if eq .Project.Framework "flask"}}
 from flask import g, jsonify, request
@@ -68,14 +84,17 @@ def authenticate(authorization: str | None, roles: list[str] | None = None) -> t
 {{- if eq .Project.Framework "flask"}}
 
 
-def protect(blueprint, roles: list[str] | None = None):
+def protect(blueprint, roles: list[str] | None = None, public_read: bool = False):
     """Exige autenticação (e os papéis em roles) em todas as rotas do blueprint.
+    Com public_read, a leitura (GET) fica livre.
 
     O usuário autenticado fica em flask.g.current_user.
     """
 
     @blueprint.before_request
     def _require_auth():
+        if public_read and request.method in ("GET", "HEAD"):
+            return None
         user, error = authenticate(request.headers.get("Authorization"), roles)
         if error:
             return jsonify({"detail": error[1]}), error[0]
@@ -86,11 +105,14 @@ def protect(blueprint, roles: list[str] | None = None):
 {{- else if eq .Project.Framework "django"}}
 
 
-def login_required(view, roles: list[str] | None = None):
-    """Exige autenticação na view; o usuário fica em request.current_user."""
+def login_required(view, roles: list[str] | None = None, public_read: bool = False):
+    """Exige autenticação na view; o usuário fica em request.current_user.
+    Com public_read, a leitura (GET) fica livre."""
 
     @functools.wraps(view)
     def wrapper(request, *args, **kwargs):
+        if public_read and request.method in ("GET", "HEAD"):
+            return view(request, *args, **kwargs)
         user, error = authenticate(request.headers.get("Authorization"), roles)
         if error:
             return JsonResponse({"detail": error[1]}, status=error[0])
@@ -100,24 +122,29 @@ def login_required(view, roles: list[str] | None = None):
     return wrapper
 
 
-def protect(patterns: list, roles: list[str] | None = None) -> list:
-    """Exige autenticação (e os papéis em roles) em todas as rotas de patterns."""
+def protect(patterns: list, roles: list[str] | None = None, public_read: bool = False) -> list:
+    """Exige autenticação (e os papéis em roles) em todas as rotas de patterns.
+    Com public_read, a leitura (GET) fica livre."""
     protected = []
     for pattern in patterns:
         if isinstance(pattern, URLPattern):
-            pattern = URLPattern(pattern.pattern, login_required(pattern.callback, roles), pattern.default_args, pattern.name)
+            pattern = URLPattern(pattern.pattern, login_required(pattern.callback, roles, public_read), pattern.default_args, pattern.name)
         protected.append(pattern)
     return protected
 {{- else}}
 
 
-def protect(handle, roles: list[str] | None = None):
+def protect(handle, roles: list[str] | None = None, public_read: bool = False):
     """Exige autenticação (e os papéis em roles) antes de handle(handler, method, parts).
+    Com public_read, a leitura (GET) fica livre.
 
     O usuário autenticado fica em handler.current_user.
     """
 
     def guarded(handler, method: str, parts: list[str]):
+        if public_read and method == "GET":
+            handle(handler, method, parts)
+            return
         user, error = authenticate(handler.headers.get("Authorization"), roles)
         if error:
             handler.send_json(error[0], {"detail": error[1]})

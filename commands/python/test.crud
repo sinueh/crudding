@@ -4,6 +4,7 @@
     { "name": "name", "type": "name", "help": "nome do model" },
     { "name": "protected", "type": "flag", "inherit": "handler" },
     { "name": "roles", "type": "list", "inherit": "handler" },
+    { "name": "read", "inherit": "handler" },
     { "name": "fields", "type": "fields", "inherit": "model" }
   ],
   "requires": ["handler {{.name}}"],

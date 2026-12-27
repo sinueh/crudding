@@ -19,7 +19,12 @@ func Test{{.name.Pascal}}CRUD(t *testing.T) {
 	base := "/api/v1/{{.name}}"
 {{- if $protected}}
 	token := api.login("{{$role}}")
+{{- if .read}}
+	api.expect(http.StatusOK, http.MethodGet, base, "", "") // a leitura é pública
+	api.expect(http.StatusUnauthorized, http.MethodPost, base, "", `{}`)
+{{- else}}
 	api.expect(http.StatusUnauthorized, http.MethodGet, base, "", "")
+{{- end}}
 {{- end}}
 {{- if .fields.HasRequired}}
 	api.expect(http.StatusBadRequest, http.MethodPost, base, {{$token}}, `{}`)

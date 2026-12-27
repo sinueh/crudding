@@ -43,8 +43,8 @@ crudding new n:<nome> l:<lang> [r:<runtime>] f:<framework> a:<arch> [-- <comando
 crudding new n:loja l:go f:gin a:layered --json -- \
   db postgres -- \
   auth --refresh -- \
-  crud category name:str -- \
-  crud product category:ref name:str price:decimal stock:int image_url:str? -- \
+  crud category name:str roles:admin read:public -- \
+  crud product category:ref name:str price:decimal stock:int image_url:str? roles:admin read:public -- \
   crud cart_item buyer:owner product:ref quantity:int -- \
   model order buyer:owner total:decimal created_at:datetime -- migration order -- \
   model order_item order:ref product:ref unit_price:decimal quantity:int -- migration order_item
@@ -77,6 +77,7 @@ crudding add <comando> --help
 
 - `repository`, `service`, `handler` e `test` leem os campos do `model`; não os repita.
 - `crud` e `handler` aceitam `--protected` (exige login) e `roles:admin,editor` (exige um dos papéis). Os dois precisam de `auth`. O cadastro sempre cria o papel `user`; os outros são dados direto no banco.
+- Com `--protected` ou `roles`, acrescente `read:public` para deixar a leitura (GET) sem login. É o caso de um catálogo: `crud product ... roles:admin read:public`.
 - `buyer:owner` grava o usuário logado em `buyer_id` e filtra tudo por ele: cada um só vê os próprios registros. Também exige `auth`.
 - **Rode `db` antes dos `crud`**: um repository criado sem banco guarda em memória e não é convertido depois (a CLI avisa; refaça com `remove` e `add`).
 - Node só tem `base` (com um exemplo em memória), `db` e `compose`: escreva os CRUDs à mão seguindo o exemplo.

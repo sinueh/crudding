@@ -84,7 +84,7 @@ Todo texto da receita e os arquivos de `from` passam pelo `text/template` do Go.
 | `{{.Migration}}` | número da próxima migração |
 | `{{.fields}}` | num argumento `fields`: `.List` (cada campo com `.Name`, `.Column`, `.Kind`, `.Type`, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL`, `.CreateTable`, `.DropTable`, `.ModelImports`, `.SamplePayload` |
 
-Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `include "partial" .`, e em Go `imports` e `pkg`. Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `include "partial" .`, `fail "mensagem"` (recusa a execução), e em Go `imports` e `pkg`. Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
 
 Arquivos `.go` gerados passam pelo gofmt.
 
