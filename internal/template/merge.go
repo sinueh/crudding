@@ -67,6 +67,9 @@ type merge struct {
 	changes   []change
 	conflicts []Conflict
 	warnings  []string
+	// renamed são os arquivos que o template renomeou, do caminho antigo para o
+	// novo (ver renames): o registro do projeto vai junto (renamePaths).
+	renamed map[string]string
 }
 
 // Conflict é um trecho que mudou nos dois lados, de jeitos diferentes.
@@ -91,6 +94,7 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 	if err != nil {
 		return merge{}, err
 	}
+	result.renamed = renamed
 	from := map[string]string{} // o caminho novo -> o antigo
 	for old, rel := range renamed {
 		from[rel] = old
@@ -369,9 +373,15 @@ var lockfiles = map[string]string{
 	"yarn.lock":         "yarn install",
 	"pnpm-lock.yaml":    "pnpm install",
 	"bun.lock":          "bun install",
+	"bun.lockb":         "bun install",
 	"poetry.lock":       "poetry lock",
 	"uv.lock":           "uv lock",
 	"Pipfile.lock":      "pipenv lock",
+	"pdm.lock":          "pdm lock",
+	"composer.lock":     "composer update --lock",
+	"Cargo.lock":        "cargo generate-lockfile",
+	"Gemfile.lock":      "bundle lock",
+	"mix.lock":          "mix deps.get",
 }
 
 // textMerge é o resultado do mergeText.
@@ -541,7 +551,100 @@ func (h hunk) resolve(next string) (string, outcome) {
 	if text, ok := h.interleave(); ok {
 		return text, resolved
 	}
+	if text, ok := h.separate(); ok {
+		return text, resolved
+	}
 	return h.force(), conflicted
+}
+
+// edit é uma troca das linhas base[start:end] por lines; start == end é uma
+// inserção.
+type edit struct {
+	start, end int
+	lines      []string
+}
+
+// edits são as trocas que levam base até side.
+func edits(base, side []string) []edit {
+	var list []edit
+	i := 0
+	var current *edit
+	for _, op := range diffLinesBy(base, side, func(a, b string) bool { return a == b }) {
+		if op.kind == ' ' {
+			current = nil
+			i++
+			continue
+		}
+		if current == nil {
+			list = append(list, edit{start: i, end: i})
+			current = &list[len(list)-1]
+		}
+		if op.kind == '-' {
+			i++
+			current.end = i
+		} else {
+			current.lines = append(current.lines, op.line)
+		}
+	}
+	return list
+}
+
+// overlaps diz se a e b mexem nas mesmas linhas de base, ou inserem no mesmo
+// ponto ou no meio das linhas que o outro trocou.
+func (a edit) overlaps(b edit) bool {
+	switch {
+	case a.start == a.end && b.start == b.end:
+		return a.start == b.start
+	case a.start == a.end:
+		return b.start < a.start && a.start < b.end
+	case b.start == b.end:
+		return a.start < b.start && b.start < a.end
+	}
+	return a.start < b.end && b.start < a.end
+}
+
+// separate junta um trecho em que os dois lados mudaram linhas diferentes,
+// mesmo que vizinhas (ex.: o template trocou a linha 1, e o projeto, a 2): o git
+// trata as vizinhas como um conflito, mas só é conflito mudar as mesmas linhas.
+// Uma mudança igual nos dois lados conta uma vez.
+func (h hunk) separate() (string, bool) {
+	base := lines(h.base)
+	ours, theirs := lines(h.ours), lines(h.theirs)
+	if len(base)*max(len(ours), len(theirs)) > maxDiff {
+		return "", false
+	}
+	var all []edit
+	theirEdits := edits(base, theirs)
+	for _, mine := range edits(base, ours) {
+		same := false
+		for _, their := range theirEdits {
+			if mine.start == their.start && mine.end == their.end && slices.Equal(mine.lines, their.lines) {
+				same = true
+			} else if mine.overlaps(their) {
+				return "", false
+			}
+		}
+		if !same {
+			all = append(all, mine)
+		}
+	}
+	all = append(all, theirEdits...)
+	// Na mesma posição, a inserção vem antes da troca das linhas que seguem.
+	slices.SortStableFunc(all, func(a, b edit) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return (a.end - a.start) - (b.end - b.start)
+	})
+	var result []string
+	at := 0
+	for _, change := range all {
+		result = append(result, base[at:change.start]...)
+		result = append(result, change.lines...)
+		at = max(at, change.end)
+	}
+	result = append(result, base[at:]...)
+	return strings.Join(result, ""), true
 }
 
 // onlyInserts diz se longer é shorter com linhas a mais, em qualquer ponto.
@@ -597,10 +700,10 @@ const maxDiff = 1 << 22
 
 // force é o trecho de theirs mais as linhas que ours acrescentou sem trocar
 // nenhuma do original. Numa troca de n linhas por mais de n, as que sobram contam
-// como acrescentadas. Cada uma vai para junto da linha original vizinha, se theirs
-// a tem; senão, para o começo ou o fim. Uma linha que só ganhou ou perdeu a
-// vírgula do fim (o item que deixou de ser o último de uma lista) não conta como
-// trocada.
+// como acrescentadas (ver extraLines). Cada uma vai para junto da linha original
+// vizinha, se theirs a tem; senão, para o começo ou o fim. Uma linha que só mudou
+// nos espaços (colunas realinhadas) ou ganhou ou perdeu a vírgula do fim (o item
+// que deixou de ser o último de uma lista) não conta como trocada.
 func (h hunk) force() string {
 	base, ours := lines(h.base), lines(h.ours)
 	if len(base)*len(ours) > maxDiff {
@@ -608,9 +711,9 @@ func (h hunk) force() string {
 	}
 	result := lines(h.theirs)
 	index := func(list []string, line string) int {
-		return slices.IndexFunc(list, func(item string) bool { return sameLine(item, line) })
+		return slices.IndexFunc(list, func(item string) bool { return sameCode(item, line) })
 	}
-	ops := diffLines(base, ours)
+	ops := diffLinesBy(base, ours, sameCode)
 	var previous string     // a última linha original mantida por ours
 	var previousOurs string // ela como está em ours
 	j := 0                  // a posição em ours
@@ -620,21 +723,22 @@ func (h hunk) force() string {
 			start, j = start+1, j+1
 			continue
 		}
-		end, removed := start, 0
-		var added []string
+		end := start
+		var removed, added []string
 		for ; end < len(ops) && ops[end].kind != ' '; end++ {
 			if ops[end].kind == '-' {
-				removed++
+				removed = append(removed, ops[end].line)
 			} else {
 				added = append(added, ops[end].line)
 				j++
 			}
 		}
+		extra, first := extraLines(removed, added)
 		before := previousOurs // a linha de ours antes das acrescentadas
-		if removed > 0 && len(added) > removed {
-			before = added[removed-1]
+		if first > 0 {
+			before = added[first-1]
 		}
-		if extra := added[min(removed, len(added)):]; len(extra) > 0 {
+		if len(extra) > 0 {
 			at := 0
 			switch {
 			case end < len(ops) && index(result, ops[end].line) >= 0:
@@ -651,6 +755,54 @@ func (h hunk) force() string {
 		start = end
 	}
 	return strings.Join(result, "")
+}
+
+// extraLines são as linhas de added que não trocam nenhuma de removed, na ordem,
+// e a posição da primeira em added. Uma linha trocada é a que começa com a mesma
+// palavra (o campo de um model, a chave de um objeto); as que sobram trocam as
+// outras na ordem.
+func extraLines(removed, added []string) ([]string, int) {
+	replaced := make([]bool, len(added))
+	pending := 0
+	for _, line := range removed {
+		word := firstWord(line)
+		at := -1
+		for index, other := range added {
+			if !replaced[index] && word != "" && firstWord(other) == word {
+				at = index
+				break
+			}
+		}
+		if at >= 0 {
+			replaced[at] = true
+		} else {
+			pending++
+		}
+	}
+	var extra []string
+	first := -1
+	for index, line := range added {
+		if !replaced[index] && pending > 0 {
+			replaced[index] = true
+			pending--
+			continue
+		}
+		if !replaced[index] {
+			if first < 0 {
+				first = index
+			}
+			extra = append(extra, line)
+		}
+	}
+	return extra, first
+}
+
+// firstWord é a primeira palavra de line, sem espaços.
+func firstWord(line string) string {
+	if words := strings.Fields(line); len(words) > 0 {
+		return words[0]
+	}
+	return ""
 }
 
 // commaBefore põe a vírgula do fim em lines[at] se ela ficou no meio de uma lista
@@ -694,6 +846,15 @@ func withComma(line string) string {
 // lines separa text em linhas, cada uma com o \n.
 func lines(text string) []string {
 	return slices.Collect(strings.Lines(text))
+}
+
+// sameCode diz se a e b são a mesma linha, sem contar a vírgula do fim nem os
+// espaços (ex.: colunas realinhadas por um formatador).
+func sameCode(a, b string) bool {
+	normalize := func(line string) string {
+		return strings.Join(strings.Fields(strings.TrimSuffix(strings.TrimRight(line, " \t\r\n"), ",")), " ")
+	}
+	return a == b || normalize(a) == normalize(b)
 }
 
 // sameLine diz se a e b são a mesma linha, sem contar a vírgula do fim.
@@ -822,8 +983,87 @@ func mergeManifest(base, ours, theirs manifest.Manifest) (manifest.Manifest, []s
 		}
 		merged.Commands = append(merged.Commands, run)
 	}
+	merged.Commands = inProjectOrder(merged.Commands, ours, theirs)
 	mergeRecords(&merged, base, ours, theirs)
 	return merged, warnings
+}
+
+// inProjectOrder põe runs na ordem em que o projeto ours os executou, para o
+// project.crud não mudar à toa. Um que só o template theirs tem vai logo depois
+// do que vem antes dele no template.
+func inProjectOrder(runs []manifest.Run, ours, theirs manifest.Manifest) []manifest.Run {
+	typed := func(m manifest.Manifest) []string {
+		var keys []string
+		for _, run := range m.Commands {
+			if run.Line != "" {
+				keys = append(keys, run.Key())
+			}
+		}
+		return keys
+	}
+	type position struct{ at, after int }
+	positions := map[string]position{}
+	own := typed(ours)
+	anchor, next := -1, 1
+	for _, key := range typed(theirs) {
+		if at := slices.Index(own, key); at >= 0 {
+			anchor = at
+			continue
+		}
+		positions[key] = position{anchor, next}
+		next++
+	}
+	for at, key := range own {
+		positions[key] = position{at, 0}
+	}
+	return slices.SortedStableFunc(slices.Values(runs), func(a, b manifest.Run) int {
+		x, y := positions[a.Key()], positions[b.Key()]
+		if x.at != y.at {
+			return x.at - y.at
+		}
+		return x.after - y.after
+	})
+}
+
+// renamePaths troca, nos registros dos comandos e no layout de m, os caminhos
+// que o update renomeou: o que o projeto inseriu num arquivo que mudou de nome
+// continua sendo dele, e o remove o acha.
+func renamePaths(m *manifest.Manifest, renamed map[string]string) {
+	if len(renamed) == 0 {
+		return
+	}
+	rename := func(rel string) string {
+		if to, ok := renamed[rel]; ok {
+			return to
+		}
+		return rel
+	}
+	list := func(items []string) []string {
+		items = slices.Clone(items)
+		for index := range items {
+			items[index] = rename(items[index])
+		}
+		return items
+	}
+	for index := range m.Commands {
+		run := &m.Commands[index]
+		run.Files, run.Kept, run.Merged = list(run.Files), list(run.Kept), list(run.Merged)
+		run.Shared, run.Inserts, run.Merges = slices.Clone(run.Shared), slices.Clone(run.Inserts), slices.Clone(run.Merges)
+		for index := range run.Shared {
+			run.Shared[index].Path = rename(run.Shared[index].Path)
+		}
+		for index := range run.Inserts {
+			run.Inserts[index].Path = rename(run.Inserts[index].Path)
+		}
+		for index := range run.Merges {
+			run.Merges[index].Path = rename(run.Merges[index].Path)
+		}
+	}
+	layout := maps.Clone(m.Layout)
+	for key, value := range layout {
+		layout[key] = rename(value)
+	}
+	m.Layout = layout
 }
 
 // sameRun diz se os dois são o mesmo comando com os mesmos argumentos, mesmo que

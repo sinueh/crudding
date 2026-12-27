@@ -218,16 +218,8 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	renames := renumberMigrations(root, &changes)
 	merged, warnings := mergeManifest(baseManifest, m, theirsManifest)
 	merged.Template = &next
-	for index := range merged.Commands {
-		run := &merged.Commands[index]
-		for _, list := range [][]string{run.Files, run.Kept} {
-			for position, rel := range list {
-				if to, ok := renames[rel]; ok {
-					list[position] = to
-				}
-			}
-		}
-	}
+	renamePaths(&merged, changes.renamed)
+	renamePaths(&merged, renames)
 	encoded, err := manifest.Encode(merged)
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -311,6 +303,7 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	if !current.Equal(saved.After) {
 		merged, warnings := mergeManifest(baseManifest, m, theirsManifest)
 		merged.Template = saved.From
+		renamePaths(&merged, changes.renamed)
 		if restored, err = manifest.Encode(merged); err != nil {
 			return ProjectUpdate{}, err
 		}
