@@ -1,0 +1,14 @@
+{{- $ts := eq .Project.Runtime "ts" -}}
+{{- if $ts -}}
+import type { {{.name.Pascal}} } from "{{importPath .Layout.presenter .Layout.model}}";
+
+{{end -}}
+// O que a API mostra de {{.name}}.
+export function present{{.name.Pascal}}(item{{if $ts}}: {{.name.Pascal}}{{end}}) {
+  return {
+    id: item.id,
+{{- range .fields.List}}
+    {{.Column}}: item.{{.Name}},
+{{- end}}
+  };
+}

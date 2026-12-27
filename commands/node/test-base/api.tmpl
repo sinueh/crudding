@@ -1,0 +1,46 @@
+{{- $ts := eq .Project.Runtime "ts" -}}
+{{- $here := printf "%s/api" .Layout.tests -}}
+import assert from "node:assert/strict";
+import { after } from "node:test";
+// Estes preparam o ambiente: vêm antes de qualquer import da aplicação.
+import "./setup.js";
+// crudding:test-database
+import { routes } from "{{importPath $here .Layout.routes}}";
+import { startServer } from "{{importPath $here .Layout.server}}";
+
+// A API inteira, com os dados só deste arquivo de teste.
+const server = await startServer(routes, 0);
+after(() => server.close());
+{{if $ts}}
+export interface RequestOptions {
+  token?: string; // sem ele, vai sem login
+  body?: unknown;
+}
+{{end}}
+// Devolve o status e o corpo da resposta.
+{{- if $ts}}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function request(method: string, path: string, { token, body }: RequestOptions = {}): Promise<{ status: number; body: any }> {
+{{- else}}
+export async function request(method, path, { token, body } = {}) {
+{{- end}}
+  const headers{{if $ts}}: Record<string, string>{{end}} = { "content-type": "application/json" };
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  }
+  const response = await fetch(`http://localhost:${server.port}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
+}
+
+// O request que falha o teste se o status não for o esperado; devolve só o corpo.
+{{- if $ts}}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function expect(status: number, method: string, path: string, options?: RequestOptions): Promise<any> {
+{{- else}}
+export async function expect(status, method, path, options) {
+{{- end}}
+  const response = await request(method, path, options);
+  assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(response.body)}`);
+  return response.body;
+}

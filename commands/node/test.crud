@@ -1,0 +1,18 @@
+{
+  "summary": "testes das rotas de um model (com banco, num espaço separado dos dados de desenvolvimento)",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "protected", "type": "flag", "inherit": "handler" },
+    { "name": "roles", "type": "list", "inherit": "handler" },
+    { "name": "read", "inherit": "handler" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["handler {{.name}}", "test-base", "{{if include \"protected\" .}}test-auth{{end}}"],
+  "use": [
+    { "command": "test-base" },
+    { "when": "{{.fields.Dialect}}", "command": "test-db" },
+    { "when": "{{include \"protected\" .}}", "command": "test-auth" }
+  ],
+  "files": [{ "from": "crud.tmpl", "to": "{{.Layout.test}}" }],
+  "next": ["npm test"]
+}

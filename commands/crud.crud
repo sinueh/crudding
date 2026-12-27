@@ -1,6 +1,6 @@
 {
   "summary": "CRUD completo: model, migration (com banco SQL), repository, service, handler e test",
-  "languages": ["go", "python"],
+  "languages": ["go", "node", "python"],
   "args": [
     { "name": "name", "type": "name", "help": "nome do model em snake_case" },
     { "name": "fields", "type": "fields", "inherit": "model", "required": true, "help": "campos do model" },

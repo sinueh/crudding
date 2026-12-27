@@ -4,6 +4,7 @@ import (
 	"go/format"
 	"maps"
 	"path"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -25,15 +26,6 @@ func TestBuiltinCommandsRoundTrip(t *testing.T) {
 			t.Parallel()
 			root := newProject(t, config, "")
 			before := readTree(t, root)
-			if config.Language == "node" { // só base e db; o merge do package.json não é desfeito
-				mustAdd(t, root, "db postgres")
-				delete(before, "package.json")
-				mustRemove(t, root, "db")
-				after := readTree(t, root)
-				delete(after, "package.json")
-				assertSameTree(t, before, after)
-				return
-			}
 			for _, database := range []string{"", "postgres", "mysql", "mongo"} {
 				if database != "" {
 					mustAdd(t, root, "db "+database)
@@ -66,9 +58,6 @@ func TestBuiltinCommandsRoundTrip(t *testing.T) {
 // As peças rodadas uma a uma dão o mesmo projeto que o crud, que só as compõe.
 func TestPiecesEqualCrud(t *testing.T) {
 	for _, config := range command.Combinations() {
-		if config.Language == "node" {
-			continue
-		}
 		t.Run(stackName(config), func(t *testing.T) {
 			t.Parallel()
 			const fields = " name:str price:decimal"
@@ -93,6 +82,38 @@ func TestModelsWithFewFields(t *testing.T) {
 	root = newProject(t, command.Config{Language: "python", Framework: "flask", Architecture: "layered"}, "auth -- model cart buyer:owner")
 	if model := readFile(t, root, "src/app/models/cart.py"); strings.Count(model, "BaseModel):\n    pass\n") != 2 {
 		t.Errorf("cart.py:\n%s", model)
+	}
+	root = newProject(t, command.Config{Language: "node", Runtime: "ts", Framework: "raw", Architecture: "layered"}, "auth -- model cart buyer:owner")
+	if model := readFile(t, root, "src/models/cart.ts"); strings.Count(model, "z.object({});") != 2 {
+		t.Errorf("cart.ts:\n%s", model)
+	}
+}
+
+// Os imports relativos do Node apontam para arquivos que existem, em qualquer
+// arquitetura, e só o TS tem anotações de tipo.
+func TestNodeImports(t *testing.T) {
+	imports := regexp.MustCompile(`(?:from|import|import\()\s*"(\.[^"]+)\.js"`)
+	for _, config := range command.Combinations() {
+		if config.Language != "node" || config.Framework != "raw" {
+			continue
+		}
+		t.Run(stackName(config), func(t *testing.T) {
+			t.Parallel()
+			root := newProject(t, config, "db mysql -- auth --refresh -- crud category name:str -- crud cart_item category:ref buyer:owner")
+			for name, content := range readTree(t, root) {
+				if path.Ext(name) != "."+config.Runtime {
+					continue
+				}
+				for _, match := range imports.FindAllStringSubmatch(content, -1) {
+					if target := path.Join(path.Dir(name), match[1]) + "." + config.Runtime; !exists(root, target) {
+						t.Errorf("%s importa %s, que não existe", name, target)
+					}
+				}
+				if config.Runtime == "js" && (strings.Contains(content, ": string") && !strings.Contains(content, "@typedef") || strings.Contains(content, "import type")) {
+					t.Errorf("%s tem tipos do TS:\n%s", name, content)
+				}
+			}
+		})
 	}
 }
 
@@ -131,6 +152,9 @@ func TestBuiltinDependencies(t *testing.T) {
 	failAdd(t, root, "crud class name:str", "palavra reservada")
 	failAdd(t, root, "crud decimal name:str", "quebraria o código gerado")
 	failAdd(t, root, "base", "já foi executado")
+	node := newProject(t, command.Config{Language: "node", Runtime: "js", Framework: "express", Architecture: "flat"}, "")
+	failAdd(t, node, "crud date name:str", "quebraria o código gerado")
+	failAdd(t, node, "crud note text:str --protected", "crudding add auth")
 	mustAdd(t, root, "crud category name:str -- crud product name:str category:ref")
 	failAdd(t, root, "crud product name:str", "crud product já foi executado")
 	for line, want := range map[string]string{"crud category": "remove crud product", "model product": "remove crud product", "db": "crudding remove crud category"} {

@@ -1,0 +1,13 @@
+{
+  "summary": "acesso a dados de um model: SQL com postgres/mysql, memória sem banco",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["model {{.name}}", "{{with .fields.Dialect}}db {{.}}{{end}}"],
+  "files": [
+    { "from": "repository.tmpl", "to": "{{.Layout.repository}}" },
+    { "when": "{{.Layout.Has \"repository_port\"}}", "from": "port.tmpl", "to": "{{if .Layout.Has \"repository_port\"}}{{.Layout.repository_port}}{{end}}" }
+  ],
+  "outline": ["{{.Layout.repository}}"]
+}

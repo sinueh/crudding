@@ -50,6 +50,17 @@ func TestCLIProjectLifecycle(t *testing.T) {
 	if got := strings.Join(python.Outline["src/app/auth/middlewares.py"], "\n"); !strings.Contains(got, "def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security_scheme)) -> dict") {
 		t.Errorf("outline do auth = %q", got)
 	}
+	node := runJSON(t, "new", "n:no", "lang:node", "r:ts", "f:express", "a:layered", "--", "auth", "--", "crud", "category", "name:str", "note:text?", "buyer:owner")
+	for file, want := range map[string]string{
+		"src/auth/middleware.ts":           "async function authenticate(request: HttpRequest, roles: string[] = []): Promise<RequestUser>",
+		"src/models/category.ts":           "interface Category { id: number; name: string; note: string | null; buyer_id: string }",
+		"src/services/category-service.ts": "class CategoryService { constructor(repository: CategoryRepository); list(owner: string): Promise<Category[]>; get(owner: string, id: number): Promise<Category | null>; create(owner: string, data: CategoryCreate): Promise<Category>; update(owner: string, id: number, changes: CategoryPatch): Promise<Category | null>; delete(owner: string, id: number): Promise<boolean> }",
+		"tests/login.ts":                   "async function login(role = \"user\"): Promise<string>",
+	} {
+		if got := node.Outline[file]; !slices.Contains(got, want) {
+			t.Errorf("outline de %s = %q", file, got)
+		}
+	}
 	if got := python.Outline["src/app/models/category.py"]; !slices.Contains(got, "class Category: name: str; id: int | None") {
 		t.Errorf("outline do model em Python = %q", got)
 	}

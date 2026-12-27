@@ -1,0 +1,6 @@
+import { {{.name.Camel}}Routes } from "{{importPath .Layout.routes .Layout.handler}}";
+import { {{template "repository-class" .}} } from "{{importPath .Layout.routes .Layout.repository}}";
+import { {{template "service-class" .}} } from "{{importPath .Layout.routes .Layout.service}}";
+{{- if include "protected" .}}
+import { protect } from "{{importPath .Layout.routes (printf "%s/middleware" .Layout.auth)}}";
+{{- end}}

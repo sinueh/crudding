@@ -1,0 +1,20 @@
+{
+  "summary": "regras de negócio de um model, sobre o repository (casos de uso no clean_arch)",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["repository {{.name}}"],
+  "files": [
+    { "when": "{{not (.Layout.Has \"use_cases\")}}", "from": "service.tmpl", "to": "{{.Layout.service}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "controller.tmpl", "to": "{{.Layout.service}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "presenter.tmpl", "to": "{{if .Layout.Has \"presenter\"}}{{.Layout.presenter}}{{end}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "create.tmpl", "to": "{{template \"use-case\" (dict \"root\" . \"action\" \"create\")}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "get.tmpl", "to": "{{template \"use-case\" (dict \"root\" . \"action\" \"get\")}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "list.tmpl", "to": "{{template \"use-case\" (dict \"root\" . \"action\" \"list\")}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "update.tmpl", "to": "{{template \"use-case\" (dict \"root\" . \"action\" \"update\")}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "delete.tmpl", "to": "{{template \"use-case\" (dict \"root\" . \"action\" \"delete\")}}" }
+  ],
+  "edit": [{ "path": "{{if .Layout.Has \"use_cases\"}}{{template \"use-case\" (dict \"root\" . \"action\" \"create\")}}{{else}}{{.Layout.service}}{{end}}", "reason": "regras de negócio de {{.name}}" }],
+  "outline": ["{{.Layout.service}}"]
+}

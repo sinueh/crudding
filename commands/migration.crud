@@ -1,6 +1,6 @@
 {
   "summary": "migração SQL que cria a tabela de um model",
-  "languages": ["go", "python"],
+  "languages": ["go", "node", "python"],
   "args": [
     { "name": "name", "type": "name", "help": "tabela" },
     { "name": "fields", "type": "fields", "inherit": "model", "refs": "migration", "required": true, "help": "colunas" }
