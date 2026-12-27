@@ -130,6 +130,9 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 			crlf = isCRLF(after.content())
 		}
 		ours, before, after = withLF(ours), withLF(before), withLF(after)
+		if ours == nil && before == nil && slices.Contains(dropped, rel) {
+			continue // o template o criou para um comando que o projeto removeu
+		}
 		merged := after
 		switch {
 		case ours.equal(before):

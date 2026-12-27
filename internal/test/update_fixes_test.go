@@ -130,3 +130,32 @@ func TestUpdateRenameCarriesRecords(t *testing.T) {
 		t.Errorf("settings.py depois do remove = %q", got)
 	}
 }
+
+// Um arquivo que a versão nova da receita cria para um comando que o projeto
+// removeu não volta; o do comando do projeto é criado.
+func TestUpdateRemovedCommandStaysRemoved(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	release(t, repo, commit, "v5", map[string]string{
+		"project.crud":                   `{"version": 3, "name": "base-api", "language": "", "layout": {"a": "a", "b": "b"}, "ignore": ["*.log"], "commands": ["ola", "extra", "item item_exemplo"]}`,
+		".crudding/lock.json":            `{"extra": ["novo/base-api.txt"], "item item_exemplo": ["src/item_exemplo.py"], "ola": ["ola.txt"]}`,
+		".crudding/commands/item.crud":   `{"summary": "item", "args": [{"name": "name", "type": "name"}], "files": [{"from": "a.tmpl", "to": "src/{{.name}}.py"}]}`,
+		".crudding/commands/item/a.tmpl": "{{.name}}\n",
+		"src/item_exemplo.py":            "item_exemplo\n",
+	})
+	runUpdate(t, "v5")
+	runOK(t, "add", "item", "pedido")
+	runOK(t, "remove", "item", "item_exemplo")
+	release(t, repo, commit, "v6", map[string]string{
+		".crudding/lock.json":            `{"extra": ["novo/base-api.txt"], "item item_exemplo": ["src/item_exemplo.py", "tests/test_item_exemplo.py"], "ola": ["ola.txt"]}`,
+		".crudding/commands/item.crud":   `{"summary": "item", "args": [{"name": "name", "type": "name"}], "files": [{"from": "a.tmpl", "to": "src/{{.name}}.py"}, {"from": "t.tmpl", "to": "tests/test_{{.name}}.py"}]}`,
+		".crudding/commands/item/t.tmpl": "test {{.name}}\n",
+		"tests/test_item_exemplo.py":     "test item_exemplo\n",
+	})
+	got := runUpdate(t, "v6")
+	if slices.Contains(got.Created, "tests/test_item_exemplo.py") || exists(root, "tests/test_item_exemplo.py") || exists(root, "src/item_exemplo.py") {
+		t.Errorf("o comando removido voltou: %+v", got)
+	}
+	if got := readFile(t, root, "tests/test_pedido.py"); got != "test pedido\n" {
+		t.Errorf("tests/test_pedido.py = %q", got)
+	}
+}
