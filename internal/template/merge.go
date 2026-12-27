@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
 )
 
@@ -77,6 +78,14 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 	warn := func(format string, args ...any) {
 		result.warnings = append(result.warnings, fmt.Sprintf(format, args...))
 	}
+	renamed, err := renames(root, base, theirs, dropped)
+	if err != nil {
+		return merge{}, err
+	}
+	from := map[string]string{} // o caminho novo -> o antigo
+	for old, rel := range renamed {
+		from[rel] = old
+	}
 	paths := slices.AppendSeq(slices.Collect(maps.Keys(base)), maps.Keys(theirs))
 	slices.Sort(paths)
 	for _, rel := range slices.Compact(paths) {
@@ -84,14 +93,26 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 		if before.equal(after) {
 			continue
 		}
-		ours, err := readFile(root, rel)
+		original, err := readFile(root, rel)
 		if err != nil {
 			return merge{}, err
+		}
+		ours := original
+		if to, ok := renamed[rel]; ok { // vai, com as mudanças do projeto, para o novo
+			warn("%s: o template o renomeou para %s; o que o projeto mudou nele foi junto", rel, to)
+			result.changes = append(result.changes, change{rel, original, nil})
+			continue
+		}
+		if old, ok := from[rel]; ok {
+			before = base[old]
+			if ours, err = readFile(root, old); err != nil {
+				return merge{}, err
+			}
 		}
 		// O projeto com \r\n e o template sem (Windows, core.autocrlf): o fim das
 		// linhas não é uma mudança do projeto. O merge é feito com \n, e o
 		// resultado volta a ter \r\n.
-		original, crlf := ours, ours != nil && isCRLF(ours.Content) && !isCRLF(before.content()) && !isCRLF(after.content())
+		crlf := ours != nil && isCRLF(ours.Content) && !isCRLF(before.content()) && !isCRLF(after.content())
 		if crlf {
 			ours = &file{bytes.ReplaceAll(ours.Content, []byte("\r\n"), []byte("\n")), ours.Exec}
 		}
@@ -99,14 +120,20 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 		switch {
 		case ours.equal(before):
 		case ours.equal(after):
-			continue
+			if ours.equal(original) {
+				continue
+			}
 		case ours == nil:
 			if after != nil && !slices.Contains(dropped, rel) {
 				warn("%s: mudou no template, mas foi apagado do projeto; continua apagado", rel)
 			}
 			continue
 		case after == nil:
-			warn("%s: saiu do template, mas foi alterado no projeto; não foi apagado", rel)
+			if added := addedLines(before, ours); added != "" {
+				warn("%s: saiu do template, mas foi alterado no projeto; não foi apagado. O projeto acrescentou nele: %s; se o template passou isso para outro arquivo, leve para lá", rel, added)
+			} else {
+				warn("%s: saiu do template, mas foi alterado no projeto; não foi apagado", rel)
+			}
 			continue
 		default:
 			created := before == nil
@@ -126,6 +153,7 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 				warn("%s: mudou no projeto e no template; ficou o do projeto. Gere-o de novo: %s", rel, lockfiles[path.Base(rel)])
 			case isBinary(ours.Content) || isBinary(before.Content) || isBinary(after.Content):
 				result.conflicts = append(result.conflicts, Conflict{Path: rel, Binary: true})
+			case path.Ext(rel) == ".json" && mergeJSON(rel, before, ours, merged, &result):
 			default:
 				text, err := mergeText(before.Content, ours.Content, after.Content, created)
 				if err != nil {
@@ -150,6 +178,116 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 		result.changes = append(result.changes, change{rel, original, merged})
 	}
 	return result, nil
+}
+
+// renames são os arquivos que o template renomeou e o projeto mudou: o que saiu
+// de base e se parece (ver similarity) com um que entrou em theirs e o projeto
+// não tem. Vão do caminho antigo para o novo.
+func renames(root *os.Root, base, theirs tree, dropped []string) (map[string]string, error) {
+	var gone, added []string
+	for rel, before := range base {
+		if theirs[rel] == nil && !slices.Contains(dropped, rel) && !isBinary(before.Content) {
+			gone = append(gone, rel)
+		}
+	}
+	for rel, after := range theirs {
+		if base[rel] == nil && !isBinary(after.Content) {
+			added = append(added, rel)
+		}
+	}
+	slices.Sort(gone)
+	slices.Sort(added)
+	renamed := map[string]string{}
+	taken := map[string]bool{}
+	for _, old := range gone {
+		ours, err := readFile(root, old)
+		if err != nil {
+			return nil, err
+		}
+		if ours == nil || ours.equal(base[old]) { // sem mudanças, apagar e criar dá no mesmo
+			continue
+		}
+		best, score := "", 0.5
+		for _, rel := range added {
+			if taken[rel] {
+				continue
+			}
+			if current := similarity(base[old].Content, theirs[rel].Content); current > score {
+				exists, err := readFile(root, rel)
+				if err != nil {
+					return nil, err
+				}
+				if exists == nil {
+					best, score = rel, current
+				}
+			}
+		}
+		if best != "" {
+			renamed[old], taken[best] = best, true
+		}
+	}
+	return renamed, nil
+}
+
+// similarity é a fração das linhas que a e b têm em comum, de 0 a 1.
+func similarity(a, b []byte) float64 {
+	count := map[string]int{}
+	left, right := lines(string(a)), lines(string(b))
+	for _, line := range left {
+		count[line]++
+	}
+	common := 0
+	for _, line := range right {
+		if count[line] > 0 {
+			count[line]--
+			common++
+		}
+	}
+	if len(left)+len(right) == 0 {
+		return 0
+	}
+	return 2 * float64(common) / float64(len(left)+len(right))
+}
+
+// addedLines são as linhas que ours acrescentou a before, para um aviso; vazio
+// se não acrescentou nenhuma.
+func addedLines(before, ours *file) string {
+	const shown = 3
+	base, current := lines(string(before.content())), lines(string(ours.Content))
+	if isBinary(ours.Content) || isBinary(before.content()) || len(base)*len(current) > maxDiff {
+		return ""
+	}
+	var added []string
+	for _, op := range diffLinesBy(base, current, func(a, b string) bool { return a == b }) {
+		if line := strings.TrimSpace(op.line); op.kind == '+' && line != "" {
+			added = append(added, line)
+		}
+	}
+	if len(added) > shown {
+		return fmt.Sprintf("%s e mais %d", strings.Join(added[:shown], "; "), len(added)-shown)
+	}
+	return strings.Join(added, "; ")
+}
+
+// mergeJSON junta um JSON chave por chave, em merged (ver command.MergeJSON).
+// Diz se conseguiu: um dos lados pode não ser um objeto JSON (ex.: comentários),
+// e aí o merge é o de texto.
+func mergeJSON(rel string, before, ours, merged *file, result *merge) bool {
+	content, conflicts, err := command.MergeJSON(before.Content, ours.Content, merged.Content)
+	if err != nil {
+		return false
+	}
+	merged.Content = content
+	side := func(key, value string) string {
+		if value == "" {
+			return key + ": (saiu)\n"
+		}
+		return key + ": " + value + "\n"
+	}
+	for _, conflict := range conflicts {
+		result.conflicts = append(result.conflicts, Conflict{Path: rel, Project: side(conflict.Path, conflict.Ours), Template: side(conflict.Path, conflict.Theirs)})
+	}
+	return true
 }
 
 // readFile lê um arquivo do projeto; nil se ele não existe. Links para fora do
@@ -232,10 +370,9 @@ func mergeText(base, ours, theirs []byte, created bool) (textMerge, error) {
 		}
 		return out, false, nil
 	}
-	out, conflict, err := run("--zdiff3")
-	if err != nil { // git anterior ao 2.35
-		out, conflict, err = run("--diff3")
-	}
+	// diff3, não zdiff3: o zdiff3 tira do trecho as linhas que os dois lados
+	// mudaram igual, e o hunk.force deixaria de ver o que ours acrescentou nelas.
+	out, conflict, err := run("--diff3")
 	if err != nil || !conflict {
 		return textMerge{merged: out}, err
 	}
@@ -316,7 +453,8 @@ const (
 //
 //   - Se um lado manteve o trecho original inteiro e só acrescentou linhas antes
 //     ou depois dele (ex.: um pacote novo ao lado de um que mudou de versão), ficam
-//     as duas mudanças.
+//     as duas mudanças. Idem se um lado fez a mesma mudança que o outro e também
+//     acrescentou linhas.
 //   - Se os dois só acrescentaram linhas no mesmo ponto, ficam as dos dois, as de
 //     theirs primeiro. Antes de um marker do crudding são as linhas de comandos
 //     diferentes (rotas, imports); fora de um, é joined.
@@ -331,6 +469,13 @@ func (h hunk) resolve(next string) (string, outcome) {
 	case h.base == "":
 		return h.theirs + h.ours, joined
 	}
+	// Um lado fez a mesma mudança do outro e acrescentou linhas antes ou depois.
+	for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
+		if longer, shorter := sides[0], sides[1]; shorter != "" && strings.HasSuffix(shorter, "\n") &&
+			(strings.HasPrefix(longer, shorter) || strings.HasSuffix(longer, shorter) && strings.HasSuffix(strings.TrimSuffix(longer, shorter), "\n")) {
+			return longer, resolved
+		}
+	}
 	if strings.HasSuffix(h.base, "\n") {
 		for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
 			added, other := sides[0], sides[1]
@@ -342,7 +487,41 @@ func (h hunk) resolve(next string) (string, outcome) {
 			}
 		}
 	}
+	if text, ok := h.interleave(); ok {
+		return text, resolved
+	}
 	return h.force(), conflicted
+}
+
+// interleave junta um trecho em que um lado só inseriu linhas e o outro trocou
+// as originais uma por uma (ex.: o projeto pôs um pacote entre dois que o
+// template subiu de versão): cada linha inserida vai para o mesmo lugar no
+// trecho trocado.
+func (h hunk) interleave() (string, bool) {
+	base := lines(h.base)
+	for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
+		inserted, replaced := lines(sides[0]), lines(sides[1])
+		if len(replaced) != len(base) || len(base)*len(inserted) > maxDiff {
+			continue
+		}
+		var result []string
+		position, ok := 0, true
+		for _, op := range diffLinesBy(base, inserted, func(a, b string) bool { return a == b }) {
+			switch op.kind {
+			case '-':
+				ok = false
+			case ' ':
+				result = append(result, replaced[position])
+				position++
+			default:
+				result = append(result, op.line)
+			}
+		}
+		if ok {
+			return strings.Join(result, ""), true
+		}
+	}
+	return "", false
 }
 
 // maxDiff limita o tamanho dos trechos que o force compara linha a linha.
@@ -351,13 +530,18 @@ const maxDiff = 1 << 22
 // force é o trecho de theirs mais as linhas que ours acrescentou sem trocar
 // nenhuma do original. Numa troca de n linhas por mais de n, as que sobram contam
 // como acrescentadas. Cada uma vai para junto da linha original vizinha, se theirs
-// a tem; senão, para o começo ou o fim.
+// a tem; senão, para o começo ou o fim. Uma linha que só ganhou ou perdeu a
+// vírgula do fim (o item que deixou de ser o último de uma lista) não conta como
+// trocada.
 func (h hunk) force() string {
 	base, ours := lines(h.base), lines(h.ours)
 	if len(base)*len(ours) > maxDiff {
 		return h.theirs
 	}
 	result := lines(h.theirs)
+	index := func(list []string, line string) int {
+		return slices.IndexFunc(list, func(item string) bool { return sameLine(item, line) })
+	}
 	ops := diffLines(base, ours)
 	var previous string // a última linha original mantida por ours
 	for start := 0; start < len(ops); {
@@ -376,22 +560,35 @@ func (h hunk) force() string {
 			}
 		}
 		if extra := added[min(removed, len(added)):]; len(extra) > 0 {
+			at := 0
 			switch {
-			case end < len(ops) && slices.Contains(result, ops[end].line):
-				at := slices.Index(result, ops[end].line)
-				result = slices.Insert(result, at, extra...)
-			case previous != "" && slices.Contains(result, previous):
-				at := slices.Index(result, previous)
-				result = slices.Insert(result, at+1, extra...)
+			case end < len(ops) && index(result, ops[end].line) >= 0:
+				at = index(result, ops[end].line)
+			case previous != "" && index(result, previous) >= 0:
+				at = index(result, previous) + 1
 			case end == len(ops):
-				result = append(result, extra...)
-			default:
-				result = slices.Insert(result, 0, extra...)
+				at = len(result)
 			}
+			result = slices.Insert(result, at, slices.Clone(extra)...)
+			commaBefore(result, at+len(extra)-1)
 		}
 		start = end
 	}
 	return strings.Join(result, "")
+}
+
+// commaBefore põe a vírgula do fim em lines[at] se ela ficou no meio de uma lista
+// separada por vírgulas: a linha anterior tem, e a seguinte é outro item.
+func commaBefore(lines []string, at int) {
+	if at < 1 || at+1 >= len(lines) {
+		return
+	}
+	before, line, next := strings.TrimSpace(lines[at-1]), strings.TrimSpace(lines[at]), strings.TrimSpace(lines[at+1])
+	if !strings.HasSuffix(before, ",") || line == "" || strings.HasSuffix(line, ",") || next == "" || strings.ContainsRune("]})", rune(next[0])) {
+		return
+	}
+	content := strings.TrimRight(lines[at], " \t\r\n")
+	lines[at] = content + "," + lines[at][len(content):]
 }
 
 // lines separa text em linhas, cada uma com o \n.
@@ -399,13 +596,23 @@ func lines(text string) []string {
 	return slices.Collect(strings.Lines(text))
 }
 
+// sameLine diz se a e b são a mesma linha, sem contar a vírgula do fim.
+func sameLine(a, b string) bool {
+	trim := func(line string) string { return strings.TrimSuffix(strings.TrimRight(line, " \t\r\n"), ",") }
+	return a == b || trim(a) == trim(b)
+}
+
 type diffOp struct {
 	kind byte // ' ' mantida, '-' saiu, '+' entrou
 	line string
 }
 
-// diffLines são as operações que levam a até b, pela maior subsequência comum.
-func diffLines(a, b []string) []diffOp {
+// diffLines são as operações que levam a até b, pela maior subsequência comum,
+// sem contar a vírgula do fim (ver sameLine).
+func diffLines(a, b []string) []diffOp { return diffLinesBy(a, b, sameLine) }
+
+// diffLinesBy é o diffLines com outra comparação de linhas.
+func diffLinesBy(a, b []string, same func(a, b string) bool) []diffOp {
 	// common[i][j] é o tamanho da maior subsequência comum de a[i:] e b[j:].
 	common := make([][]int, len(a)+1)
 	for i := range common {
@@ -413,7 +620,7 @@ func diffLines(a, b []string) []diffOp {
 	}
 	for i := len(a) - 1; i >= 0; i-- {
 		for j := len(b) - 1; j >= 0; j-- {
-			if a[i] == b[j] {
+			if same(a[i], b[j]) {
 				common[i][j] = common[i+1][j+1] + 1
 			} else {
 				common[i][j] = max(common[i+1][j], common[i][j+1])
@@ -424,7 +631,7 @@ func diffLines(a, b []string) []diffOp {
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {
 		switch {
-		case i < len(a) && j < len(b) && a[i] == b[j]:
+		case i < len(a) && j < len(b) && same(a[i], b[j]):
 			ops = append(ops, diffOp{' ', a[i]})
 			i, j = i+1, j+1
 		case j < len(b) && (i == len(a) || common[i][j+1] >= common[i+1][j]):

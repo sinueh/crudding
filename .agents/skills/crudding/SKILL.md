@@ -177,6 +177,6 @@ crudding update [<versão>] --force --json    # nas linhas mudadas dos dois lado
 crudding update rollback                     # desfaz o último update
 ```
 
-Se o `--dry-run` trouxer `conflicts`, o projeto perde, com `--force`, as linhas que ele mudou nesses trechos (as que só acrescentou ficam): mostre-os ao usuário antes de usar e refaça depois o que ainda for preciso. Depois de um update, leia `warnings` e rode os testes. Detalhes: [references/templates.md](references/templates.md).
+Se o `--dry-run` trouxer `conflicts`, o projeto perde, com `--force`, as linhas que ele mudou nesses trechos (as que só acrescentou ficam): mostre-os ao usuário antes de usar e refaça depois o que ainda for preciso. Depois de um update, leia `warnings` (arquivos que saíram do template com o que o projeto acrescentou neles, comandos que não rodam na versão nova) e rode os testes. Detalhes: [references/templates.md](references/templates.md).
 
 Exportar, importar, baixar do git e projetos de versões antigas (`add endpoint`, `template_endpoint`): [references/templates.md](references/templates.md).

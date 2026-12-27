@@ -264,3 +264,136 @@ func withoutJSON(values, other map[string]any) map[string]any {
 	}
 	return rest
 }
+
+// JSONConflict é uma chave que os dois lados de um MergeJSON mudaram de jeitos
+// diferentes. Ours e Theirs são o valor em cada lado; vazio se a chave saiu.
+type JSONConflict struct {
+	Path         string // as chaves, separadas por ponto
+	Ours, Theirs string
+}
+
+// MergeJSON leva a ours o que mudou de base para theirs, os três objetos JSON,
+// chave por chave: o que só um lado mudou fica, inclusive chaves novas dos dois
+// lados (ex.: dependências), e objetos mudados nos dois são juntados por dentro.
+// Uma chave que os dois mudaram de jeitos diferentes é um conflito, em que fica o
+// valor de theirs. O formato de ours é mantido; sem mudanças, volta ours igual.
+// base vazio é um arquivo criado dos dois lados. Um erro diz que algum dos três
+// não é um objeto JSON (ex.: tem comentários).
+func MergeJSON(base, ours, theirs []byte) (merged []byte, conflicts []JSONConflict, err error) {
+	baseObject := jsonObject{}
+	if len(bytes.TrimSpace(base)) > 0 {
+		if baseObject, err = parseObject(bytes.TrimSpace(base)); err != nil {
+			return nil, nil, err
+		}
+	}
+	theirsObject, err := parseObject(bytes.TrimSpace(theirs))
+	if err != nil {
+		return nil, nil, err
+	}
+	changed := false
+	merged, err = editJSON(ours, func(object *jsonObject, indent string) {
+		changed, conflicts = object.merge3(baseObject, theirsObject, indent, 0, "")
+	})
+	if err != nil || !changed {
+		return ours, conflicts, err
+	}
+	return merged, conflicts, nil
+}
+
+// merge3 é o MergeJSON de um objeto, que está a depth níveis da raiz. Diz se o
+// objeto mudou.
+func (o *jsonObject) merge3(base, theirs jsonObject, indent string, depth int, prefix string) (changed bool, conflicts []JSONConflict) {
+	value := func(object jsonObject, key string) json.RawMessage {
+		if index := object.find(key); index >= 0 {
+			return object.members[index].value
+		}
+		return nil
+	}
+	keys := slices.Collect(func(yield func(string) bool) {
+		for _, list := range [][]member{base.members, theirs.members} {
+			for _, item := range list {
+				if !yield(item.key) {
+					return
+				}
+			}
+		}
+	})
+	seen := map[string]bool{}
+	for _, key := range keys {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		before, mine, after := value(base, key), value(*o, key), value(theirs, key)
+		switch {
+		case equalRaw(before, after), equalRaw(mine, after):
+			continue
+		case equalRaw(before, mine):
+			changed = true
+			o.set(key, after, theirs)
+			continue
+		}
+		// Os dois mudaram: objetos são juntados por dentro.
+		mineObject, mineErr := parseObject(mine)
+		afterObject, afterErr := parseObject(after)
+		beforeObject, beforeErr := parseObject(before)
+		if before == nil {
+			beforeObject, beforeErr = jsonObject{}, nil
+		}
+		if mineErr == nil && afterErr == nil && beforeErr == nil {
+			below, inner := mineObject.merge3(beforeObject, afterObject, indent, depth+1, prefix+key+".")
+			conflicts = append(conflicts, inner...)
+			if below {
+				changed = true
+				o.set(key, mineObject.encode(indent, depth+1), theirs)
+			}
+			continue
+		}
+		conflicts = append(conflicts, JSONConflict{prefix + key, string(mine), string(after)})
+		changed = true
+		o.set(key, after, theirs)
+	}
+	return changed, conflicts
+}
+
+// set troca o valor de key; nil tira a chave. Uma chave nova vai para o lugar
+// dela, se as chaves estão em ordem alfabética, ou para depois da que a precede
+// em order.
+func (o *jsonObject) set(key string, value json.RawMessage, order jsonObject) {
+	index := o.find(key)
+	switch {
+	case value == nil && index >= 0:
+		o.members = slices.Delete(o.members, index, index+1)
+	case value == nil:
+	case index >= 0:
+		o.members[index].value = value
+	case len(o.members) > 1 && slices.IsSortedFunc(o.members, func(a, b member) int { return strings.Compare(a.key, b.key) }):
+		o.add(key, value)
+	default:
+		position := len(o.members)
+		if at := order.find(key); at >= 0 {
+			for previous := at - 1; previous >= 0; previous-- {
+				if found := o.find(order.members[previous].key); found >= 0 {
+					position = found + 1
+					break
+				}
+				if previous == 0 {
+					position = 0
+				}
+			}
+			if at == 0 {
+				position = 0
+			}
+		}
+		o.members = slices.Insert(o.members, position, member{key, value})
+	}
+}
+
+// equalRaw diz se a e b são o mesmo valor JSON (nil é a chave ausente).
+func equalRaw(a, b json.RawMessage) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	var left, right any
+	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && reflect.DeepEqual(left, right)
+}

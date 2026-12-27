@@ -38,12 +38,19 @@ projeto que segue uma branch vai para o topo dela.
 
 O que não veio do template continua como está:
   - linhas que você acrescentou ficam, mesmo ao lado de uma que o template mudou
-    (ex.: seus pacotes logo abaixo de um que subiu de versão) ou no mesmo ponto
-    em que o template acrescentou outras (ex.: rotas no mesmo marker);
-  - arquivos criados por você ou por comandos (crudding add) não são tocados;
+    (ex.: seus pacotes logo abaixo de um que subiu de versão), entre linhas que ele
+    trocou ou no mesmo ponto em que ele acrescentou outras (ex.: rotas no mesmo marker);
+  - arquivos .json (package.json) são juntados chave por chave;
+  - um arquivo que o template renomeou leva junto o que você mudou nele;
+  - arquivos que você criou não são tocados;
   - migrações novas do template ganham números depois das suas;
   - lockfiles (go.sum, package-lock.json...) mudados dos dois lados ficam como no
     projeto: gere-os de novo depois (go mod tidy, npm install).
+
+O código dos comandos que você executou (crudding add) acompanha a versão nova:
+eles são executados de novo nas duas versões, e só a diferença é aplicada, com o
+que você mudou neles. As migrações deles não mudam. Um comando que não roda na
+versão nova fica como está, com um aviso.
 
 Se você e o template mudaram a mesma linha, o update mostra os dois lados e para,
 com erro e sem gravar nada. Com --force, nessas linhas fica a do template; as que

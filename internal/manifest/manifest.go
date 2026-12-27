@@ -89,6 +89,9 @@ type Run struct {
 	// Lost é quando, além disso, o LockFile não tem o comando: não há como saber o
 	// que ele fez.
 	Lost bool `json:"-"`
+	// Replayed diz que o "crudding update" executou o comando de novo, numa versão
+	// do template, porque o projeto o executou por conta própria.
+	Replayed bool `json:"-"`
 
 	Command string `json:"command"`
 	// Name é o valor do argumento do tipo name (vazio se o comando não tem um).

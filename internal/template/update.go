@@ -206,11 +206,7 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 		return update, nil
 	}
 
-	baseTree, baseManifest, err := generate(repo, base.Commit, current.Name, m.Name)
-	if err != nil {
-		return ProjectUpdate{}, err
-	}
-	theirsTree, theirsManifest, err := generate(repo, target.Commit, current.Name, m.Name)
+	baseTree, baseManifest, theirsTree, theirsManifest, outdated, err := generateBoth(repo, base.Commit, target.Commit, current.Name, m)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
@@ -218,6 +214,7 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
+	changes.warnings = append(changes.warnings, outdated...)
 	renames := renumberMigrations(root, &changes)
 	merged, warnings := mergeManifest(baseManifest, m, theirsManifest)
 	merged.Template = &next
@@ -334,34 +331,94 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	return update, applyChanges(root, changes.changes, p)
 }
 
+// generateBoth gera o projeto nas versões base e theirs do template, cada uma
+// com os comandos que o projeto ours executou por conta própria (ver generate):
+// os que ele digitou e o template não tinha em base. Um comando que não roda
+// numa das versões fica de fora das duas, e o código dele, como está; outdated
+// avisa dos que deixaram de rodar na nova.
+func generateBoth(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, outdated []string, err error) {
+	skip := map[string]bool{}
+	for {
+		var baseFailed, theirsFailed map[string]error
+		var own map[string]bool
+		if baseTree, baseManifest, own, baseFailed, err = generate(repo, base, templateName, ours, nil, skip); err != nil {
+			return
+		}
+		if theirsTree, theirsManifest, _, theirsFailed, err = generate(repo, theirs, templateName, ours, own, skip); err != nil {
+			return
+		}
+		if len(baseFailed) == 0 && len(theirsFailed) == 0 {
+			return
+		}
+		for line, failure := range theirsFailed {
+			if _, ok := baseFailed[line]; !ok {
+				outdated = append(outdated, fmt.Sprintf("%s: não roda na versão nova do template (%v); o código dele ficou como estava", line, failure))
+			}
+			skip[line] = true
+		}
+		for line := range baseFailed {
+			skip[line] = true
+		}
+		slices.Sort(outdated)
+	}
+}
+
 // generate cria, numa pasta temporária, o projeto como ele nasceria de commit: o
-// mesmo caminho do Pull e do Use, com as duas trocas de nome.
-func generate(repo *remote.Repo, commit, templateName, projectName string) (tree, manifest.Manifest, error) {
+// mesmo caminho do Pull e do Use, com as duas trocas de nome. Depois executa
+// nele, na ordem, as linhas que o projeto ours digitou e o template não tem,
+// limitadas às de only (se não for nil) e menos as de skip: assim, o código que
+// elas geraram também vai para a versão nova. As migrações delas ficam de fora,
+// porque já podem ter sido aplicadas. Devolve as linhas tentadas e as que falharam.
+func generate(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, only, skip map[string]bool) (tree, manifest.Manifest, map[string]bool, map[string]error, error) {
+	files, m, tried, failed, err := generateAt(repo, commit, templateName, ours, only, skip)
+	if err != nil {
+		return nil, manifest.Manifest{}, nil, nil, fmt.Errorf("template no commit %.8s: %w", commit, err)
+	}
+	return files, m, tried, failed, nil
+}
+
+func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, only, skip map[string]bool) (tree, manifest.Manifest, map[string]bool, map[string]error, error) {
 	source, err := repo.Checkout(commit)
 	if err != nil {
-		return nil, manifest.Manifest{}, err
+		return nil, manifest.Manifest{}, nil, nil, err
 	}
 	tmp, err := os.MkdirTemp("", "crudding-update-*")
 	if err != nil {
-		return nil, manifest.Manifest{}, fmt.Errorf("criar pasta temporária: %w", err)
+		return nil, manifest.Manifest{}, nil, nil, fmt.Errorf("criar pasta temporária: %w", err)
 	}
 	defer os.RemoveAll(tmp)
 	saved, target := filepath.Join(tmp, "template"), filepath.Join(tmp, "projeto")
 	// Vêm do project.crud e entram nos caminhos.
-	for _, name := range []string{templateName, projectName} {
+	for _, name := range []string{templateName, ours.Name} {
 		if err := project.ValidateName(name); err != nil {
-			return nil, manifest.Manifest{}, fmt.Errorf("%s: name %q: %w", manifest.FileName, name, err)
+			return nil, manifest.Manifest{}, nil, nil, fmt.Errorf("%s: name %q: %w", manifest.FileName, name, err)
 		}
 	}
 	if _, err := copyProject(source, saved, templateName, nil); err != nil {
-		return nil, manifest.Manifest{}, fmt.Errorf("template no commit %.8s: %w", commit, err)
+		return nil, manifest.Manifest{}, nil, nil, err
 	}
-	if _, err := copyProject(saved, target, projectName, nil); err != nil {
-		return nil, manifest.Manifest{}, fmt.Errorf("template no commit %.8s: %w", commit, err)
+	if _, err := copyProject(saved, target, ours.Name, nil); err != nil {
+		return nil, manifest.Manifest{}, nil, nil, err
 	}
-	m, err := command.Load(target)
+	m, tried, failed, err := replay(target, ours, only, skip)
 	if err != nil {
-		return nil, manifest.Manifest{}, err
+		return nil, manifest.Manifest{}, nil, nil, err
+	}
+	// O que os comandos do projeto guardam (migrações) não muda: fica de fora das
+	// duas versões, e o registro é o do projeto.
+	kept := map[string]bool{}
+	for index := range m.Commands {
+		run := &m.Commands[index]
+		if !run.Replayed {
+			continue
+		}
+		for _, rel := range run.Kept {
+			kept[rel] = true
+		}
+		run.Kept = nil
+		if own := ours.Find(run.Key()); own >= 0 {
+			run.Kept = ours.Commands[own].Kept
+		}
 	}
 	files := tree{}
 	err = filepath.WalkDir(target, func(name string, entry fs.DirEntry, err error) error {
@@ -369,7 +426,7 @@ func generate(repo *remote.Repo, commit, templateName, projectName string) (tree
 			return err
 		}
 		rel, err := filepath.Rel(target, name)
-		if rel = filepath.ToSlash(rel); err != nil || isManifest(rel) {
+		if rel = filepath.ToSlash(rel); err != nil || isManifest(rel) || kept[rel] {
 			return err
 		}
 		info, err := entry.Info()
@@ -380,7 +437,56 @@ func generate(repo *remote.Repo, commit, templateName, projectName string) (tree
 		files[rel] = &file{content, info.Mode().Perm()&0o100 != 0}
 		return err
 	})
-	return files, m, err
+	return files, m, tried, failed, err
+}
+
+// replay executa no projeto em root, cada uma sozinha, as linhas que ours digitou
+// e root não tem (ver generate), e devolve o manifesto de root com o que elas
+// fizeram marcado (Replayed).
+func replay(root string, ours manifest.Manifest, only, skip map[string]bool) (manifest.Manifest, map[string]bool, map[string]error, error) {
+	m, err := command.Load(root)
+	if err != nil {
+		return manifest.Manifest{}, nil, nil, err
+	}
+	own := map[string]bool{}
+	for _, run := range m.Commands {
+		own[run.Key()] = true
+	}
+	tried := map[string]bool{}
+	var steps []string
+	for _, run := range ours.Commands {
+		if run.Line == "" || run.Err != nil || own[run.Key()] || only != nil && !only[run.Line] {
+			continue
+		}
+		if tried[run.Line] = true; !skip[run.Line] {
+			steps = append(steps, run.Line)
+		}
+	}
+	failed := map[string]error{}
+	if len(steps) == 0 {
+		return m, tried, failed, nil
+	}
+	catalog, err := command.OpenCatalog(root)
+	if err != nil {
+		return manifest.Manifest{}, nil, nil, err
+	}
+	defer catalog.Close()
+	for _, line := range steps {
+		tokens, err := manifest.SplitLine(line)
+		if err == nil {
+			_, err = command.Add(root, catalog, []command.Step{{Command: tokens[0], Args: tokens[1:]}})
+		}
+		if err != nil {
+			failed[line] = err
+		}
+	}
+	if m, err = command.Load(root); err != nil {
+		return manifest.Manifest{}, nil, nil, err
+	}
+	for index := range m.Commands {
+		m.Commands[index].Replayed = !own[m.Commands[index].Key()]
+	}
+	return m, tried, failed, nil
 }
 
 func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsManifest manifest.Manifest) (merge, error) {

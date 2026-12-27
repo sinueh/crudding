@@ -136,7 +136,7 @@ func TestUpdateAndRollback(t *testing.T) {
 	}
 	for rel, want := range map[string]string{
 		"Dockerfile": "FROM python:3.14\n" + numbered + "meu\n", "mudado.txt": "meu\n", "novo/loja.txt": "loja\n",
-		"hello.txt": "v2", ".crudding/commands/hello/a.tmpl": "v3", "troca/dentro.txt": "pasta\n",
+		"hello.txt": "v3", ".crudding/commands/hello/a.tmpl": "v3", "troca/dentro.txt": "pasta\n",
 	} {
 		if got := readFile(t, root, rel); got != want {
 			t.Errorf("%s = %q, esperado %q", rel, got, want)
@@ -518,4 +518,196 @@ func TestLockFollowsTemplateAndUpdate(t *testing.T) {
 			t.Errorf("%s ficou", rel)
 		}
 	}
+}
+
+// O código que o projeto gerou com as receitas do template acompanha a versão
+// nova delas, com o que o projeto mudou nele; as migrações dele não mudam.
+func TestUpdateRegeneratesProjectCommands(t *testing.T) {
+	templatesDir(t)
+	source := newProject(t, goLayered, "db postgres -- crud product name:str")
+	files := readTree(t, source)
+	maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	const recipe = ".crudding/commands/health"
+	files[recipe+".crud"] = `{"args": [{"name": "name", "type": "name"}],
+  "files": [{"from": "h.tmpl", "to": "internal/handlers/{{.name}}_health.go"}],
+  "inserts": [{"into": "{{.Layout.routes}}", "marker": "// crudding:routes", "lines": ["api.GET(\"/{{.name}}/health\", handlers.{{.name.Pascal}}Health)"]}]}`
+	health := "package handlers\n\nimport \"github.com/gin-gonic/gin\"\n\n// {{.name}}\nfunc {{.name.Pascal}}Health(c *gin.Context) {\n\tc.JSON(200, gin.H{\"ok\": true})\n}\n"
+	files[recipe+"/h.tmpl"] = health
+	repo, commit := gitRepo(t, files)
+	gitTag(t, repo, "v1")
+	runOK(t, "template", "pull", repo, "api")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "api", "loja", "--", "crud", "order", "total:decimal", "--", "health", "order")
+	root := filepath.Join(work, "loja")
+	t.Chdir(root)
+	const handler = "internal/handlers/order_health.go"
+	writeFile(t, root, handler, strings.Replace(readFile(t, root, handler), "// order\n", "// order\n// minha regra\n", 1))
+	migration := readFile(t, root, "migrations/000002_create_order.up.sql")
+	before := readTree(t, root)
+
+	// v2: a receita muda, e o template ganha uma migração.
+	writeFile(t, repo, recipe+"/h.tmpl", strings.Replace(health, `gin.H{"ok": true}`, `gin.H{"status": "ok"}`, 1))
+	mustAdd(t, repo, "migration audit at:datetime")
+	commit()
+	gitTag(t, repo, "v2")
+	got := runUpdate(t)
+	if len(got.Conflicts) != 0 || !slices.Contains(got.Modified, handler) {
+		t.Fatalf("update = %+v", got)
+	}
+	if got := readFile(t, root, handler); !strings.Contains(got, "// minha regra\n") || !strings.Contains(got, `"status": "ok"`) {
+		t.Errorf("%s =\n%s", handler, got)
+	}
+	if got := readFile(t, root, "internal/routes/routes.go"); strings.Count(got, "/order/health") != 1 {
+		t.Errorf("routes.go =\n%s", got)
+	}
+	if got := readFile(t, root, "migrations/000002_create_order.up.sql"); got != migration || !exists(root, "migrations/000003_create_audit.up.sql") {
+		t.Errorf("migrações: %v", got)
+	}
+	runUpdate(t, "rollback")
+	assertSameTree(t, before, readTree(t, root))
+	runUpdate(t)
+	updated := readFile(t, root, handler)
+
+	// v3: a receita sai do template; o código dela fica como está.
+	if err := os.RemoveAll(filepath.Join(repo, recipe)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, recipe+".crud")); err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	gitTag(t, repo, "v3")
+	got = runUpdate(t)
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.HasPrefix(w, "health order: não roda na versão nova") }) {
+		t.Errorf("warnings = %v", got.Warnings)
+	}
+	if readFile(t, root, handler) != updated {
+		t.Errorf("%s mudou", handler)
+	}
+	mustRemove(t, root, "health order")
+}
+
+// JSON é juntado chave por chave: dependências acrescentadas dos dois lados
+// ficam todas, sem conflito por causa da vírgula. Um JSON com comentários vai
+// pelo merge de texto, e o --force nunca perde uma linha que o projeto acrescentou.
+func TestUpdateMergesJSON(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	pkg := "{\n  \"dependencies\": {\n    \"express\": \"^5.3.0\",\n    \"zod\": \"^4.1.0\"\n  },\n  \"scripts\": {\"test\": \"x\"}\n}\n"
+	tsconfig := "{\n  // comentário\n  \"a\": 1,\n  \"x\": 0,\n  \"b\": 1\n}\n"
+	list := "deps = [\n  \"a\"\n]\n"
+	for rel, content := range map[string]string{"package.json": pkg, "tsconfig.json": tsconfig, "deps.py": list} {
+		writeFile(t, repo, rel, content)
+	}
+	commit()
+	gitTag(t, repo, "v5")
+	runUpdate(t, "v5")
+
+	writeFile(t, root, "package.json", "{\n  \"dependencies\": {\n    \"express\": \"^5.3.0\",\n    \"zod\": \"^4.1.0\",\n    \"lodash\": \"^4.17.21\"\n  },\n  \"scripts\": {\"test\": \"y\"},\n  \"author\": \"eu\"\n}\n")
+	writeFile(t, root, "tsconfig.json", strings.Replace(tsconfig, `"b": 1`, `"b": 3`, 1))
+	writeFile(t, root, "deps.py", "deps = [\n  \"a\",\n  \"meu\"\n]\n")
+	writeFile(t, repo, "package.json", "{\n  \"dependencies\": {\n    \"express\": \"^5.4.0\",\n    \"zod\": \"^4.1.0\",\n    \"helmet\": \"^8.0.0\"\n  },\n  \"scripts\": {\"test\": \"z\"}\n}\n")
+	writeFile(t, repo, "tsconfig.json", strings.Replace(tsconfig, `"a": 1`, `"a": 2`, 1))
+	writeFile(t, repo, "deps.py", "deps = [\n  \"a\",\n  \"tpl\"\n]\n")
+	commit()
+	gitTag(t, repo, "v6")
+
+	want := []template.Conflict{
+		{Path: "deps.py", Project: "  \"a\",\n  \"meu\"\n", Template: "  \"a\",\n  \"tpl\"\n"},
+		{Path: "package.json", Project: "scripts.test: \"y\"\n", Template: "scripts.test: \"z\"\n"},
+	}
+	if got := runUpdate(t, "--dry-run"); !slices.Equal(got.Conflicts, want) {
+		t.Errorf("conflicts = %+v", got.Conflicts)
+	}
+	runUpdate(t, "--force")
+	for rel, want := range map[string]string{
+		"package.json":  "{\n  \"dependencies\": {\n    \"express\": \"^5.4.0\",\n    \"zod\": \"^4.1.0\",\n    \"helmet\": \"^8.0.0\",\n    \"lodash\": \"^4.17.21\"\n  },\n  \"scripts\": {\"test\": \"z\"},\n  \"author\": \"eu\"\n}\n",
+		"tsconfig.json": "{\n  // comentário\n  \"a\": 2,\n  \"x\": 0,\n  \"b\": 3\n}\n",
+		"deps.py":       "deps = [\n  \"a\",\n  \"meu\",\n  \"tpl\"\n]\n",
+	} {
+		if got := readFile(t, root, rel); got != want {
+			t.Errorf("%s = %q, esperado %q", rel, got, want)
+		}
+	}
+}
+
+// Uma linha que um lado pôs entre linhas que o outro trocou uma por uma vai para
+// o mesmo lugar, sem conflito: o go get põe o pacote em ordem, entre dois que o
+// template subiu de versão.
+func TestUpdateInterleavesInsertedLines(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	gomod := "require (\n\tgithub.com/gin-gonic/gin v1.10.0\n\tgithub.com/lib/pq v1.10.9\n)\n"
+	pins := "a==1\nc==1\n"
+	writeFile(t, repo, "go.mod", gomod)
+	writeFile(t, repo, "pins.txt", pins)
+	commit()
+	gitTag(t, repo, "v5")
+	runUpdate(t, "v5")
+
+	writeFile(t, root, "go.mod", strings.Replace(gomod, "v1.10.0\n", "v1.10.0\n\tgithub.com/google/uuid v1.6.0\n", 1))
+	writeFile(t, root, "pins.txt", "a==2\nc==2\n")
+	writeFile(t, repo, "go.mod", strings.NewReplacer("v1.10.0", "v1.11.0", "v1.10.9", "v1.11.0").Replace(gomod))
+	writeFile(t, repo, "pins.txt", "a==1\nb==1\nc==1\n")
+	commit()
+	gitTag(t, repo, "v6")
+	if got := runUpdate(t); len(got.Conflicts) != 0 {
+		t.Fatalf("conflicts = %+v", got.Conflicts)
+	}
+	for rel, want := range map[string]string{
+		"go.mod":   "require (\n\tgithub.com/gin-gonic/gin v1.11.0\n\tgithub.com/google/uuid v1.6.0\n\tgithub.com/lib/pq v1.11.0\n)\n",
+		"pins.txt": "a==2\nb==1\nc==2\n",
+	} {
+		if got := readFile(t, root, rel); got != want {
+			t.Errorf("%s = %q, esperado %q", rel, got, want)
+		}
+	}
+}
+
+// Um arquivo que o template renomeou leva junto o que o projeto mudou nele. Um
+// que saiu sem ser renomeado fica, e o aviso diz o que o projeto acrescentou.
+func TestUpdateFollowsRenames(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	script := "#!/bin/sh\ndocker compose up -d --wait\ngo run ./cmd/api\n"
+	writeFile(t, repo, "scripts/dev.sh", script)
+	if err := os.Chmod(filepath.Join(repo, "scripts/dev.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, "requirements.txt", "fastapi>=0.115\nuvicorn>=0.30\n")
+	commit()
+	gitTag(t, repo, "v5")
+	runUpdate(t, "v5")
+
+	writeFile(t, root, "scripts/dev.sh", script+"export APP_ENV=dev\n")
+	writeFile(t, root, "requirements.txt", "fastapi>=0.115\nuvicorn>=0.30\nredis>=5\n")
+	before := readTree(t, root)
+	for _, rel := range []string{"scripts/dev.sh", "requirements.txt"} {
+		if err := os.Remove(filepath.Join(repo, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, repo, "scripts/run-dev.sh", strings.Replace(script, "--wait", "--wait --quiet-pull", 1))
+	if err := os.Chmod(filepath.Join(repo, "scripts/run-dev.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, "pyproject.toml", "[project]\ndependencies = [\"fastapi>=0.115\", \"uvicorn>=0.30\"]\n")
+	commit()
+	gitTag(t, repo, "v6")
+
+	got := runUpdate(t)
+	if !slices.Contains(got.Removed, "scripts/dev.sh") || !slices.Contains(got.Created, "scripts/run-dev.sh") || len(got.Conflicts) != 0 {
+		t.Errorf("update = %+v", got)
+	}
+	if got := readFile(t, root, "scripts/run-dev.sh"); got != strings.Replace(script, "--wait", "--wait --quiet-pull", 1)+"export APP_ENV=dev\n" {
+		t.Errorf("run-dev.sh = %q", got)
+	}
+	if info, err := os.Stat(filepath.Join(root, "scripts/run-dev.sh")); err != nil || info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("run-dev.sh não ficou executável (%v)", err)
+	}
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "requirements.txt: saiu do template") && strings.Contains(w, "acrescentou nele: redis>=5;")
+	}) || readFile(t, root, "requirements.txt") != "fastapi>=0.115\nuvicorn>=0.30\nredis>=5\n" {
+		t.Errorf("warnings = %v", got.Warnings)
+	}
+	runUpdate(t, "rollback")
+	assertSameTree(t, before, readTree(t, root))
 }
