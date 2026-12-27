@@ -126,6 +126,9 @@ func newFieldsValue(m manifest.Manifest, table, spec string) (FieldsValue, error
 	lang.complete(&value, list)
 
 	if dialect, ok := fields.DialectFor(m.Vars()["Database"]); ok {
+		if err := fields.CheckNames(dialect, table, list); err != nil {
+			return FieldsValue{}, err
+		}
 		value.Store, value.Dialect = "sql", string(dialect)
 		value.CreateTable, value.DropTable = fields.CreateTable(dialect, table, list), fields.DropTable(dialect, table)
 		queries := fields.BuildQueries(dialect, table, list, func(index int) string { return lang.placeholder(dialect, index) }, lang.dateAsText())

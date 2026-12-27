@@ -105,6 +105,30 @@ func CreateTable(d Dialect, table string, list []Field) string {
 	return b.String()
 }
 
+// MaxName é o tamanho máximo de um identificador: o MySQL recusa um maior, e o
+// Postgres o corta, e dois nomes cortados podem virar o mesmo.
+func (d Dialect) MaxName() int {
+	if d == MySQL {
+		return 64
+	}
+	return 63
+}
+
+// CheckNames recusa a tabela se a migração dela teria um identificador (tabela,
+// coluna, constraint, índice) maior que d aceita: ela só falharia ao subir a
+// aplicação, e com ela todas as migrações seguintes. Os nomes são os da própria
+// CreateTable, entre as aspas do dialeto.
+func CheckNames(d Dialect, table string, list []Field) error {
+	quote := d.Quote("")[:1]
+	parts := strings.Split(CreateTable(d, table, list), quote)
+	for index := 1; index < len(parts); index += 2 {
+		if name := parts[index]; len(name) > d.MaxName() {
+			return fmt.Errorf("o nome %q, da migração de %s, tem %d caracteres, e o %s aceita até %d: use um nome mais curto para o model ou para o campo", name, table, len(name), d, d.MaxName())
+		}
+	}
+	return nil
+}
+
 // DropTable é a migração .down.sql da tabela.
 func DropTable(d Dialect, table string) string {
 	return fmt.Sprintf("DROP TABLE IF EXISTS %s;\n", d.Quote(table))

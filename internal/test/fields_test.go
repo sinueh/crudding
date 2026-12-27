@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/fields"
 )
 
@@ -72,4 +73,18 @@ func TestCreateTable(t *testing.T) {
 	if sql := fields.CreateTable(fields.Postgres, "cart_item", list); !strings.Contains(sql, `UNIQUE ("buyer_id", "product_id")`) {
 		t.Errorf("unique com owner:\n%s", sql)
 	}
+}
+
+// Um identificador maior que o banco aceita é recusado ao gerar, e não só ao
+// subir a aplicação.
+func TestLongNamesAreRefused(t *testing.T) {
+	long := "inventory_location_with_extra_words_for_constraint"
+	for _, db := range []string{"postgres", "mysql"} {
+		root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "flat"}, "db "+db+" -- crud warehouse name:str")
+		failAdd(t, root, "crud "+long+" name:str:unique warehouse:ref", "use um nome mais curto")
+		failAdd(t, root, "crud "+strings.Repeat("a", 65)+" name:str", "use um nome mais curto")
+		mustAdd(t, root, "crud "+long+" name:str")
+	}
+	// Sem banco SQL, não há migração.
+	mustAdd(t, newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "flat"}, ""), "crud "+long+" name:str:unique")
 }
