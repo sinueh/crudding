@@ -1,0 +1,178 @@
+{{- if eq .Project.Framework "fastapi" -}}
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from {{.Layout.auth.Module}}.middlewares import get_current_user
+from {{.Layout.auth.Module}}.schemas import (
+    AuthResponse,
+    LoginRequest,
+{{- if .refresh}}
+    RefreshRequest,
+{{- end}}
+    RegisterRequest,
+    UserResponse,
+)
+from {{.Layout.auth.Module}} import service
+
+router = APIRouter(prefix="/auth", tags=["Auth"])
+
+
+def _http(exc: service.AuthError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.detail)
+
+
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest):
+    try:
+        return service.register(payload.email, payload.password)
+    except service.AuthError as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/login", response_model=AuthResponse)
+def login(payload: LoginRequest):
+    try:
+        return service.login(payload.email, payload.password)
+    except service.AuthError as exc:
+        raise _http(exc) from exc
+{{- if .refresh}}
+
+
+@router.post("/refresh", response_model=AuthResponse)
+def refresh(payload: RefreshRequest):
+    try:
+        return service.refresh(payload.refresh_token)
+    except service.AuthError as exc:
+        raise _http(exc) from exc
+{{- end}}
+
+
+@router.get("/me", response_model=UserResponse)
+def me(current_user: dict = Depends(get_current_user)):
+    try:
+        return service.me(current_user)
+    except service.AuthError as exc:
+        raise _http(exc) from exc
+{{- else if eq .Project.Framework "flask" -}}
+from flask import Blueprint, jsonify, request
+
+from {{.Layout.auth.Module}}.middlewares import authenticate
+from {{.Layout.auth.Module}} import service
+
+router = Blueprint("auth", __name__, url_prefix="/auth")
+
+
+@router.errorhandler(service.AuthError)
+def _auth_error(exc: service.AuthError):
+    return jsonify({"detail": exc.detail}), exc.status
+
+
+def _body() -> dict:
+    return request.get_json(silent=True) or {}
+
+
+@router.post("/register")
+def register():
+    body = _body()
+    return jsonify(service.register(body.get("email", ""), body.get("password", ""))), 201
+
+
+@router.post("/login")
+def login():
+    body = _body()
+    return jsonify(service.login(body.get("email", ""), body.get("password", "")))
+{{- if .refresh}}
+
+
+@router.post("/refresh")
+def refresh():
+    return jsonify(service.refresh(_body().get("refresh_token", "")))
+{{- end}}
+
+
+@router.get("/me")
+def me():
+    user, error = authenticate(request.headers.get("Authorization"))
+    if error:
+        return jsonify({"detail": error[1]}), error[0]
+    return jsonify(service.me(user))
+{{- else if eq .Project.Framework "django" -}}
+import json
+
+from django.http import HttpResponse, JsonResponse
+from django.urls import path
+from django.views.decorators.csrf import csrf_exempt
+
+from {{.Layout.auth.Module}}.middlewares import login_required
+from {{.Layout.auth.Module}} import service
+
+
+def _body(request) -> dict:
+    try:
+        return json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _post(action, status: int = 200):
+    """View que aceita só POST e traduz AuthError em resposta JSON."""
+
+    @csrf_exempt
+    def view(request):
+        if request.method != "POST":
+            return HttpResponse(status=405)
+        try:
+            return JsonResponse(action(_body(request)), status=status)
+        except service.AuthError as exc:
+            return JsonResponse({"detail": exc.detail}, status=exc.status)
+
+    return view
+
+
+def _me(request):
+    try:
+        return JsonResponse(service.me(request.current_user))
+    except service.AuthError as exc:
+        return JsonResponse({"detail": exc.detail}, status=exc.status)
+
+
+urlpatterns = [
+    path("register", _post(lambda body: service.register(body.get("email", ""), body.get("password", "")), status=201)),
+    path("login", _post(lambda body: service.login(body.get("email", ""), body.get("password", "")))),
+{{- if .refresh}}
+    path("refresh", _post(lambda body: service.refresh(body.get("refresh_token", "")))),
+{{- end}}
+    path("me", login_required(_me)),
+]
+{{- else -}}
+from {{.Layout.auth.Module}}.middlewares import authenticate
+from {{.Layout.auth.Module}} import service
+
+
+def handle(handler, method: str, parts: list[str]):
+    """Rotas /auth/register, /auth/login{{if .refresh}}, /auth/refresh{{end}} e /auth/me."""
+    action = parts[0] if len(parts) == 1 else ""
+    try:
+        if method == "POST" and action == "register":
+            body = handler.read_json()
+            handler.send_json(201, service.register(body.get("email", ""), body.get("password", "")))
+            return
+        if method == "POST" and action == "login":
+            body = handler.read_json()
+            handler.send_json(200, service.login(body.get("email", ""), body.get("password", "")))
+            return
+{{- if .refresh}}
+        if method == "POST" and action == "refresh":
+            handler.send_json(200, service.refresh(handler.read_json().get("refresh_token", "")))
+            return
+{{- end}}
+        if method == "GET" and action == "me":
+            user, error = authenticate(handler.headers.get("Authorization"))
+            if error:
+                handler.send_json(error[0], {"detail": error[1]})
+                return
+            handler.send_json(200, service.me(user))
+            return
+        handler.send_json(404, {"detail": "not found"})
+    except service.AuthError as exc:
+        handler.send_json(exc.status, {"detail": exc.detail})
+{{- end}}

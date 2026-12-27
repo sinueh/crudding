@@ -1,0 +1,63 @@
+{
+  "summary": "cadastro, login JWT e middlewares para proteger rotas",
+  "args": [
+    { "name": "refresh", "type": "flag", "help": "refresh tokens rotativos" }
+  ],
+  "once": true,
+  "requires": [
+    "{{if installed \"base\"}}base{{end}}",
+    "{{if or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\")}}db {{.Project.Database}}{{end}}"
+  ],
+  "use": [
+    {
+      "when": "{{or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\")}}",
+      "command": "auth-migration",
+      "args": { "refresh": "{{.refresh}}" }
+    }
+  ],
+  "files": [
+    { "from": "user.go.tmpl", "to": "{{.Layout.auth}}/models/user.go" },
+    { "from": "schemas.go.tmpl", "to": "{{.Layout.auth}}/schemas/auth.go" },
+    { "from": "security.go.tmpl", "to": "{{.Layout.auth}}/security/security.go" },
+    { "from": "handlers.go.tmpl", "to": "{{.Layout.auth}}/handlers/auth.go" },
+    { "from": "middlewares.go.tmpl", "to": "{{.Layout.auth}}/middlewares/auth.go" }
+  ],
+  "inserts": [
+    {
+      "into": "{{.Layout.routes}}",
+      "marker": "// crudding:imports",
+      "unique": true,
+      "lines": [
+        "authhandlers \"{{.Project.GoModule}}/{{.Layout.auth}}/handlers\"",
+        "authmiddlewares \"{{.Project.GoModule}}/{{.Layout.auth}}/middlewares\"",
+        "authsecurity \"{{.Project.GoModule}}/{{.Layout.auth}}/security\""
+      ]
+    },
+    {
+      "into": "{{.Layout.routes}}",
+      "marker": "// crudding:middlewares",
+      "lines": [
+        "tokenService := authsecurity.NewTokenService()",
+        "authMiddleware := authmiddlewares.NewAuthMiddleware(tokenService)"
+      ]
+    },
+    {
+      "into": "{{.Layout.routes}}",
+      "marker": "// crudding:routes",
+      "lines": ["authhandlers.NewAuthHandler(tokenService, authMiddleware, dbs...).RegisterRoutes({{if eq .Project.Framework \"raw\"}}mux{{else}}api{{end}})"]
+    },
+    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "from": "env.tmpl" }
+  ],
+  "append": [{ "into": "go.mod", "from": "go.mod.tmpl" }],
+  "routes": [
+    "POST /api/v1/auth/register",
+    "POST /api/v1/auth/login",
+    "{{if .refresh}}POST /api/v1/auth/refresh{{end}}",
+    "GET /api/v1/auth/me"
+  ],
+  "next": ["go mod tidy"],
+  "warnings": [
+    "Defina JWT_SECRET: sem ele o auth usa uma chave pública de desenvolvimento.",
+    "{{if not (or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\"))}}Sem postgres ou mysql, os usuários ficam em memória e somem quando o servidor reinicia.{{end}}"
+  ]
+}
