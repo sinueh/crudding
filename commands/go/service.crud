@@ -9,5 +9,6 @@
     { "from": "service.go.tmpl", "to": "{{.Layout.service}}" },
     { "when": "{{.Layout.Has \"service_port\"}}", "from": "port.go.tmpl", "to": "{{if .Layout.Has \"service_port\"}}{{.Layout.service_port}}{{end}}" }
   ],
-  "edit": [{ "path": "{{.Layout.service}}", "reason": "regras de negócio de {{.name}}" }]
+  "edit": [{ "path": "{{.Layout.service}}", "reason": "regras de negócio de {{.name}}" }],
+  "outline": ["{{.Layout.service}}"]
 }

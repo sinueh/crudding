@@ -3,5 +3,6 @@
   "once": true,
   "requires": ["auth", "test-base"],
   "use": [{ "command": "test-base" }],
-  "files": [{ "from": "login_test.go.tmpl", "to": "{{template \"test-dir\" .}}api_login_test.go" }]
+  "files": [{ "from": "login_test.go.tmpl", "to": "{{template \"test-dir\" .}}api_login_test.go" }],
+  "outline": ["{{template \"test-dir\" .}}api_login_test.go"]
 }

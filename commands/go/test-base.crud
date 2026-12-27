@@ -2,5 +2,6 @@
   "summary": "base dos testes: sobe a API em memória e faz requisições",
   "once": true,
   "requires": ["{{if installed \"base\"}}base{{end}}"],
-  "files": [{ "from": "api_test.go.tmpl", "to": "{{template \"test-dir\" .}}api_test.go" }]
+  "files": [{ "from": "api_test.go.tmpl", "to": "{{template \"test-dir\" .}}api_test.go" }],
+  "outline": ["{{template \"test-dir\" .}}api_test.go"]
 }

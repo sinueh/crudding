@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 type cliSummary struct {
 	Command                                                            string
 	Executed, Created, Modified, Removed, Edit, Routes, Next, Warnings []string
+	Outline                                                            map[string][]string
 }
 
 func runJSON(t *testing.T, args ...string) cliSummary {
@@ -35,6 +37,21 @@ func TestCLIProjectLifecycle(t *testing.T) {
 	}
 	if created.Next[0] != "cd loja" || created.Next[len(created.Next)-1] != "go run ./cmd/api" {
 		t.Errorf("next = %q", created.Next)
+	}
+
+	// O JSON traz as assinaturas do que foi gerado, para ninguém precisar ler.
+	if got := strings.Join(created.Outline["internal/service/category.go"], "\n"); !strings.Contains(got, "func (s *CategoryService) GetByID(id uint) (types.CategoryResponse, error)") {
+		t.Errorf("outline = %q", created.Outline)
+	}
+	if got := created.Outline["internal/models/category.go"]; len(got) != 1 || got[0] != "type Category struct{ ID uint; Name string }" {
+		t.Errorf("outline do model = %q", got)
+	}
+	python := runJSON(t, "new", "n:py", "lang:python", "f:fastapi", "a:layered", "--", "auth", "--", "model", "category", "name:str")
+	if got := strings.Join(python.Outline["src/app/auth/middlewares.py"], "\n"); !strings.Contains(got, "def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security_scheme)) -> dict") {
+		t.Errorf("outline do auth = %q", got)
+	}
+	if got := python.Outline["src/app/models/category.py"]; !slices.Contains(got, "class Category: name: str; id: int | None") {
+		t.Errorf("outline do model em Python = %q", got)
 	}
 
 	// Funciona de qualquer subpasta do projeto.

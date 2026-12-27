@@ -6,5 +6,6 @@
   ],
   "files": [{ "from": "model.py.tmpl", "to": "{{.Layout.model}}" }],
   "packages": ["{{.Layout.model.Dir}}"],
-  "append": [{ "into": "requirements.txt", "lines": ["pydantic>=2.0"] }]
+  "append": [{ "into": "requirements.txt", "lines": ["pydantic>=2.0"] }],
+  "outline": ["{{.Layout.model}}"]
 }

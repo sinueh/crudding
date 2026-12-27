@@ -51,6 +51,7 @@ internal/command/            # o motor
 ├── lang_go.go, lang_python.go
 ├── catalog.go               # onde as receitas são procuradas, copy e as stacks
 ├── add.go                   # execução: receita -> patch -> registro
+├── outline.go               # assinaturas do código gerado, para o --json
 ├── remove.go                # desfaz pelo registro
 ├── new.go                   # new e init
 ├── example.go               # commands create: um exemplo do projeto vira receita

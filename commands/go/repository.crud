@@ -8,5 +8,6 @@
   "files": [
     { "from": "repository.go.tmpl", "to": "{{.Layout.repository}}" },
     { "when": "{{.Layout.Has \"repository_port\"}}", "from": "port.go.tmpl", "to": "{{if .Layout.Has \"repository_port\"}}{{.Layout.repository_port}}{{end}}" }
-  ]
+  ],
+  "outline": ["{{.Layout.repository}}"]
 }

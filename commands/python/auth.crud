@@ -35,5 +35,6 @@
   "warnings": [
     "Defina JWT_SECRET (pelo menos 32 caracteres): sem ele o login não funciona.",
     "{{if not (or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\"))}}Sem postgres ou mysql, os usuários ficam em memória e somem quando o servidor reinicia.{{end}}"
-  ]
+  ],
+  "outline": ["{{.Layout.auth}}/middlewares.py"]
 }

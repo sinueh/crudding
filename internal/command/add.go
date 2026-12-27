@@ -28,7 +28,9 @@ type Result struct {
 	Keys                       []string
 	Created, Modified, Removed []string
 	Edit                       []Edit
-	Routes, Next, Warnings     []string
+	// Outline são as assinaturas dos arquivos que as receitas apontam, por caminho.
+	Outline                map[string][]string
+	Routes, Next, Warnings []string
 }
 
 func (r *Result) add(changes patch.Result) {
@@ -61,6 +63,7 @@ type session struct {
 	catalog *Catalog
 	journal patch.Journal
 	result  Result
+	toShow  []string // arquivos de outline das receitas
 	running []string // pilha de use, para recusar ciclos
 }
 
@@ -72,6 +75,7 @@ func (s *session) commit(steps func() error) (Result, error) {
 		if err = s.journal.Keep(target); err == nil {
 			if err = manifest.Write(s.root, s.m); err == nil {
 				appendNew(&s.result.Modified, manifest.FileName)
+				s.result.Outline = s.outline()
 				return s.result, nil
 			}
 		}
@@ -637,6 +641,11 @@ func (s *session) report(recipe Recipe, scope *scope, run manifest.Run) error {
 			s.result.Edit = append(s.result.Edit, Edit{Path: file, Reason: reason})
 		}
 	}
+	outline, err := scope.renderAll("outline", recipe.Outline)
+	if err != nil {
+		return err
+	}
+	appendNew(&s.toShow, outline...)
 	appendNew(&s.result.Routes, run.Routes...)
 	next, err := scope.renderAll("next", recipe.Next)
 	if err != nil {

@@ -12,5 +12,6 @@
   "packages": [
     "{{.Layout.repository.Dir}}",
     "{{if .Layout.Has \"repository_port\"}}{{.Layout.repository_port.Dir}}{{end}}"
-  ]
+  ],
+  "outline": ["{{.Layout.repository}}"]
 }

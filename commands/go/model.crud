@@ -7,5 +7,6 @@
   "files": [
     { "from": "model.go.tmpl", "to": "{{.Layout.model}}" },
     { "from": "types.go.tmpl", "to": "{{.Layout.types}}" }
-  ]
+  ],
+  "outline": ["{{.Layout.model}}"]
 }

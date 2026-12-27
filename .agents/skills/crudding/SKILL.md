@@ -14,7 +14,7 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 
 ## Regras
 
-1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`).
+1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `outline`, `routes`, `next`, `warnings`).
 2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new`, `init` e `template`.
 3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
 4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud`: é o registro que o `remove` usa.
@@ -22,7 +22,7 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
    - modele também as tabelas de relação com `<entidade>:ref` (ex.: `cart_item`, `order_item`);
    - use `crud` só no que o cliente da API cria e edita campo a campo. Uma tabela preenchida por uma ação (o pedido que nasce do carrinho, os itens dele) precisa só de `model` e `migration`; as rotas dela são regra de negócio, escritas à mão;
    - depois, edite os arquivos listados em `edit` (os services) para regras de negócio, totais, estoque, JOINs e transações.
-6. **Não leia o projeto gerado inteiro.** Os CRUDs seguem todos o mesmo padrão: leia no máximo um de exemplo e os arquivos que for alterar.
+6. **Não leia o projeto gerado.** O `outline` do `--json` já traz os models e as assinaturas dos repositories, dos services, do auth e dos helpers de teste. Os CRUDs seguem todos o mesmo padrão: abra só o que for alterar.
 7. **Os `references/` são para quando precisar**: `commands.md` só para escrever receitas, `templates.md` só para templates de projeto.
 
 ## Criar projeto
@@ -83,6 +83,18 @@ crudding add <comando> --help
 - Node só tem `base` (com um exemplo em memória), `db` e `compose`: escreva os CRUDs à mão seguindo o exemplo.
 
 Campos: `nome:tipo`, com tipo `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref` ou `owner`. `?` no fim deixa opcional; `:min=N` e `:unique` limitam o valor (`stock:int:min=0`, `sku:str:unique`). SQL, relações e migrações: [references/fields.md](references/fields.md).
+
+## Escrever uma rota à mão
+
+Siga as camadas do projeto (o `layout` do `project.crud` diz onde fica cada uma) e registre a rota acima do marker `crudding:routes`, no arquivo de rotas em Go ou no `main` em Python. Em Go, `dbs...` e `authMiddleware` já existem ali. O id do usuário logado:
+
+| | |
+| :--- | :--- |
+| gin | `c.GetString("userID")` |
+| fiber | `c.Locals("userID").(string)` |
+| chi e raw (Go) | `r.Context().Value(authmiddlewares.UserIDKey).(string)` |
+| fastapi | `get_current_user(...)["user_id"]`, via `Depends` |
+| flask, django e raw (Python) | `g`, `request` e `handler` `.current_user["user_id"]` |
 
 ## Testar a regra de negócio (Go)
 

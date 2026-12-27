@@ -23,10 +23,12 @@ type summary struct {
 	Modified []string `json:"modified"`
 	Removed  []string `json:"removed"`
 	// Edit são os arquivos que o usuário deve completar (no JSON, só o caminho).
-	Edit     []editTarget `json:"edit"`
-	Routes   []string     `json:"routes"`
-	Next     []string     `json:"next"`
-	Warnings []string     `json:"warnings"`
+	Edit []editTarget `json:"edit"`
+	// Outline são as assinaturas do código gerado, por arquivo; só no JSON.
+	Outline  map[string][]string `json:"outline,omitempty"`
+	Routes   []string            `json:"routes"`
+	Next     []string            `json:"next"`
+	Warnings []string            `json:"warnings"`
 }
 
 type editTarget command.Edit
@@ -41,7 +43,7 @@ const (
 func newSummary(name, root string, result command.Result) summary {
 	s := summary{
 		Command: name, Project: root, Executed: result.Keys, Created: result.Created, Modified: result.Modified,
-		Removed: result.Removed, Edit: []editTarget{}, Routes: result.Routes, Next: result.Next, Warnings: result.Warnings,
+		Removed: result.Removed, Edit: []editTarget{}, Outline: result.Outline, Routes: result.Routes, Next: result.Next, Warnings: result.Warnings,
 	}
 	for _, edit := range result.Edit {
 		s.Edit = append(s.Edit, editTarget(edit))

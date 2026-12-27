@@ -20,5 +20,6 @@
     "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}{{end}}",
     "{{if .Layout.Has \"presenter\"}}{{.Layout.presenter.Dir}}{{end}}"
   ],
-  "edit": [{ "path": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}/create_{{.name}}.py{{else}}{{.Layout.service}}{{end}}", "reason": "regras de negócio de {{.name}}" }]
+  "edit": [{ "path": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}/create_{{.name}}.py{{else}}{{.Layout.service}}{{end}}", "reason": "regras de negócio de {{.name}}" }],
+  "outline": ["{{.Layout.service}}"]
 }

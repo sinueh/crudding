@@ -67,9 +67,12 @@ type Recipe struct {
 	Append   []Append          `json:"append"`
 	Merge    []Merge           `json:"merge"`
 	Edit     []Edit            `json:"edit"`
-	Routes   []string          `json:"routes"`
-	Next     []string          `json:"next"`
-	Warnings []string          `json:"warnings"`
+	// Outline são os arquivos de que o resumo mostra as assinaturas: o que o
+	// código do usuário chama, para ele não precisar ler o que foi gerado.
+	Outline  []string `json:"outline"`
+	Routes   []string `json:"routes"`
+	Next     []string `json:"next"`
+	Warnings []string `json:"warnings"`
 
 	templates fs.FS   // a pasta da receita
 	partials  []fs.FS // pastas com {{define}} comuns, as de maior prioridade por último

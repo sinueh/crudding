@@ -62,7 +62,7 @@ Architectures, in every language: `flat`, `layered`, `modular`, `hexagonal`, `cl
 
 ### Fields
 
-`name:type`, with a trailing `?` for optional. Types: `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref` (`category:ref` is the column `category_id`, a foreign key to `category`) and `owner` (`author:owner` stores the logged-in user in `author_id`, and each one only sees their own records). Details in [fields.md](.agents/skills/crudding/references/fields.md).
+`name:type`, with a trailing `?` for optional and, if you need them, `:min=0` and `:unique` (`stock:int:min=0`, `sku:str:unique`). Types: `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref` (`category:ref` is the column `category_id`, a foreign key to `category`) and `owner` (`author:owner` stores the logged-in user in `author_id`, and each one only sees their own records). Details in [fields.md](.agents/skills/crudding/references/fields.md).
 
 ## Batches, undo and `project.crud`
 
