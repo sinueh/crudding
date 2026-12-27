@@ -1,0 +1,164 @@
+{{- $handler := printf "%sHandler" .name.Pascal -}}
+{{- $models := pkg "handler" "model" -}}
+{{- $types := pkg "handler" "types" -}}
+{{- $svcKey := "service" -}}
+{{- if .Layout.Has "service_port"}}{{$svcKey = "service_port"}}{{end -}}
+package {{.Layout.handler.Package}}
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+{{range imports "handler" "model" "types" $svcKey}}
+	"{{.}}"
+{{- end}}
+
+	"github.com/gin-gonic/gin"
+)
+
+type {{$handler}} struct {
+	svc {{template "service-type" .}}
+}
+
+func New{{$handler}}(svc {{template "service-type" .}}) *{{$handler}} {
+	return &{{$handler}}{svc: svc}
+}
+
+// fail responde 404, 409 ou 500 conforme o erro do service.
+func (h *{{$handler}}) fail(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, {{$models}}Err{{.name.Pascal}}NotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "{{.name}} não encontrado"})
+	case errors.Is(err, {{$models}}Err{{.name.Pascal}}Conflict):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro interno"})
+	}
+}
+
+func (h *{{$handler}}) id(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "id inválido"})
+		return 0, false
+	}
+	return uint(id), true
+}
+
+{{if .fields.Owner -}}
+// owner é o usuário autenticado (RequireAuth): os registros são só dele.
+func (h *{{$handler}}) owner(c *gin.Context) (string, bool) {
+	owner := c.GetString("userID")
+	if owner == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "não autenticado"})
+		return "", false
+	}
+	return owner, true
+}
+
+{{end -}}
+func (h *{{$handler}}) Create(c *gin.Context) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end}}
+	var req {{$types}}Create{{.name.Pascal}}Request
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := req.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	res, err := h.svc.Create({{template "owner-arg" .}}req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, res)
+}
+
+func (h *{{$handler}}) List(c *gin.Context) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end}}
+	res, err := h.svc.List({{template "owner-only-arg" .}})
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *{{$handler}}) GetByID(c *gin.Context) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end}}
+	id, ok := h.id(c)
+	if !ok {
+		return
+	}
+	res, err := h.svc.GetByID({{template "owner-arg" .}}id)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *{{$handler}}) Update(c *gin.Context) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end}}
+	id, ok := h.id(c)
+	if !ok {
+		return
+	}
+	var req {{$types}}Update{{.name.Pascal}}Request
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := req.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	res, err := h.svc.Update({{template "owner-arg" .}}id, req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *{{$handler}}) Delete(c *gin.Context) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+{{- end}}
+	id, ok := h.id(c)
+	if !ok {
+		return
+	}
+	if err := h.svc.Delete({{template "owner-arg" .}}id); err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

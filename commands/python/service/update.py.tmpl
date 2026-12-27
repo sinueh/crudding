@@ -1,0 +1,15 @@
+from {{.Layout.model.Module}} import {{.name.Pascal}}, {{.name.Pascal}}Patch
+
+
+class Update{{.name.Pascal}}:
+    def __init__(self, repository):
+        self.repository = repository
+
+    def execute(self, {{template "owner-param" .}}item_id: int, data: dict) -> {{.name.Pascal}} | None:
+        changes = {{.name.Pascal}}Patch.model_validate(data).model_dump(exclude_unset=True)
+        item = self.repository.find_by_id({{template "owner-arg" .}}item_id)
+        if item is None:
+            return None
+        for column, value in changes.items():
+            setattr(item, column, value)
+        return self.repository.save(item)

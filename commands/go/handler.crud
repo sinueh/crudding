@@ -1,0 +1,24 @@
+{
+  "summary": "rotas HTTP de um model e a ligação dele com o service",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "protected", "type": "flag", "help": "exige login" },
+    { "name": "roles", "type": "list", "help": "papéis aceitos, separados por vírgula (exige login)" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["service {{.name}}", "{{if include \"protected\" .}}auth{{end}}", "{{if installed \"base\"}}base{{end}}"],
+  "files": [
+    { "from": "{{if or (eq .Project.Framework \"gin\") (eq .Project.Framework \"fiber\")}}{{.Project.Framework}}{{else}}http{{end}}.go.tmpl", "to": "{{.Layout.handler}}" }
+  ],
+  "inserts": [
+    { "into": "{{.Layout.routes}}", "marker": "// crudding:imports", "unique": true, "from": "imports.tmpl" },
+    { "into": "{{.Layout.routes}}", "marker": "// crudding:routes", "from": "routes.tmpl" }
+  ],
+  "routes": [
+    "POST /api/v1/{{.name}}",
+    "GET /api/v1/{{.name}}",
+    "GET /api/v1/{{.name}}/{id}",
+    "PATCH /api/v1/{{.name}}/{id}",
+    "DELETE /api/v1/{{.name}}/{id}"
+  ]
+}

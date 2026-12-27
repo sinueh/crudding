@@ -1,0 +1,188 @@
+{{- $repo := printf "%sRepository" .name.Pascal -}}
+{{- $model := printf "%s%s" (pkg "repository" "model") .name.Pascal -}}
+{{- $notFound := printf "%sErr%sNotFound" (pkg "repository" "model") .name.Pascal -}}
+{{- $conflict := printf "%sErr%sConflict" (pkg "repository" "model") .name.Pascal -}}
+package {{.Layout.repository.Package}}
+
+import (
+	"cmp"
+	"database/sql"
+{{- if eq .fields.Store "sql"}}
+	"errors"
+	"fmt"
+	"strings"
+{{- end}}
+	"slices"
+	"sync"
+{{range imports "repository" "model" "repository_port"}}
+	"{{.}}"
+{{- end}}
+)
+
+// {{$repo}} guarda os registros de {{.name}}{{if eq .fields.Store "sql"}} no banco; sem conexão, em memória{{else}} em memória{{end}}.
+type {{$repo}} struct {
+{{- if eq .fields.Store "sql"}}
+	db     *sql.DB
+{{- end}}
+	mu     sync.RWMutex
+	items  map[uint]{{$model}}
+	nextID uint
+}
+{{- if .Layout.Has "repository_port"}}
+
+var _ {{.Layout.repository_port.Package}}.{{$repo}} = (*{{$repo}})(nil)
+{{- end}}
+
+func New{{$repo}}(dbs ...*sql.DB) *{{$repo}} {
+	r := &{{$repo}}{items: make(map[uint]{{$model}}), nextID: 1}
+{{- if eq .fields.Store "sql"}}
+	if len(dbs) > 0 {
+		r.db = dbs[0]
+	}
+{{- else if .Project.Database}}
+	_ = dbs // TODO: o crudding ainda não gera acesso a dados para {{.Project.Database}}; os registros ficam em memória.
+{{- else}}
+	_ = dbs // projeto sem banco de dados: os registros ficam em memória.
+{{- end}}
+	return r
+}
+
+
+{{- if eq .fields.Store "sql"}}
+// dbError troca a recusa de chave estrangeira do banco por {{$conflict}}.
+func (r *{{$repo}}) dbError(err error) error {
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key constraint") {
+		return fmt.Errorf("%w: %v", {{$conflict}}, err)
+	}
+	return err
+}
+{{- end}}
+
+func (r *{{$repo}}) Create(item *{{$model}}) error {
+{{- if eq .fields.Store "sql"}}
+	if r.db != nil {
+{{- if .fields.SQL.Returning}}
+		return r.dbError(r.db.QueryRow({{.fields.SQL.Insert}}{{range .fields.List}}, item.{{.Name}}{{end}}).Scan(&item.ID))
+{{- else}}
+		res, err := r.db.Exec({{.fields.SQL.Insert}}{{range .fields.List}}, item.{{.Name}}{{end}})
+		if err != nil {
+			return r.dbError(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		item.ID = uint(id)
+		return nil
+{{- end}}
+	}
+{{end}}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	item.ID = r.nextID
+	r.nextID++
+	r.items[item.ID] = *item
+	return nil
+}
+
+func (r *{{$repo}}) FindAll({{template "owner-only-param" .}}) ([]{{$model}}, error) {
+{{- if eq .fields.Store "sql"}}
+	if r.db != nil {
+		rows, err := r.db.Query({{.fields.SQL.Select}}{{if .fields.Owner}}, owner{{end}})
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		list := make([]{{$model}}, 0)
+		for rows.Next() {
+			var item {{$model}}
+			if err := rows.Scan(&item.ID{{range .fields.List}}, &item.{{.Name}}{{end}}); err != nil {
+				return nil, err
+			}
+			list = append(list, item)
+		}
+		return list, rows.Err()
+	}
+{{end}}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	list := make([]{{$model}}, 0, len(r.items))
+	for _, item := range r.items {
+{{- if .fields.Owner}}
+		if item.{{.fields.Owner.Name}} != owner {
+			continue
+		}
+{{- end}}
+		list = append(list, item)
+	}
+	slices.SortFunc(list, func(a, b {{$model}}) int { return cmp.Compare(a.ID, b.ID) })
+	return list, nil
+}
+
+func (r *{{$repo}}) FindByID({{template "owner-param" .}}id uint) (*{{$model}}, error) {
+{{- if eq .fields.Store "sql"}}
+	if r.db != nil {
+		var item {{$model}}
+		err := r.db.QueryRow({{.fields.SQL.SelectOne}}, id{{if .fields.Owner}}, owner{{end}}).Scan(&item.ID{{range .fields.List}}, &item.{{.Name}}{{end}})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, {{$notFound}}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &item, nil
+	}
+{{end}}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item, exists := r.items[id]
+	if !exists{{if .fields.Owner}} || item.{{.fields.Owner.Name}} != owner{{end}} {
+		return nil, {{$notFound}}
+	}
+	return &item, nil
+}
+
+func (r *{{$repo}}) Update(item *{{$model}}) error {
+{{- if eq .fields.Store "sql"}}
+	if r.db != nil {
+		if _, err := r.db.Exec({{.fields.SQL.Update}}{{range .fields.List}}, item.{{.Name}}{{end}}, item.ID{{if .fields.Owner}}, item.{{.fields.Owner.Name}}{{end}}); err != nil {
+			return r.dbError(err)
+		}
+		return nil
+	}
+{{end}}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.items[item.ID]; !exists {
+		return {{$notFound}}
+	}
+	r.items[item.ID] = *item
+	return nil
+}
+
+func (r *{{$repo}}) Delete({{template "owner-param" .}}id uint) error {
+{{- if eq .fields.Store "sql"}}
+	if r.db != nil {
+		res, err := r.db.Exec({{.fields.SQL.Delete}}, id{{if .fields.Owner}}, owner{{end}})
+		if err != nil {
+			return r.dbError(err)
+		}
+		if affected, err := res.RowsAffected(); err == nil && affected == 0 {
+			return {{$notFound}}
+		}
+		return nil
+	}
+{{end}}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+{{- if .fields.Owner}}
+	if item, exists := r.items[id]; !exists || item.{{.fields.Owner.Name}} != owner {
+{{- else}}
+	if _, exists := r.items[id]; !exists {
+{{- end}}
+		return {{$notFound}}
+	}
+	delete(r.items, id)
+	return nil
+}

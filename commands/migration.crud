@@ -1,0 +1,13 @@
+{
+  "summary": "migração SQL que cria a tabela de um model",
+  "languages": ["go", "python"],
+  "args": [
+    { "name": "name", "type": "name", "help": "tabela" },
+    { "name": "fields", "type": "fields", "inherit": "model", "refs": "migration", "required": true, "help": "colunas" }
+  ],
+  "requires": ["db {{or .fields.Dialect \"postgres\"}}"],
+  "files": [
+    { "from": "up.sql.tmpl", "to": "migrations/{{.Migration}}_create_{{.name}}.up.sql", "keep": true },
+    { "from": "down.sql.tmpl", "to": "migrations/{{.Migration}}_create_{{.name}}.down.sql", "keep": true }
+  ]
+}

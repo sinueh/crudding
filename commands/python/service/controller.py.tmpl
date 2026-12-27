@@ -1,0 +1,43 @@
+from {{.Layout.use_cases.Module}}.create_{{.name}} import Create{{.name.Pascal}}
+from {{.Layout.use_cases.Module}}.delete_{{.name}} import Delete{{.name.Pascal}}
+from {{.Layout.use_cases.Module}}.get_{{.name}} import Get{{.name.Pascal}}
+from {{.Layout.use_cases.Module}}.list_{{.name}} import List{{.name.Pascal}}
+from {{.Layout.use_cases.Module}}.update_{{.name}} import Update{{.name.Pascal}}
+from {{.Layout.repository.Module}} import {{template "repository-class" .}}
+from {{.Layout.presenter.Module}} import present_{{.name}}
+
+
+class {{.name.Pascal}}Controller:
+    def __init__(self):
+        repository = {{template "repository-class" .}}()
+        self.create_uc = Create{{.name.Pascal}}(repository)
+        self.get_uc = Get{{.name.Pascal}}(repository)
+        self.list_uc = List{{.name.Pascal}}(repository)
+        self.update_uc = Update{{.name.Pascal}}(repository)
+        self.delete_uc = Delete{{.name.Pascal}}(repository)
+
+    def list_all(self{{template "owner-extra-param" .}}) -> list[dict]:
+        return [present_{{.name}}(item) for item in self.list_uc.execute({{template "owner-only-arg" .}})]
+
+    def get(self, {{template "owner-param" .}}item_id: int) -> dict | None:
+        item = self.get_uc.execute({{template "owner-arg" .}}item_id)
+        return present_{{.name}}(item) if item is not None else None
+
+    def create(self, {{template "owner-param" .}}payload: dict) -> dict:
+        return present_{{.name}}(self.create_uc.execute({{template "owner-arg" .}}payload))
+
+    def update(self, {{template "owner-param" .}}item_id: int, payload: dict) -> dict | None:
+        item = self.update_uc.execute({{template "owner-arg" .}}item_id, payload)
+        return present_{{.name}}(item) if item is not None else None
+
+    def delete(self, {{template "owner-param" .}}item_id: int) -> bool:
+        return self.delete_uc.execute({{template "owner-arg" .}}item_id)
+
+
+_controller = {{.name.Pascal}}Controller()
+
+list_all = _controller.list_all
+get = _controller.get
+create = _controller.create
+update = _controller.update
+delete = _controller.delete

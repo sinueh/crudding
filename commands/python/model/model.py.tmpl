@@ -1,0 +1,51 @@
+from dataclasses import dataclass
+{{range .fields.ModelImports}}{{.}}
+{{end}}
+
+class {{.name.Pascal}}ConflictError(Exception):
+    """O banco recusou a operação (ex.: referência inexistente ou registro em uso)."""
+
+
+@dataclass
+class {{.name.Pascal}}:
+{{- range .fields.List}}{{if .Required}}
+    {{.Decl}}
+{{- end}}{{end}}
+{{- range .fields.List}}{{if .Nullable}}
+    {{.Decl}}
+{{- end}}{{end}}
+    id: int | None = None
+
+
+class {{.name.Pascal}}In(BaseModel):
+{{- range .fields.List}}{{if not .IsOwner}}
+    {{.InDecl}}
+{{- end}}{{end}}
+{{- if and .fields.Owner (eq (len .fields.List) 1)}}
+    pass
+{{- end}}
+
+
+class {{.name.Pascal}}Patch(BaseModel):
+{{- range .fields.List}}{{if not .IsOwner}}
+    {{.PatchDecl}}
+{{- end}}{{end}}
+{{- if and .fields.Owner (eq (len .fields.List) 1)}}
+    pass
+{{- end}}
+{{- if .fields.HasRequired}}
+
+    @field_validator({{.fields.RequiredColumns}})
+    @classmethod
+    def _required_not_null(cls, value):
+        if value is None:
+            raise ValueError("may not be null")
+        return value
+{{- end}}
+
+
+class {{.name.Pascal}}Out(BaseModel):
+    id: int
+{{- range .fields.List}}
+    {{.OutDecl}}
+{{- end}}

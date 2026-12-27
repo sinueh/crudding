@@ -1,0 +1,12 @@
+{
+  "summary": "teste das rotas de um model, com os dados em memória",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "protected", "type": "flag", "inherit": "handler" },
+    { "name": "roles", "type": "list", "inherit": "handler" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["handler {{.name}}"],
+  "files": [{ "from": "crud_test.go.tmpl", "to": "{{.Layout.test}}" }],
+  "next": ["go test ./..."]
+}

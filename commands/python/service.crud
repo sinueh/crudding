@@ -1,0 +1,24 @@
+{
+  "summary": "regras de negócio de um model, sobre o repository (casos de uso no clean_arch)",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["repository {{.name}}"],
+  "files": [
+    { "when": "{{not (.Layout.Has \"use_cases\")}}", "from": "service.py.tmpl", "to": "{{.Layout.service}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "controller.py.tmpl", "to": "{{.Layout.service}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "presenter.py.tmpl", "to": "{{if .Layout.Has \"presenter\"}}{{.Layout.presenter}}{{end}}" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "create.py.tmpl", "to": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}{{end}}/create_{{.name}}.py" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "get.py.tmpl", "to": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}{{end}}/get_{{.name}}.py" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "list.py.tmpl", "to": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}{{end}}/list_{{.name}}.py" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "update.py.tmpl", "to": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}{{end}}/update_{{.name}}.py" },
+    { "when": "{{.Layout.Has \"use_cases\"}}", "from": "delete.py.tmpl", "to": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}{{end}}/delete_{{.name}}.py" }
+  ],
+  "packages": [
+    "{{.Layout.service.Dir}}",
+    "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}{{end}}",
+    "{{if .Layout.Has \"presenter\"}}{{.Layout.presenter.Dir}}{{end}}"
+  ],
+  "edit": [{ "path": "{{if .Layout.Has \"use_cases\"}}{{.Layout.use_cases}}/create_{{.name}}.py{{else}}{{.Layout.service}}{{end}}", "reason": "regras de negócio de {{.name}}" }]
+}

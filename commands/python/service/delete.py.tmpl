@@ -1,0 +1,6 @@
+class Delete{{.name.Pascal}}:
+    def __init__(self, repository):
+        self.repository = repository
+
+    def execute(self, {{template "owner-param" .}}item_id: int) -> bool:
+        return self.repository.delete({{template "owner-arg" .}}item_id)

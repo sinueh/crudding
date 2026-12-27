@@ -1,0 +1,21 @@
+from abc import ABC, abstractmethod
+
+from {{.Layout.model.Module}} import {{.name.Pascal}}
+
+
+class {{.name.Pascal}}Repository(ABC):
+    @abstractmethod
+    def save(self, item: {{.name.Pascal}}) -> {{.name.Pascal}}:
+        """Insere (id None) ou atualiza o registro e devolve o item com id."""
+
+    @abstractmethod
+    def find_by_id(self, {{template "owner-param" .}}item_id: int) -> {{.name.Pascal}} | None:
+        """Devolve o registro ou None se ele não existe."""
+
+    @abstractmethod
+    def find_all(self{{template "owner-extra-param" .}}) -> list[{{.name.Pascal}}]:
+        """Devolve todos os registros, ordenados por id."""
+
+    @abstractmethod
+    def delete(self, {{template "owner-param" .}}item_id: int) -> bool:
+        """Remove o registro; False se ele não existe."""

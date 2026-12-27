@@ -1,0 +1,10 @@
+{
+  "summary": "entidade e corpos de requisição e resposta, com validação do pydantic",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model em snake_case" },
+    { "name": "fields", "type": "fields", "required": true, "help": "campos do model" }
+  ],
+  "files": [{ "from": "model.py.tmpl", "to": "{{.Layout.model}}" }],
+  "packages": ["{{.Layout.model.Dir}}"],
+  "append": [{ "into": "requirements.txt", "lines": ["pydantic>=2.0"] }]
+}

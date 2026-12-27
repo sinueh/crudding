@@ -1,0 +1,170 @@
+{{- $slash := ""}}{{if eq .Project.Framework "django"}}{{$slash = "/"}}{{end -}}
+{{- if eq .Project.Framework "django"}}
+import importlib
+{{- end}}
+{{- if or (eq .Project.Framework "django") (eq .Project.Framework "raw")}}
+import json
+{{- end}}
+{{- if include "protected" .}}
+import uuid
+{{- end}}
+{{- if eq .Project.Framework "raw"}}
+import threading
+import urllib.error
+import urllib.request
+from http.server import HTTPServer
+{{- end}}
+
+{{- if or (eq .fields.Store "sql") (include "protected" .)}}
+
+import pytest
+{{- end}}
+{{- if eq .Project.Framework "fastapi"}}
+from fastapi.testclient import TestClient
+{{- end}}
+
+{{- if eq .Project.Framework "raw"}}
+
+from {{.Layout.main.Module}} import RouterHandler
+{{- else if eq .Project.Framework "django"}}
+
+importlib.import_module("{{.Layout.main.Module}}")  # configura o Django (settings.configure)
+
+from django.test import Client  # noqa: E402
+{{- else}}
+
+from {{.Layout.main.Module}} import app
+{{- end}}
+{{- if include "protected" .}}
+from {{.Layout.auth.Module}}.security import create_access_token{{if eq .Project.Framework "django"}}  # noqa: E402{{end}}
+from {{.Layout.auth.Module}} import service as auth_service{{if eq .Project.Framework "django"}}  # noqa: E402{{end}}
+{{- end}}
+
+{{- if eq .Project.Framework "fastapi"}}
+
+client = TestClient(app)
+{{- else if eq .Project.Framework "flask"}}
+
+client = app.test_client()
+{{- else if eq .Project.Framework "django"}}
+
+client = Client()
+{{- else}}
+
+_server = HTTPServer(("127.0.0.1", 0), RouterHandler)
+threading.Thread(target=_server.serve_forever, daemon=True).start()
+BASE_URL = f"http://127.0.0.1:{_server.server_port}"
+{{- end}}
+BASE = "/{{.name}}/"
+PAYLOAD = {{.fields.SamplePayload}}
+
+
+def request(method: str, path: str, body: dict | None = None, token: str | None = None) -> tuple[int, object]:
+    """Faz a requisição e devolve (status, JSON da resposta ou None)."""
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+{{- if eq .Project.Framework "fastapi"}}
+    response = client.request(method, path, json=body, headers=headers)
+    return response.status_code, response.json() if response.content else None
+{{- else if eq .Project.Framework "flask"}}
+    response = client.open(path, method=method, json=body, headers=headers)
+    return response.status_code, response.get_json(silent=True)
+{{- else if eq .Project.Framework "django"}}
+    data = json.dumps(body) if body is not None else ""
+    response = client.generic(method, path, data=data, content_type="application/json", headers=headers)
+    return response.status_code, json.loads(response.content) if response.content else None
+{{- else}}
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(BASE_URL + path, data=data, method=method, headers={"Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req) as response:
+            status, content = response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        status, content = exc.code, exc.read()
+    return status, json.loads(content) if content else None
+{{- end}}
+
+
+def item(item_id: int) -> str:
+    return f"{BASE}{item_id}{{$slash}}"
+{{- if eq .fields.Store "sql"}}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _database():
+    """Os testes usam o banco configurado: pulados se ele estiver fora do ar."""
+    try:
+        from {{.Layout.config.Module}} import run_migrations
+
+        run_migrations()
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"banco de dados indisponível: {exc}")
+{{- end}}
+{{- if include "protected" .}}
+
+
+def _token() -> str:
+    """Cadastra um usuário de teste e devolve um token com o papel exigido."""
+    user = auth_service.register(f"{uuid.uuid4()}@example.com", "password123")
+    return create_access_token(user["id"], user["email"], "{{if .roles}}{{index .roles 0}}{{else}}user{{end}}")[0]
+
+
+@pytest.fixture(scope="module")
+def token() -> str:
+    return _token()
+
+
+def test_requires_authentication():
+    status, _ = request("GET", BASE)
+    assert status == 401
+{{- end}}
+{{- if .fields.HasRequired}}
+
+
+def test_create_rejects_missing_fields({{if include "protected" .}}token{{end}}):
+    status, _ = request("POST", BASE, {}{{if include "protected" .}}, token{{end}})
+    assert status == 422
+{{- end}}
+
+
+def test_get_missing_returns_404({{if include "protected" .}}token{{end}}):
+    status, _ = request("GET", item(999999999){{if include "protected" .}}, token=token{{end}})
+    assert status == 404
+{{- if not .fields.HasRequiredRef}}
+
+
+def test_crud({{if include "protected" .}}token{{end}}):
+    {{- $t := ""}}{{if include "protected" .}}{{$t = ", token=token"}}{{end}}
+    status, created = request("POST", BASE, PAYLOAD{{$t}})
+    assert status == 201, created
+    item_id = created["id"]
+
+    status, _ = request("GET", item(item_id){{$t}})
+    assert status == 200
+    status, items = request("GET", BASE{{$t}})
+    assert any(row["id"] == item_id for row in items)
+
+    status, updated = request("PATCH", item(item_id), {{.fields.UpdatePayload}}{{$t}})
+    assert status == 200, updated
+
+    status, _ = request("DELETE", item(item_id){{$t}})
+    assert status == 204
+    status, _ = request("GET", item(item_id){{$t}})
+    assert status == 404
+{{- if .fields.Owner}}
+
+
+def test_other_user_cannot_access(token):
+    status, created = request("POST", BASE, PAYLOAD, token=token)
+    assert status == 201, created
+    other = _token()
+    assert request("GET", item(created["id"]), token=other)[0] == 404
+    assert request("PATCH", item(created["id"]), {{.fields.UpdatePayload}}, token=other)[0] == 404
+    assert request("DELETE", item(created["id"]), token=other)[0] == 404
+    assert all(row["id"] != created["id"] for row in request("GET", BASE, token=other)[1])
+    assert request("DELETE", item(created["id"]), token=token)[0] == 204
+{{- end}}
+{{- else}}
+
+# test_crud não foi gerado: os campos ref obrigatórios precisam de registros
+# existentes nas tabelas referenciadas.
+{{- end}}

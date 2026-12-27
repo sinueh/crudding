@@ -1,0 +1,146 @@
+{{- if eq .fields.Store "sql" -}}
+from contextlib import closing
+from uuid import UUID
+
+{{if eq .fields.Dialect "mysql"}}from pymysql.err import IntegrityError{{else}}from psycopg2 import IntegrityError{{end}}
+
+{{if eq .Project.ORM "sqlalchemy"}}from {{.Layout.config.Module}} import engine{{else}}from {{.Layout.config.Module}} import get_connection{{end}}
+{{- else -}}
+import itertools
+import threading
+{{- end}}
+
+from {{.Layout.model.Module}} import {{.name.Pascal}}{{if eq .fields.Store "sql"}}, {{.name.Pascal}}ConflictError{{end}}
+{{- if .Layout.Has "repository_port"}}
+from {{.Layout.repository_port.Module}} import {{.name.Pascal}}Repository
+{{- end}}
+
+
+{{if eq .fields.Store "sql" -}}
+_COLUMNS = ({{range .fields.List}}"{{.Column}}", {{end}})
+_SELECT = {{.fields.SQL.Select}}
+_SELECT_ONE = {{.fields.SQL.SelectOne}}
+_INSERT = {{.fields.SQL.Insert}}
+_UPDATE = {{.fields.SQL.Update}}
+_DELETE = {{.fields.SQL.Delete}}
+
+
+def _connect():
+    return {{if eq .Project.ORM "sqlalchemy"}}engine.raw_connection(){{else}}get_connection(){{end}}
+
+
+def _execute(query: str, params: tuple = (), fetch: bool = False) -> tuple[list[dict], int, int | None]:
+    """Executa query numa conexão nova; devolve (linhas, rowcount, lastrowid)."""
+    with closing(_connect()) as connection:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(query, params)
+            rows = []
+            if fetch:
+                columns = [column[0] for column in cursor.description]
+                rows = [row if isinstance(row, dict) else dict(zip(columns, row)) for row in cursor.fetchall()]
+            connection.commit()
+            return rows, cursor.rowcount, cursor.lastrowid
+        except IntegrityError as exc:
+            connection.rollback()
+            raise {{.name.Pascal}}ConflictError(str(exc)) from exc
+        finally:
+            cursor.close()
+
+
+def _params(data: dict) -> tuple:
+    return tuple(str(data[column]) if isinstance(data[column], UUID) else data[column] for column in _COLUMNS)
+
+
+def _select_all({{template "owner-only-param" .}}) -> list[dict]:
+    rows, _, _ = _execute(_SELECT{{if .fields.Owner}}, (owner,){{end}}, fetch=True)
+    return rows
+
+
+def _select_one({{template "owner-param" .}}item_id: int) -> dict | None:
+    rows, _, _ = _execute(_SELECT_ONE, (item_id,{{if .fields.Owner}} owner{{end}}), fetch=True)
+    return rows[0] if rows else None
+
+
+def _insert(data: dict) -> int:
+{{- if .fields.SQL.Returning}}
+    rows, _, _ = _execute(_INSERT, _params(data), fetch=True)
+    return rows[0]["id"]
+{{- else}}
+    _, _, last_id = _execute(_INSERT, _params(data))
+    return last_id
+{{- end}}
+
+
+def _update({{template "owner-param" .}}item_id: int, data: dict) -> None:
+    _execute(_UPDATE, _params(data) + (item_id,{{if .fields.Owner}} owner{{end}}))
+
+
+def _delete({{template "owner-param" .}}item_id: int) -> bool:
+    _, count, _ = _execute(_DELETE, (item_id,{{if .fields.Owner}} owner{{end}}))
+    return count > 0
+{{- else -}}
+{{if .Project.Database}}# TODO: o crudding ainda não gera acesso a dados para {{.Project.Database}}; troque este armazenamento em memória.
+{{else}}# Projeto sem banco de dados: os registros ficam em memória (crudding add db <postgres|mysql>).
+{{end -}}
+_COLUMNS = ({{range .fields.List}}"{{.Column}}", {{end}})
+_lock = threading.Lock()
+_items: dict[int, dict] = {}
+_ids = itertools.count(1)
+
+
+def _select_all({{template "owner-only-param" .}}) -> list[dict]:
+    with _lock:
+        return [dict(row) for _, row in sorted(_items.items()){{if .fields.Owner}} if row["{{.fields.Owner.Column}}"] == owner{{end}}]
+
+
+def _select_one({{template "owner-param" .}}item_id: int) -> dict | None:
+    with _lock:
+        row = _items.get(item_id)
+        return dict(row) if row is not None{{if .fields.Owner}} and row["{{.fields.Owner.Column}}"] == owner{{end}} else None
+
+
+def _insert(data: dict) -> int:
+    with _lock:
+        item_id = next(_ids)
+        _items[item_id] = {"id": item_id, **{column: data[column] for column in _COLUMNS}}
+        return item_id
+
+
+def _update({{template "owner-param" .}}item_id: int, data: dict) -> None:
+    with _lock:
+        if item_id in _items{{if .fields.Owner}} and _items[item_id]["{{.fields.Owner.Column}}"] == owner{{end}}:
+            _items[item_id] = {"id": item_id, **{column: data[column] for column in _COLUMNS}}
+
+
+def _delete({{template "owner-param" .}}item_id: int) -> bool:
+    with _lock:
+{{- if .fields.Owner}}
+        if item_id not in _items or _items[item_id]["{{.fields.Owner.Column}}"] != owner:
+            return False
+{{- end}}
+        return _items.pop(item_id, None) is not None
+{{- end}}
+
+
+class {{template "repository-class" .}}{{if .Layout.Has "repository_port"}}({{.name.Pascal}}Repository){{end}}:
+    """Acesso a dados de {{.name}}."""
+
+    def save(self, item: {{.name.Pascal}}) -> {{.name.Pascal}}:
+        data = {column: getattr(item, column) for column in _COLUMNS}
+        if item.id is None:
+            item.id = _insert(data)
+        else:
+            _update({{if .fields.Owner}}item.{{.fields.Owner.Name}}, {{end}}item.id, data)
+        # Relê o registro para devolver os valores como o banco gravou (ex.: decimais).
+        return self.find_by_id({{if .fields.Owner}}item.{{.fields.Owner.Name}}, {{end}}item.id) or item
+
+    def find_by_id(self, {{template "owner-param" .}}item_id: int) -> {{.name.Pascal}} | None:
+        row = _select_one({{template "owner-arg" .}}item_id)
+        return {{.name.Pascal}}(**row) if row is not None else None
+
+    def find_all(self{{template "owner-extra-param" .}}) -> list[{{.name.Pascal}}]:
+        return [{{.name.Pascal}}(**row) for row in _select_all({{template "owner-only-arg" .}})]
+
+    def delete(self, {{template "owner-param" .}}item_id: int) -> bool:
+        return _delete({{template "owner-arg" .}}item_id)

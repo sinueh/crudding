@@ -1,0 +1,77 @@
+package {{.Layout.types.Package}}
+
+{{- with .fields.TypesImports}}
+
+import (
+{{- range .}}
+	"{{.}}"
+{{- end}}
+)
+{{- end}}
+
+// Create{{.name.Pascal}}Request é o corpo do POST: campos obrigatórios não podem faltar.
+type Create{{.name.Pascal}}Request struct {
+{{- range .fields.List}}{{if not .IsOwner}}
+	{{.InDecl}}
+{{- end}}{{end}}
+}
+
+func (r Create{{.name.Pascal}}Request) Validate() error {
+{{- range .fields.List}}{{if and .Required (not .IsOwner)}}
+	if r.{{.Name}} == nil {
+		return errors.New("{{.Column}} é obrigatório")
+	}
+{{- end}}{{end}}
+{{- template "checks" .}}
+	return nil
+}
+
+// Update{{.name.Pascal}}Request é o corpo do PATCH: só os campos enviados mudam.
+type Update{{.name.Pascal}}Request struct {
+{{- range .fields.List}}{{if not .IsOwner}}
+	{{.PatchDecl}}
+{{- end}}{{end}}
+}
+
+func (r Update{{.name.Pascal}}Request) Validate() error {
+{{- template "checks" .}}
+	return nil
+}
+
+type {{.name.Pascal}}Response struct {
+	ID uint `json:"id"`
+{{- range .fields.List}}
+	{{.OutDecl}}
+{{- end}}
+}
+
+{{- define "checks"}}
+{{- range .fields.List}}{{if not .IsOwner}}
+{{- if .MaxLen}}
+	if r.{{.Name}} != nil && len([]rune(*r.{{.Name}})) > {{.MaxLen}} {
+		return errors.New("{{.Column}} deve ter no máximo {{.MaxLen}} caracteres")
+	}
+{{- end}}
+{{- if eq .Kind "date"}}
+	if r.{{.Name}} != nil {
+		if _, err := time.Parse("2006-01-02", *r.{{.Name}}); err != nil {
+			return errors.New("{{.Column}} deve estar no formato AAAA-MM-DD")
+		}
+	}
+{{- end}}
+{{- if eq .Kind "uuid"}}
+	if r.{{.Name}} != nil && (len(*r.{{.Name}}) != 36 || strings.Count(*r.{{.Name}}, "-") != 4) {
+		return errors.New("{{.Column}} deve ser um UUID")
+	}
+{{- end}}
+{{- if .IsUser}}
+	if r.{{.Name}} != nil && *r.{{.Name}} == "" {
+		return errors.New("{{.Column}} não pode ser vazio")
+	}
+{{- else if .IsRef}}
+	if r.{{.Name}} != nil && *r.{{.Name}} == 0 {
+		return errors.New("{{.Column}} deve ser maior que zero")
+	}
+{{- end}}
+{{- end}}{{end}}
+{{- end}}

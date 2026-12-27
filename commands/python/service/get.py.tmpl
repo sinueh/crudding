@@ -1,0 +1,9 @@
+from {{.Layout.model.Module}} import {{.name.Pascal}}
+
+
+class Get{{.name.Pascal}}:
+    def __init__(self, repository):
+        self.repository = repository
+
+    def execute(self, {{template "owner-param" .}}item_id: int) -> {{.name.Pascal}} | None:
+        return self.repository.find_by_id({{template "owner-arg" .}}item_id)

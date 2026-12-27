@@ -1,0 +1,7 @@
+from dataclasses import asdict
+
+from {{.Layout.model.Module}} import {{.name.Pascal}}, {{.name.Pascal}}Out
+
+
+def present_{{.name}}(item: {{.name.Pascal}}) -> dict:
+    return {{.name.Pascal}}Out.model_validate(asdict(item)).model_dump(mode="json")

@@ -1,0 +1,51 @@
+from dataclasses import asdict
+
+from {{.Layout.model.Module}} import {{.name.Pascal}}, {{.name.Pascal}}In, {{.name.Pascal}}Out, {{.name.Pascal}}Patch
+{{- if .Layout.Has "repository_port"}}
+from {{.Layout.repository_port.Module}} import {{.name.Pascal}}Repository
+{{- end}}
+from {{.Layout.repository.Module}} import {{template "repository-class" .}}
+
+
+def _present(item: {{.name.Pascal}}) -> dict:
+    return {{.name.Pascal}}Out.model_validate(asdict(item)).model_dump(mode="json")
+
+
+class {{.name.Pascal}}Service:
+    def __init__(self, repository: {{.name.Pascal}}Repository):
+        self.repository = repository
+
+    def list_all(self{{template "owner-extra-param" .}}) -> list[dict]:
+        return [_present(item) for item in self.repository.find_all({{template "owner-only-arg" .}})]
+
+    def get(self, {{template "owner-param" .}}item_id: int) -> dict | None:
+        item = self.repository.find_by_id({{template "owner-arg" .}}item_id)
+        return _present(item) if item is not None else None
+
+    def create(self, {{template "owner-param" .}}payload: dict) -> dict:
+        data = {{.name.Pascal}}In.model_validate(payload).model_dump()
+{{- if .fields.Owner}}
+        data["{{.fields.Owner.Column}}"] = owner
+{{- end}}
+        return _present(self.repository.save({{.name.Pascal}}(**data)))
+
+    def update(self, {{template "owner-param" .}}item_id: int, payload: dict) -> dict | None:
+        changes = {{.name.Pascal}}Patch.model_validate(payload).model_dump(exclude_unset=True)
+        item = self.repository.find_by_id({{template "owner-arg" .}}item_id)
+        if item is None:
+            return None
+        for column, value in changes.items():
+            setattr(item, column, value)
+        return _present(self.repository.save(item))
+
+    def delete(self, {{template "owner-param" .}}item_id: int) -> bool:
+        return self.repository.delete({{template "owner-arg" .}}item_id)
+
+
+_service = {{.name.Pascal}}Service({{template "repository-class" .}}())
+
+list_all = _service.list_all
+get = _service.get
+create = _service.create
+update = _service.update
+delete = _service.delete
