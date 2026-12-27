@@ -263,3 +263,16 @@ func TestPythonORMUsesInstalledDriver(t *testing.T) {
 		}
 	}
 }
+
+// Quem herda os campos de outra execução depende dela: sem model order, a
+// migration order nem é lida de novo.
+func TestInheritedArgsAreADependency(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "flat"}, "db postgres -- model order total:decimal -- migration order")
+	if _, err := command.Remove(root, "model", "order"); err == nil || !strings.Contains(err.Error(), "crudding remove migration order") {
+		t.Errorf("remove model order: %v", err)
+	}
+	mustRemove(t, root, "migration order")
+	mustRemove(t, root, "model order")
+	// Com os campos dados à migração, sem model, não há de quem depender.
+	mustAdd(t, root, "migration audit at:datetime")
+}

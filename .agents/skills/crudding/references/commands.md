@@ -67,7 +67,7 @@ Antes, ponha a linha `// crudding:workers` no `main`, onde as chamadas devem ent
 | `name` | nome do argumento |
 | `type` | `string` (padrão); `name` (snake_case, obrigatório, no máximo um, identifica a execução); `flag` (`--protected`); `list` (separado por vírgula); `fields` (campos `nome:tipo`, exige um `name`) |
 | `help`, `default`, `choices`, `required` | |
-| `inherit` | usa o valor que outro comando recebeu para o mesmo nome: com `"inherit": "model"`, `service product` lê os campos de `model product` |
+| `inherit` | usa o valor que outro comando recebeu para o mesmo nome: com `"inherit": "model"`, `service product` lê os campos de `model product`, e passa a depender dele (o `remove` de `model product` é recusado enquanto ele existir) |
 | `refs` | em `fields`: cada `x:ref` exige que este comando já tenha sido executado para `x` |
 
 Os obrigatórios podem ser posicionais, na ordem declarada. Os opcionais só pelo nome: `queue:emails` ou `--queue emails`.

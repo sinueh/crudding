@@ -291,6 +291,13 @@ func (s *session) requires(recipe Recipe, scope *scope, values map[string]string
 	if err != nil {
 		return nil, err
 	}
+	// Quem herda argumentos de outra execução (migration product, os campos de
+	// model product) depende dela: sem ela, nem a receita dele é lida de novo.
+	for _, arg := range recipe.Args {
+		if key := manifest.Key(arg.Inherit, recipe.runName(values)); arg.Inherit != "" && s.m.Has(key) && key != recipe.key(values) {
+			appendNew(&keys, key)
+		}
+	}
 	if arg, ok := recipe.argOf(TypeFields); ok {
 		list, err := parseFields(s.m, values[arg.Name])
 		if err != nil {
