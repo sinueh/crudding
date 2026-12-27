@@ -1,0 +1,74 @@
+{{- $ts := eq .Project.Runtime "ts" -}}
+import { createServer{{if $ts}}, type IncomingMessage{{end}} } from "node:http";
+import { errorResponse, HttpError{{if $ts}}, type HttpResponse, type Route, type RunningServer{{end}} } from "{{importPath .Layout.server .Layout.http}}";
+
+const MAX_BODY = 1024 * 1024;
+
+// "/product/:id" vira uma expressão regular com um grupo por parâmetro.
+function compile(route{{if $ts}}: Route{{end}}) {
+  const source = route.path.replace(/\/+$/, "").replace(/:(\w+)/g, "(?<$1>[^/]+)");
+  return { route, pattern: new RegExp(`^${source}/?$`) };
+}
+
+async function readBody(request{{if $ts}}: IncomingMessage{{end}}) {
+  const chunks{{if $ts}}: Buffer[]{{end}} = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size <= MAX_BODY) {
+      chunks.push(chunk);
+    } // o excesso é lido e descartado, para a resposta chegar ao cliente
+  }
+  if (size > MAX_BODY) {
+    throw new HttpError(413, "corpo grande demais");
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  try {
+    return text === "" ? undefined : JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "corpo JSON inválido");
+  }
+}
+
+export function startServer(routes{{if $ts}}: Route[]{{end}}, port = Number(process.env.PORT ?? 3000)){{if $ts}}: Promise<RunningServer>{{end}} {
+  const compiled = routes.map(compile);
+
+  async function dispatch(request{{if $ts}}: IncomingMessage{{end}}){{if $ts}}: Promise<HttpResponse>{{end}} {
+    const url = URL.parse(request.url ?? "/", "http://localhost");
+    for (const { route, pattern } of url ? compiled : []) {
+      const match = route.method === request.method ? pattern.exec(url{{if $ts}}!{{end}}.pathname) : null;
+      if (!match) {
+        continue;
+      }
+      const params{{if $ts}}: Record<string, string>{{end}} = {};
+      for (const [key, value] of Object.entries(match.groups ?? {})) {
+        try {
+          params[key] = decodeURIComponent(value);
+        } catch {
+          throw new HttpError(400, "endereço inválido");
+        }
+      }
+      const query = Object.fromEntries(url{{if $ts}}!{{end}}.searchParams);
+      return route.handler({ params, query, headers: request.headers, body: await readBody(request) });
+    }
+    return { status: 404, body: { error: "rota não encontrada" } };
+  }
+
+  const server = createServer(async (request, response) => {
+    const result = await dispatch(request).catch(errorResponse);
+    if (result.body === undefined) {
+      response.writeHead(result.status).end();
+      return;
+    }
+    response.writeHead(result.status, { "content-type": "application/json" }).end(JSON.stringify(result.body));
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, () => {
+      const address = server.address(){{if $ts}} as { port: number }{{end}};
+      console.log(`API em http://localhost:${address.port}`);
+      resolve({ port: address.port, close: () => new Promise((done) => server.close(() => done())) });
+    });
+  });
+}

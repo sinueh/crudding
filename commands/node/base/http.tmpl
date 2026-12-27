@@ -1,0 +1,69 @@
+{{- $ts := eq .Project.Runtime "ts" -}}
+// O HTTP sem framework: um handler recebe { params, query, headers, body, user } e
+// devolve { status, body }. Só o server.{{.Project.Runtime}} conhece o framework.
+{{- if $ts}}
+import type { IncomingHttpHeaders } from "node:http";
+import type { z } from "zod";
+
+export interface RequestUser {
+  id: string;
+  email: string;
+  role: string;
+}
+
+export interface HttpRequest {
+  params: Record<string, string>;
+  query: Record<string, unknown>;
+  headers: IncomingHttpHeaders;
+  body: unknown;
+  user?: RequestUser; // quem fez login, nas rotas protegidas
+}
+
+export interface HttpResponse {
+  status: number;
+  body?: unknown;
+}
+
+export interface Route {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string; // com parâmetros: /product/:id
+  handler: (request: HttpRequest) => HttpResponse | Promise<HttpResponse>;
+}
+
+export interface RunningServer {
+  port: number;
+  close: () => Promise<void>;
+}
+{{- end}}
+
+// Lançado em qualquer ponto de um handler, vira a resposta { error, details }.
+export class HttpError extends Error {
+{{- if $ts}}
+  readonly status: number;
+  readonly details?: unknown;
+{{end}}
+  constructor(status{{if $ts}}: number{{end}}, message{{if $ts}}: string{{end}}, details{{if $ts}}?: unknown{{end}}) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+// Valida o corpo com um schema do zod; se não servir, responde 400 com os campos.
+export function parseBody{{if $ts}}<S extends z.ZodType>{{end}}(schema{{if $ts}}: S{{end}}, body{{if $ts}}: unknown{{end}}){{if $ts}}: z.output<S>{{end}} {
+  const result = schema.safeParse(body ?? {});
+  if (!result.success) {
+    const details = result.error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message }));
+    throw new HttpError(400, "dados inválidos", details);
+  }
+  return result.data;
+}
+
+// A resposta de um erro: o que não é HttpError vai para o log e vira 500.
+export function errorResponse(error{{if $ts}}: unknown{{end}}){{if $ts}}: HttpResponse{{end}} {
+  if (error instanceof HttpError) {
+    return { status: error.status, body: { error: error.message, details: error.details } };
+  }
+  console.error(error);
+  return { status: 500, body: { error: "erro interno" } };
+}

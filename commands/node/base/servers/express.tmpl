@@ -1,0 +1,46 @@
+{{- $ts := eq .Project.Runtime "ts" -}}
+import express{{if $ts}}, { type NextFunction, type Request, type Response }{{end}} from "express";
+import { errorResponse, HttpError{{if $ts}}, type HttpResponse, type Route, type RunningServer{{end}} } from "{{importPath .Layout.server .Layout.http}}";
+
+function send(response{{if $ts}}: Response{{end}}, result{{if $ts}}: HttpResponse{{end}}) {
+  response.status(result.status);
+  if (result.body === undefined) {
+    response.end();
+  } else {
+    response.json(result.body);
+  }
+}
+
+export function startServer(routes{{if $ts}}: Route[]{{end}}, port = Number(process.env.PORT ?? 3000)){{if $ts}}: Promise<RunningServer>{{end}} {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "1mb" }));
+
+  for (const route of routes) {
+    const method = route.method.toLowerCase(){{if $ts}} as "get" | "post" | "put" | "patch" | "delete"{{end}};
+    // O Express 5 encaminha os erros de handlers async para o tratamento abaixo.
+    app[method](route.path, async (request{{if $ts}}: Request{{end}}, response{{if $ts}}: Response{{end}}) => {
+      const { params, query, headers, body } = request;
+      send(response, await route.handler({ params{{if $ts}}: params as Record<string, string>{{end}}, query, headers, body }));
+    });
+  }
+
+  app.use((_request{{if $ts}}: Request{{end}}, response{{if $ts}}: Response{{end}}) => send(response, { status: 404, body: { error: "rota não encontrada" } }));
+  app.use((error{{if $ts}}: Error & { status?: number }{{end}}, _request{{if $ts}}: Request{{end}}, response{{if $ts}}: Response{{end}}, _next{{if $ts}}: NextFunction{{end}}) => {
+    // Erros do próprio express (ex.: JSON inválido) têm status 4xx.
+    const known = !(error instanceof HttpError) && error.status !== undefined && error.status < 500;
+    send(response, errorResponse(known ? new HttpError(error.status{{if $ts}}!{{end}}, error.message) : error));
+  });
+
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, (error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      const address = server.address(){{if $ts}} as { port: number }{{end}};
+      console.log(`API em http://localhost:${address.port}`);
+      resolve({ port: address.port, close: () => new Promise((done) => server.close(() => done())) });
+    });
+  });
+}

@@ -1,15 +1,19 @@
 {
-  "summary": "esqueleto do projeto com um exemplo de API em memória",
+  "summary": "esqueleto do projeto: servidor HTTP, rotas e os markers dos outros comandos",
   "once": true,
   "files": [
     { "from": "package.json.tmpl", "to": "package.json" },
-    { "from": "{{.Project.Architecture}}/{{.Project.Runtime}}", "to": ".", "raw": true },
-    { "from": "servers/{{.Project.Framework}}.{{.Project.Runtime}}", "to": "{{.Layout.server}}", "raw": true },
-    { "when": "{{eq .Project.Runtime \"ts\"}}", "from": "types.ts", "to": "{{.Layout.types}}", "raw": true },
+    { "from": "main.tmpl", "to": "{{.Layout.main}}" },
+    { "from": "env.tmpl", "to": "{{.Layout.env}}" },
+    { "from": "routes.tmpl", "to": "{{.Layout.routes}}" },
+    { "from": "http.tmpl", "to": "{{.Layout.http}}" },
+    { "from": "servers/{{.Project.Framework}}.tmpl", "to": "{{.Layout.server}}" },
     { "when": "{{eq .Project.Runtime \"ts\"}}", "from": "tsconfig.json", "to": "tsconfig.json", "raw": true },
     { "from": "README.md.tmpl", "to": "README.md" },
     { "from": "gitignore", "to": ".gitignore", "raw": true }
   ],
+  "routes": ["GET /health"],
   "vars": { "Run": "npm start" },
-  "next": ["npm install"]
+  "next": ["npm install"],
+  "outline": ["{{.Layout.http}}"]
 }
