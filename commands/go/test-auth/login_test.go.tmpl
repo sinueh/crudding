@@ -1,0 +1,27 @@
+{{- $sql := or (eq .Project.Database "postgres") (eq .Project.Database "mysql") -}}
+package {{.Layout.routes.Package}}
+
+import (
+	"github.com/google/uuid"
+
+	authsecurity "{{.Project.GoModule}}/{{.Layout.auth}}/security"
+)
+
+// login cria um usuário com o papel role e devolve o token dele.
+func (a *testAPI) login(role string) string {
+	a.t.Helper()
+	id := uuid.NewString()
+	email := id + "@example.com"
+{{- if $sql}}
+	if a.db != nil {
+		if _, err := a.db.Exec({{if eq .Project.Database "mysql"}}"INSERT INTO users (id, email, password_hash, role) VALUES (?, ?, '', ?)"{{else}}"INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, '', $3)"{{end}}, id, email, role); err != nil {
+			a.t.Fatal(err)
+		}
+	}
+{{- end}}
+	token, _, err := authsecurity.NewTokenService().GenerateAccessToken(id, email, role)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return token
+}

@@ -73,6 +73,7 @@ crudding add <comando> --help
 | `db <postgres\|mysql\|mongo>` | conexão, migrações e docker-compose. Python aceita `orm:sqlalchemy` |
 | `auth [--refresh]` | `/auth/register`, `/auth/login`, `/auth/me` (e `/auth/refresh`) com JWT e proteção de rotas. Python aceita `hasher:argon2id` |
 | `compose <banco>` | só o docker-compose e o `.env.example` (o `db` já inclui) |
+| `test-base`, `test-auth`, `test-db` | base dos testes em Go; o `crud` já traz as que servem |
 
 - `repository`, `service`, `handler` e `test` leem os campos do `model`; não os repita.
 - `crud` e `handler` aceitam `--protected` (exige login) e `roles:admin,editor` (exige um dos papéis). Os dois precisam de `auth`. O cadastro sempre cria o papel `user`; os outros são dados direto no banco.
@@ -81,6 +82,21 @@ crudding add <comando> --help
 - Node só tem `base` (com um exemplo em memória), `db` e `compose`: escreva os CRUDs à mão seguindo o exemplo.
 
 Tipos, SQL e migrações: [references/fields.md](references/fields.md).
+
+## Testar a regra de negócio (Go)
+
+O `crud` deixa prontos, no pacote das rotas, os helpers para os seus testes. Não escreva outros:
+
+```go
+func TestCheckout(t *testing.T) {
+	api := databaseAPI(t) // banco novo só deste teste, já migrado; memoryAPI(t) usa memória
+	token := api.login("user") // cria um usuário com esse papel
+	body := api.expect(http.StatusCreated, http.MethodPost, "/api/v1/order", token, `{}`)
+	// api.request devolve o status sem conferir (requisições concorrentes); api.db é o *sql.DB
+}
+```
+
+O `databaseAPI` usa `TEST_DATABASE_URL` (exemplo no `.env.example`); sem ela, o teste é pulado. SQL escrito à mão não roda em memória: teste com ele.
 
 ## Desfazer
 

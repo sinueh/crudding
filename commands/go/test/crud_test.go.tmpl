@@ -1,97 +1,51 @@
+{{- $protected := include "protected" . -}}
+{{- $token := `""`}}{{if $protected}}{{$token = "token"}}{{end -}}
+{{- $role := "user"}}{{if .roles}}{{$role = index .roles 0}}{{end -}}
 package {{.Layout.test.Package}}
 
 import (
 	"encoding/json"
 	"fmt"
-{{- if eq .Project.Framework "fiber"}}
-	"io"
-{{- end}}
 	"net/http"
-	"net/http/httptest"
+{{- if .fields.Owner}}
 	"strings"
-	"testing"
-{{- if include "protected" .}}
-
-	authsecurity "{{.Project.GoModule}}/{{.Layout.auth}}/security"
 {{- end}}
+	"testing"
 )
 
-// Test{{.name.Pascal}}CRUD exercita as rotas de {{.name}} com o armazenamento em memória (sem banco).
+// Test{{.name.Pascal}}CRUD exercita as rotas de {{.name}} com os dados em memória.
 func Test{{.name.Pascal}}CRUD(t *testing.T) {
-	router := SetupRouter()
-{{- if include "protected" .}}
-	token, _, err := authsecurity.NewTokenService().GenerateAccessToken("123e4567-e89b-12d3-a456-426614174000", "test@example.com", "{{if .roles}}{{index .roles 0}}{{else}}user{{end}}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	authorization := ""
-{{- end}}
-	request := func(method, path, body string) (int, string) {
-		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-{{- if include "protected" .}}
-		if authorization != "" {
-			req.Header.Set("Authorization", authorization)
-		}
-{{- end}}
-{{- if eq .Project.Framework "fiber"}}
-		res, err := router.Test(req, -1)
-		if err != nil {
-			t.Fatalf("%s %s: %v", method, path, err)
-		}
-		defer res.Body.Close()
-		data, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(data)
-{{- else}}
-		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, req)
-		return recorder.Code, recorder.Body.String()
-{{- end}}
-	}
-	expect := func(method, path, body string, want int) string {
-		t.Helper()
-		code, response := request(method, path, body)
-		if code != want {
-			t.Fatalf("%s %s = %d, want %d: %s", method, path, code, want, response)
-		}
-		return response
-	}
-
+	api := memoryAPI(t)
 	base := "/api/v1/{{.name}}"
-{{- if include "protected" .}}
-	expect(http.MethodGet, base, "", http.StatusUnauthorized)
-	authorization = "Bearer " + token
+{{- if $protected}}
+	token := api.login("{{$role}}")
+	api.expect(http.StatusUnauthorized, http.MethodGet, base, "", "")
 {{- end}}
 {{- if .fields.HasRequired}}
-	expect(http.MethodPost, base, `{}`, http.StatusBadRequest)
+	api.expect(http.StatusBadRequest, http.MethodPost, base, {{$token}}, `{}`)
 {{- end}}
 	var created struct {
 		ID uint `json:"id"`
 	}
-	if err := json.Unmarshal([]byte(expect(http.MethodPost, base, {{.fields.SamplePayload}}, http.StatusCreated)), &created); err != nil {
+	if err := json.Unmarshal([]byte(api.expect(http.StatusCreated, http.MethodPost, base, {{$token}}, {{.fields.SamplePayload}})), &created); err != nil {
 		t.Fatal(err)
 	}
 	item := fmt.Sprintf("%s/%d", base, created.ID)
 
-	expect(http.MethodGet, item, "", http.StatusOK)
-	expect(http.MethodGet, base, "", http.StatusOK)
+	api.expect(http.StatusOK, http.MethodGet, item, {{$token}}, "")
+	api.expect(http.StatusOK, http.MethodGet, base, {{$token}}, "")
 {{- if .fields.Owner}}
 
 	// Outro usuário não enxerga nem altera o registro.
-	other, _, err := authsecurity.NewTokenService().GenerateAccessToken("223e4567-e89b-12d3-a456-426614174000", "other@example.com", "{{if .roles}}{{index .roles 0}}{{else}}user{{end}}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	authorization = "Bearer " + other
-	expect(http.MethodGet, item, "", http.StatusNotFound)
-	expect(http.MethodDelete, item, "", http.StatusNotFound)
-	if list := expect(http.MethodGet, base, "", http.StatusOK); strings.TrimSpace(list) != "[]" {
+	other := api.login("{{$role}}")
+	api.expect(http.StatusNotFound, http.MethodGet, item, other, "")
+	api.expect(http.StatusNotFound, http.MethodDelete, item, other, "")
+	if list := api.expect(http.StatusOK, http.MethodGet, base, other, ""); strings.TrimSpace(list) != "[]" {
 		t.Fatalf("GET %s de outro usuário = %s, want []", base, list)
 	}
-	authorization = "Bearer " + token
+
 {{- end}}
-	expect(http.MethodPatch, item, {{.fields.UpdatePayload}}, http.StatusOK)
-	expect(http.MethodDelete, item, "", http.StatusNoContent)
-	expect(http.MethodGet, item, "", http.StatusNotFound)
+	api.expect(http.StatusOK, http.MethodPatch, item, {{$token}}, {{.fields.UpdatePayload}})
+	api.expect(http.StatusNoContent, http.MethodDelete, item, {{$token}}, "")
+	api.expect(http.StatusNotFound, http.MethodGet, item, {{$token}}, "")
 }

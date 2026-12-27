@@ -197,7 +197,8 @@ func (s *session) run(recipe Recipe, values map[string]string) error {
 }
 
 // use executa os comandos de recipe.Use que ainda não foram executados e devolve
-// as chaves dos que rodaram agora.
+// as chaves deles e as dos que outro comando já tinha executado por use: esses
+// passam a ter mais de um dono. Os que o usuário rodou à parte são só dele.
 func (s *session) use(recipe Recipe, scope *scope) ([]string, error) {
 	var used []string
 	for index, use := range recipe.Use {
@@ -226,7 +227,10 @@ func (s *session) use(recipe Recipe, scope *scope) ([]string, error) {
 				values[key] = value
 			}
 		}
-		if s.m.Has(other.key(values)) {
+		if key := other.key(values); s.m.Has(key) {
+			if usedBy(s.m.Commands, key) {
+				used = append(used, key)
+			}
 			continue
 		}
 		if err := s.run(other, values); err != nil {
@@ -235,6 +239,11 @@ func (s *session) use(recipe Recipe, scope *scope) ([]string, error) {
 		used = append(used, other.key(values))
 	}
 	return used, nil
+}
+
+// usedBy diz se alguma das execuções tem key em uses.
+func usedBy(runs []manifest.Run, key string) bool {
+	return slices.ContainsFunc(runs, func(run manifest.Run) bool { return slices.Contains(run.Uses, key) })
 }
 
 // requires confere as dependências, incluindo as dos campos ref.

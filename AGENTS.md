@@ -83,7 +83,7 @@ internal/test/               # testes
 
 ### `remove`
 
-Usa só o `Run` gravado, nunca a receita. Desfaz também os `uses`, na ordem inversa, e recusa se outra execução tem em `requires` algo que sairia. Três tipos de registro têm regra própria:
+Usa só o `Run` gravado, nunca a receita. Desfaz também os `uses`, na ordem inversa, menos os que outra execução também usa (ex.: `test-base`), e recusa se outra execução tem em `requires` algo que sairia. Três tipos de registro têm regra própria:
 
 - `inserts` com `each` (linhas avulsas: imports, dependências) podem ter mais de um dono e só saem com o último. Uma linha que já era do usuário nunca é anotada;
 - `shared` (`docker-compose.yml`, `.env.example`, `__init__.py`) só é apagado quando volta ao conteúdo inicial e ninguém mais usa;

@@ -1,0 +1,60 @@
+package {{.Layout.routes.Package}}
+
+import (
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/go-sql-driver/mysql"
+{{range imports "routes" "config"}}
+	"{{.}}"
+{{- end}}
+)
+
+// databaseAPI sobe a API num database novo do banco TEST_DATABASE_URL, com as
+// migrações aplicadas, e o apaga no fim. Sem a variável, o teste é pulado.
+func databaseAPI(t *testing.T) *testAPI {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("defina TEST_DATABASE_URL para rodar os testes com banco (veja .env.example)")
+	}
+	address, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := config.ConnectMySQL(config.MySQLConfig{DSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	address.DBName = "test_" + strings.ToLower(rand.Text())
+	if _, err := admin.Exec("CREATE DATABASE `" + address.DBName + "`"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP DATABASE `" + address.DBName + "`"); err != nil {
+			t.Error(err)
+		}
+	})
+
+	db, err := config.ConnectMySQL(config.MySQLConfig{DSN: address.FormatDSN()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	dir := "migrations" // o teste roda na pasta do pacote; as migrações ficam na do go.mod
+	for range 10 {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "go.mod")); err == nil {
+			break
+		}
+		dir = filepath.Join("..", dir)
+	}
+	if err := config.MigrateMySQL(db, dir); err != nil {
+		t.Fatal(err)
+	}
+	return &testAPI{t: t, router: SetupRouter(db), db: db}
+}

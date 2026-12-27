@@ -30,7 +30,7 @@ func TestCLIProjectLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	created := runJSON(t, "new", "n:loja", "lang:go", "--framework=gin", "a:layered", "d:postgres", "--", "crud", "category", "name:str")
-	if strings.Join(created.Executed, "|") != "base|compose postgres|db postgres|model category|migration category|repository category|service category|handler category|test category|crud category" {
+	if strings.Join(created.Executed, "|") != "base|compose postgres|db postgres|model category|migration category|repository category|service category|handler category|test-base|test-db|test category|crud category" {
 		t.Errorf("executed = %q", created.Executed)
 	}
 	if created.Next[0] != "cd loja" || created.Next[len(created.Next)-1] != "go run ./cmd/api" {

@@ -255,3 +255,30 @@ func TestRemoveBlockOnlyRemovesFirstMatchingSequence(t *testing.T) {
 		t.Fatal("RemoveBlock aceitou linhas que não são seguidas")
 	}
 }
+
+// Um comando que mais de um usa só sai com o último deles; o que o usuário rodou
+// à parte, nunca.
+func TestSharedUse(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"base-kit.crud": `{"once": true, "files": [{"from": "f", "to": "base-kit"}]}`, "base-kit/f": "b",
+		"kit.crud": `{"once": true, "requires": ["base-kit"], "use": [{"command": "base-kit"}], "files": [{"from": "f", "to": "kit"}]}`, "kit/f": "k",
+		"page.crud": `{"args": [{"name": "name", "type": "name"}], "requires": ["kit"], "use": [{"command": "kit"}], "files": [{"from": "f", "to": "{{.name}}"}]}`, "page/f": "p",
+	})
+	before := readTree(t, root)
+	mustAdd(t, root, "page a -- page b")
+	if _, err := command.Remove(root, "kit", ""); err == nil || !strings.Contains(err.Error(), "remove page") {
+		t.Errorf("remove kit: %v", err)
+	}
+	mustRemove(t, root, "page a")
+	if !exists(root, "kit") || !exists(root, "base-kit") || exists(root, "a") {
+		t.Error("remove page a deveria levar só a página")
+	}
+	mustRemove(t, root, "page b")
+	assertSameTree(t, before, readTree(t, root))
+
+	mustAdd(t, root, "kit -- page a")
+	mustRemove(t, root, "page a")
+	if !exists(root, "kit") {
+		t.Error("remove page a levou o kit que o usuário adicionou")
+	}
+}

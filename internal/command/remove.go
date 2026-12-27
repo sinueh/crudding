@@ -14,8 +14,9 @@ import (
 
 // Remove desfaz a execução name de command, e as dos comandos que ela usou, só
 // com o que está no project.crud: a receita não precisa mais existir. Com name
-// vazio e uma única execução de command, remove essa. Recusa se outra execução
-// depende de alguma delas.
+// vazio e uma única execução de command, remove essa. Um comando usado por mais de
+// uma execução só sai com a última. Recusa se outra execução depende de alguma
+// das que sairiam.
 func Remove(root, command, name string) (Result, error) {
 	m, err := manifest.Read(filepath.Join(root, manifest.FileName))
 	if err != nil {
@@ -44,7 +45,23 @@ func Remove(root, command, name string) (Result, error) {
 			collect(used)
 		}
 	}
-	collect(manifest.Key(command, name))
+	target := manifest.Key(command, name)
+	collect(target)
+	// Fica o que uma execução que não vai sair também usa, e o que ele usa.
+	for changed := true; changed; {
+		changed = false
+		var remaining []manifest.Run
+		for _, run := range m.Commands {
+			if !slices.Contains(targets, run.Key()) {
+				remaining = append(remaining, run)
+			}
+		}
+		targets = slices.DeleteFunc(targets, func(key string) bool {
+			keep := key != target && usedBy(remaining, key)
+			changed = changed || keep
+			return keep
+		})
+	}
 	for _, run := range m.Commands {
 		if slices.Contains(targets, run.Key()) {
 			continue

@@ -1,0 +1,10 @@
+{
+  "summary": "testes com o banco de verdade, cada um com os dados só dele",
+  "once": true,
+  "requires": ["db {{or .Project.Database \"postgres\"}}", "test-base"],
+  "use": [{ "command": "test-base" }],
+  "files": [{ "from": "{{.Project.Database}}_test.go.tmpl", "to": "{{template \"test-dir\" .}}api_database_test.go" }],
+  "inserts": [
+    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "from": "{{.Project.Database}}.env.tmpl" }
+  ]
+}

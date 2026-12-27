@@ -6,7 +6,12 @@
     { "name": "roles", "type": "list", "inherit": "handler" },
     { "name": "fields", "type": "fields", "inherit": "model" }
   ],
-  "requires": ["handler {{.name}}"],
+  "requires": ["handler {{.name}}", "test-base", "{{if include \"protected\" .}}test-auth{{end}}"],
+  "use": [
+    { "command": "test-base" },
+    { "when": "{{.fields.Dialect}}", "command": "test-db" },
+    { "when": "{{include \"protected\" .}}", "command": "test-auth" }
+  ],
   "files": [{ "from": "crud_test.go.tmpl", "to": "{{.Layout.test}}" }],
   "next": ["go test ./..."]
 }
