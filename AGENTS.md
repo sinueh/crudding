@@ -126,7 +126,7 @@ Um texto é um arquivo criado. Do código inserido só fica um código curto (`p
 - o lock não tem o comando (foi apagado): vale o que a receita diz, e a próxima gravação o refaz. O número da migração vira um padrão, e o arquivo é achado no disco;
 - as duas coisas: `Lost`, e o `remove` dele é recusado.
 
-Ao copiar um projeto para um template ou de um template, `renameRuns` refaz os códigos com as linhas já renomeadas.
+Ao copiar um projeto para um template ou de um template, `renameRuns` refaz os códigos com as linhas já renomeadas. O nome do comando nunca é trocado, só o que vem depois dele, e os caminhos em `.crudding/commands/` também não: são nomes de receitas.
 
 A versão 2 trazia o registro de cada execução no `project.crud`, e por pouco tempo ele ficou em `.crudding/runs/`. As duas são lidas (`Legacy`), usadas como estão no primeiro comando e convertidas na primeira gravação. A versão 1 é recusada, com a indicação de rodar `crudding init`. `service product` conhece os campos de `model product` porque um comando herda os argumentos de outro (`inherit`).
 

@@ -14,7 +14,7 @@ crudding template update api-padrao                # só os baixados com pull; n
 ```
 
 - **Passe sempre o nome do projeto** em `template use`: sem ele, a CLI pergunta.
-- O nome do template é trocado pelo do projeto nos caminhos e nos textos, como foi escrito, em `kebab-case` e em `snake_case`, só como palavra inteira: um template `api` muda `api/`, `api_test.go` e `api :=`, mas não `fastapi` nem `apiKey`. Mesmo assim, evite nomes que sejam palavras comuns do código (`api`, `app`): uma variável `api` também vira o nome do projeto.
+- O nome do template é trocado pelo do projeto nos caminhos e nos textos, como foi escrito, em `kebab-case` e em `snake_case`, só como palavra inteira: um template `api` muda `api/`, `api_test.go` e `api :=`, mas não `fastapi` nem `apiKey`. Mesmo assim, evite nomes que sejam palavras comuns do código (`api`, `app`): uma variável `api` também vira o nome do projeto. Os nomes dos comandos não mudam, nem os das receitas em `.crudding/commands/`: um template `base` ou `crud` continua com os comandos `base` e `crud`.
 - Vão todos os arquivos, menos `.git`, `.env`, `node_modules`, `.venv`, `venv`, `__pycache__` e os padrões de `ignore` no `project.crud` (como no `.gitignore`: `"*.log"`, `"/dist"`). Confira se não há segredos em outros arquivos antes de exportar ou publicar.
 - Nada é sobrescrito e links simbólicos são recusados.
 - `pull` usa o `git` e as credenciais da máquina, sem pedir senha.

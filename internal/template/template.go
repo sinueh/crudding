@@ -286,7 +286,10 @@ func copyProject(source, target, name string, origin *manifest.Template) (result
 			}
 			return nil
 		}
-		renamed := rename.Replace(rel)
+		renamed := rel
+		if !strings.HasPrefix(rel+"/", manifest.CommandsDir+"/") { // o nome de uma receita é o do comando
+			renamed = rename.Replace(rel)
+		}
 		output := filepath.Join(target, filepath.FromSlash(renamed))
 		if entry.IsDir() {
 			return os.MkdirAll(output, 0o755)
@@ -402,11 +405,24 @@ func renameRuns(rename *project.WordReplacer, source string, runs []manifest.Run
 		}
 		return renamed
 	}
+	// O comando é o nome de uma receita: só o que vem depois dele muda. Um
+	// template chamado "base" não pode virar o comando base em outro.
+	afterCommand := func(text string) string {
+		command, rest, ok := strings.Cut(text, " ")
+		if !ok {
+			return text
+		}
+		return command + " " + rename.Replace(rest)
+	}
 	renamed := make([]manifest.Run, len(runs))
 	for index, run := range runs {
-		run.Line = rename.Replace(run.Line)
-		run.Command, run.Name, _ = strings.Cut(rename.Replace(run.Key()), " ")
-		run.Uses, run.Files, run.Kept, run.Merged = list(run.Uses), list(run.Files), list(run.Kept), list(run.Merged)
+		run.Line = afterCommand(run.Line)
+		run.Name = rename.Replace(run.Name)
+		run.Files, run.Kept, run.Merged = list(run.Files), list(run.Kept), list(run.Merged)
+		run.Uses = slices.Clone(run.Uses)
+		for index := range run.Uses {
+			run.Uses[index] = afterCommand(run.Uses[index])
+		}
 		run.Shared, run.Inserts, run.Merges = slices.Clone(run.Shared), slices.Clone(run.Inserts), slices.Clone(run.Merges)
 		for index := range run.Shared {
 			run.Shared[index].Path = rename.Replace(run.Shared[index].Path)
