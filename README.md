@@ -111,6 +111,13 @@ So a recipe with the same name replaces the built-in one, even inside `crud`. To
 crudding commands copy service      # → .crudding/commands/service.crud and service/
 ```
 
+If what you want is "another one like this", write the first one by hand and turn it into a command. Copies get the new name in every form (`sample_job`, `SampleJob`, `sampleJob`, `sample-job`), and the lines about it in the shared files are repeated:
+
+```sh
+crudding commands create job sample_job src/jobs/sample_job.py tests/test_sample_job.py --register src/jobs/__init__.py
+crudding add job send_email
+```
+
 Share commands through git:
 
 ```sh

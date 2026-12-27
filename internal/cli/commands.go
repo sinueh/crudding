@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -24,9 +27,19 @@ projeto, os de todas as linguagens). Vêm de três lugares; os primeiros ganham:
 uso:
   crudding commands                                  lista
   crudding commands copy <comando>                   copia um comando para o projeto, para editar
+  crudding commands create <comando> <exemplo> <arquivo ou pasta>... [--register <arquivo>]...
+                                                     cria um comando que faz cópias de um exemplo
   crudding commands pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
                                                      baixa um pacote de um repositório git
   crudding commands update <pacote>                  atualiza um pacote baixado com pull
+
+create transforma em comando algo que já existe no projeto. <exemplo> é o nome dele
+em snake_case; a cópia troca esse nome em todas as formas (pedido_exemplo,
+PedidoExemplo, pedidoExemplo, pedido-exemplo). --register são os arquivos
+compartilhados (rotas, imports) cujas linhas sobre o exemplo também se repetem:
+
+  crudding commands create tarefa tarefa_exemplo src/tarefas/tarefa_exemplo.py --register src/rotas.py
+  crudding add tarefa enviar_email
 
 Como escrever um comando: references/commands.md da skill (crudding skill).
 `
@@ -43,12 +56,14 @@ func runCommands(args []string, stdout io.Writer) error {
 	switch args[0] {
 	case "copy":
 		return copyCommand(args[1:], stdout, asJSON)
+	case "create":
+		return createCommand(args[1:], stdout, asJSON)
 	case "pull":
 		return pullCommands(args[1:], stdout, asJSON)
 	case "update":
 		return updateCommands(args[1:], stdout, asJSON)
 	}
-	return fmt.Errorf("argumento desconhecido %q (use copy, pull ou update; a ajuda de um comando sai em crudding add <comando> --help)", args[0])
+	return fmt.Errorf("argumento desconhecido %q (use copy, create, pull ou update; a ajuda de um comando sai em crudding add <comando> --help)", args[0])
 }
 
 // listedCommand é um comando na saída de "crudding commands --json".
@@ -162,6 +177,96 @@ func copyCommand(args []string, stdout io.Writer, asJSON bool) error {
 		Created: created,
 		Edit:    []command.Edit{{Path: created[0], Reason: "a partir de agora o projeto usa esta versão"}},
 	}).write(stdout, asJSON)
+}
+
+func createCommand(args []string, stdout io.Writer, asJSON bool) error {
+	var positional, register []string
+	for index := 0; index < len(args); index++ {
+		value, hasValue := strings.CutPrefix(args[index], "--register=")
+		if args[index] == "--register" {
+			if index++; index == len(args) {
+				return errors.New("falta o valor de --register")
+			}
+			value, hasValue = args[index], true
+		}
+		if hasValue {
+			register = append(register, strings.Split(value, ",")...)
+		} else {
+			positional = append(positional, args[index])
+		}
+	}
+	if len(positional) < 3 {
+		return errors.New("uso: crudding commands create <comando> <exemplo> <arquivo ou pasta>... [--register <arquivo>]...")
+	}
+	current, err := openProject()
+	if err != nil {
+		return err
+	}
+	defer current.catalog.Close()
+	files, err := projectFiles(current.root, positional[2:], true)
+	if err != nil {
+		return err
+	}
+	if register, err = projectFiles(current.root, register, false); err != nil {
+		return err
+	}
+	name := positional[0]
+	result, err := command.CreateFromExample(current.root, command.Example{Command: name, Name: positional[1], Files: files, Register: register})
+	if err != nil {
+		return err
+	}
+	recipe := path.Join(manifest.CommandsDir, name+command.Ext)
+	result.Edit = append(result.Edit, command.Edit{Path: recipe, Reason: "confira o que o comando cria; os templates ficam na pasta ao lado"})
+	result.Next = append(result.Next, "crudding add "+name+" <nome>")
+	return newSummary("commands create", current.root, result).write(stdout, asJSON)
+}
+
+// projectFiles troca caminhos relativos ao diretório atual por caminhos relativos
+// a root. Com expand, uma pasta vira os arquivos que estão nela.
+func projectFiles(root string, names []string, expand bool) ([]string, error) {
+	var files []string
+	for _, name := range names {
+		absolute, err := filepath.Abs(name)
+		if err != nil {
+			return nil, err
+		}
+		add := func(name string) error {
+			rel, err := filepath.Rel(root, name)
+			if err != nil || !filepath.IsLocal(rel) {
+				return fmt.Errorf("%s fica fora do projeto", name)
+			}
+			if rel = filepath.ToSlash(rel); !slices.Contains(files, rel) {
+				files = append(files, rel)
+			}
+			return nil
+		}
+		info, err := os.Stat(absolute)
+		if err != nil {
+			return nil, fmt.Errorf("%s não existe", name)
+		}
+		if !info.IsDir() {
+			err = add(absolute)
+		} else if !expand {
+			err = fmt.Errorf("%s é uma pasta; informe o arquivo", name)
+		} else {
+			err = filepath.WalkDir(absolute, func(name string, entry fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if entry.IsDir() {
+					if entry.Name() == "__pycache__" || entry.Name() == "node_modules" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				return add(name)
+			})
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
 }
 
 // parseOrigin lê "<url> [nome] [--ref x] [--path y]" de prefix+" pull".

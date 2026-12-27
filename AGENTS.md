@@ -31,7 +31,7 @@ cmd/genall/                  # gera todas as stacks: genall -out DIR -lang go --
 internal/cli/                # linha de comando
 ├── cli.go                   # verbos fixos (new, init, add, remove, commands, info, stacks, skill) e a ajuda
 ├── new.go                   # new e o menu interativo
-├── commands.go              # commands list|copy|pull|update
+├── commands.go              # commands list|copy|create|pull|update
 ├── info.go                  # info, stacks, skill
 ├── steps.go                 # separa os comandos em "--"
 └── summary.go               # resumo em texto e --json
@@ -45,6 +45,7 @@ internal/command/            # o motor
 ├── add.go                   # execução: receita -> patch -> registro
 ├── remove.go                # desfaz pelo registro
 ├── new.go                   # new e init
+├── example.go               # commands create: um exemplo do projeto vira receita
 └── pack.go                  # pacotes de comandos baixados do git
 internal/remote/             # git clone e .remotes.json
 internal/patch/              # aplica mudanças num projeto, com Journal para o rollback

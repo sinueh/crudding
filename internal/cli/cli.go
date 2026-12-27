@@ -34,7 +34,7 @@ func verbs() []verb {
 		{"init", "[lang:<l>] [framework:<f>] [arch:<a>]", "prepara um projeto existente para usar os comandos", initUsage, runInit},
 		{"add", "<comando> [args] [-- <comando> [args]]...", "executa comandos no projeto atual", addUsage, runAdd},
 		{"remove", "<comando> [nome]", "desfaz um comando", removeUsage, runRemove},
-		{"commands", "[copy|pull|update]", "lista os comandos disponíveis, copia um para editar ou baixa pacotes", commandsUsage, runCommands},
+		{"commands", "[copy|create|pull|update]", "lista os comandos disponíveis, copia ou cria um no projeto, ou baixa pacotes", commandsUsage, runCommands},
 		{"info", "", "mostra a stack, os comandos executados e as rotas do projeto atual", nil, runInfo},
 		{"stacks", "", "lista linguagens, frameworks e arquiteturas", nil, runStacks},
 		{"skill", "", "instala o guia do crudding para agentes de IA em " + skillRoot, nil, runSkill},
