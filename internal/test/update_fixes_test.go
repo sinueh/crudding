@@ -213,3 +213,35 @@ func TestUpdateKeepsAppliedMigrations(t *testing.T) {
 		t.Error("o model da v2 ficou na volta à v1")
 	}
 }
+
+// O template renomeou um arquivo de um comando à mão (git mv), e o lock dele
+// continuou com o caminho antigo: o update passa o registro do projeto para o
+// novo, e o remove do comando apaga o arquivo.
+func TestUpdateFollowsRenameMissingFromTemplateLock(t *testing.T) {
+	templatesDir(t)
+	tree := readTree(t, newProject(t, goLayered, "db postgres"))
+	maps.DeleteFunc(tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, tree)
+	gitTag(t, repo, "v1")
+	const old, renamed = "internal/config/postgres.go", "internal/config/database.go"
+	if err := os.Rename(filepath.Join(repo, old), filepath.Join(repo, renamed)); err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	gitTag(t, repo, "v2")
+	runOK(t, "template", "pull", repo, "base-modelo", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "base-modelo", "loja")
+	root := filepath.Join(work, "loja")
+	t.Chdir(root)
+
+	runUpdate(t, "v2")
+	if lock := readFile(t, root, ".crudding/lock.json"); strings.Contains(lock, old) || !strings.Contains(lock, renamed) {
+		t.Errorf("lock:\n%s", lock)
+	}
+	result := mustRemove(t, root, "db postgres")
+	if exists(root, renamed) {
+		t.Errorf("%s ficou: %+v", renamed, result)
+	}
+}

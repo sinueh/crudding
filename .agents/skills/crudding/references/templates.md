@@ -62,7 +62,7 @@ crudding update rollback           # desfaz o último; repita para os anteriores
   - Uma linha posta entre outras que o outro lado trocou uma por uma fica no mesmo lugar: um pacote acrescentado (`go get`) entre dois que o template subiu de versão.
   - Mudanças em linhas diferentes, mesmo vizinhas (o template mudou a linha 1, e o projeto, a 2), ficam as duas.
   - Arquivos `.json` (`package.json`) são juntados chave por chave: dependências novas dos dois lados ficam todas, e só é conflito uma chave que os dois mudaram para valores diferentes. Um JSON com comentários vai pelo merge de linhas.
-  - Um arquivo que o template renomeou (o conteúdo é parecido) leva junto o que o projeto mudou nele, e o registro dos comandos (o `.crudding/lock.json`, para o `remove`) e o `layout` do `project.crud` passam para o nome novo.
+  - Um arquivo que o template renomeou (o conteúdo é parecido) leva junto o que o projeto mudou nele, e o registro dos comandos (o `.crudding/lock.json`, para o `remove`) e o `layout` do `project.crud` passam para o nome novo. Vale também para um arquivo que o template renomeou à mão (`git mv`), sem que o lock dele acompanhasse.
   - Migrações novas do template que não vêm depois das do projeto são renumeradas, com aviso.
   - Uma migração que o projeto já tem nunca muda nem sai, nem com `--force` nem voltando a uma versão sem ela: o banco pode já tê-la aplicada. Ela fica, com um aviso, e não é conflito; para levar uma mudança do template, crie uma migração nova.
   - Lockfiles (`go.sum`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`, `composer.lock`, `Cargo.lock`, `Gemfile.lock`...) mudados dos dois lados ficam como no projeto, com um aviso do comando que os gera de novo.

@@ -221,6 +221,7 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	merged.Template = &next
 	renamePaths(&merged, changes.renamed)
 	renamePaths(&merged, renames)
+	renamePaths(&merged, staleRenames(baseTree, theirsTree, merged))
 	encoded, err := manifest.Encode(merged)
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -496,6 +497,56 @@ func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsMani
 	}
 	defer dir.Close()
 	return mergeTrees(dir, base, theirs, droppedFiles(baseManifest, ours, theirsManifest))
+}
+
+// staleRenames são os caminhos que o registro de m ainda cita, mas que saíram do
+// template no lugar de um arquivo parecido (ver similarity) que entrou e que
+// ninguém registra. É o template que renomeou o arquivo à mão (git mv) sem que o
+// lock dele acompanhasse: sem isso, o remove do comando deixaria o arquivo novo.
+func staleRenames(base, theirs tree, m manifest.Manifest) map[string]string {
+	cited := map[string]bool{}
+	for _, run := range m.Commands {
+		for _, rel := range slices.Concat(run.Files, run.Kept, run.Merged) {
+			cited[rel] = true
+		}
+		for _, shared := range run.Shared {
+			cited[shared.Path] = true
+		}
+		for _, insert := range run.Inserts {
+			cited[insert.Path] = true
+		}
+		for _, merge := range run.Merges {
+			cited[merge.Path] = true
+		}
+	}
+	var gone, added []string
+	for rel := range cited {
+		if base[rel] != nil && theirs[rel] == nil && !isBinary(base[rel].Content) {
+			gone = append(gone, rel)
+		}
+	}
+	for rel, after := range theirs {
+		if after != nil && base[rel] == nil && !cited[rel] && !isBinary(after.Content) {
+			added = append(added, rel)
+		}
+	}
+	slices.Sort(gone)
+	slices.Sort(added)
+	common := boilerplate(base, theirs)
+	renamed := map[string]string{}
+	taken := map[string]bool{}
+	for _, old := range gone {
+		best, score := "", 0.5
+		for _, rel := range added {
+			if current := similarity(base[old].Content, theirs[rel].Content, common); !taken[rel] && current > score {
+				best, score = rel, current
+			}
+		}
+		if best != "" {
+			renamed[old], taken[best] = best, true
+		}
+	}
+	return renamed
 }
 
 // migrationsDir é a pasta das migrações, como na receita migration.
