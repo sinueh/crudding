@@ -329,3 +329,29 @@ func TestUpdateFollowsRenumberedMigration(t *testing.T) {
 		t.Error("a migração do projeto mudou")
 	}
 }
+
+// O template apaga um arquivo que o projeto mudou (fica, com aviso), e o projeto
+// volta a uma versão que o tem: as linhas que o projeto acrescentou ficam, sem
+// conflito, e ir de novo à versão sem ele não o apaga.
+func TestUpdateKeepsAdditionsAcrossDeleteAndBack(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	release(t, repo, commit, "v5", map[string]string{"NOTAS.md": "# notas\n\nlinha do template\n"})
+	runUpdate(t, "v5")
+	const mine = "# notas\n\nlinha do template\nlinha do projeto\n"
+	writeFile(t, root, "NOTAS.md", mine)
+	release(t, repo, commit, "v6", nil, "NOTAS.md")
+	if got := runUpdate(t, "v6"); !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.HasPrefix(w, "NOTAS.md: saiu do template") }) {
+		t.Fatalf("v6: avisos = %q", got.Warnings)
+	}
+	got := runUpdate(t, "v5")
+	if len(got.Conflicts) != 0 || slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.Contains(w, "ficaram as dos dois") }) {
+		t.Errorf("v5 de novo: conflitos %+v, avisos %q", got.Conflicts, got.Warnings)
+	}
+	if got := readFile(t, root, "NOTAS.md"); got != mine {
+		t.Errorf("NOTAS.md = %q", got)
+	}
+	runUpdate(t, "v6")
+	if !exists(root, "NOTAS.md") {
+		t.Error("a v6 de novo apagou NOTAS.md, que tem uma linha do projeto")
+	}
+}

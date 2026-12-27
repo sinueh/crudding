@@ -401,6 +401,17 @@ type textMerge struct {
 // dois lados: aí não há linhas acrescentadas a um original, e todo trecho que os
 // dois mudaram é um conflito, em que fica o de theirs.
 func mergeText(base, ours, theirs []byte, created bool) (textMerge, error) {
+	// Criado dos dois lados, sem original: se um só acrescentou linhas ao outro (o
+	// projeto que manteve, com uma linha a mais, um arquivo que o template apagou e
+	// trouxe de volta), fica o maior, sem conflito.
+	if created {
+		switch {
+		case onlyInserts(string(theirs), string(ours)):
+			return textMerge{merged: ours}, nil
+		case onlyInserts(string(ours), string(theirs)):
+			return textMerge{merged: theirs}, nil
+		}
+	}
 	dir, err := os.MkdirTemp("", "crudding-merge-*")
 	if err != nil {
 		return textMerge{}, fmt.Errorf("criar pasta temporária: %w", err)
@@ -433,7 +444,8 @@ func mergeText(base, ours, theirs []byte, created bool) (textMerge, error) {
 		return textMerge{merged: out, joined: err == nil && addedTogether(base, ours, theirs)}, err
 	}
 	result := resolveConflicts(out, created)
-	result.joined = result.joined || addedTogether(base, ours, theirs)
+	// Com conflitos, o aviso de linhas juntadas os contradiria.
+	result.joined = len(result.conflicts) == 0 && (result.joined || addedTogether(base, ours, theirs))
 	// O git põe a quebra de linha que falta antes das marcas de conflito: sem ela
 	// nos dois lados, o resultado também fica sem.
 	if len(ours) > 0 && len(theirs) > 0 && !bytes.HasSuffix(ours, []byte("\n")) && !bytes.HasSuffix(theirs, []byte("\n")) {
