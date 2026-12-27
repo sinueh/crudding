@@ -31,7 +31,14 @@ type UpdateOptions struct {
 	// Template é o nome de um template baixado com pull, pelo mesmo motivo.
 	Template string
 	DryRun   bool
+	// Force aceita o lado do template nos conflitos; sem ele, um conflito impede o
+	// update (ver ErrConflicts).
+	Force bool
 }
+
+// ErrConflicts diz que o projeto e o template mudaram os mesmos trechos e, sem
+// Force, nada foi gravado. O ProjectUpdate que vem junto traz os trechos.
+var ErrConflicts = errors.New("há trechos que mudaram nos dois lados")
 
 // ProjectUpdate é o que um update ou rollback mudou (ou mudaria) no projeto.
 type ProjectUpdate struct {
@@ -40,8 +47,9 @@ type ProjectUpdate struct {
 	From, To string // versões, para mostrar
 	// UpToDate diz que não havia o que fazer.
 	UpToDate bool
-	// Conflicts são os arquivos em que ficaram marcas de conflito.
-	Conflicts []string
+	// Conflicts são os trechos que os dois lados mudaram. Com Force, vale o do
+	// template.
+	Conflicts []Conflict
 }
 
 // snapshot é o que um update mudou, guardado em manifest.UpdatesDir.
@@ -204,7 +212,7 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest, next.Version())
+	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
@@ -224,12 +232,16 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if options.DryRun {
 		return update, nil
 	}
+	if len(update.Conflicts) > 0 && !options.Force {
+		return update, ErrConflicts
+	}
 	return update, applyChanges(root, changes.changes, p)
 }
 
 // RollbackProject desfaz o último update feito nesta cópia do projeto. O que foi
-// mudado depois dele fica, como num merge.
-func RollbackProject(root string, dryRun bool) (ProjectUpdate, error) {
+// mudado depois dele fica, como num merge; nos trechos que o update também tinha
+// mudado, force aceita o de antes do update e, sem ele, o erro é ErrConflicts.
+func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	current, err := manifest.Load(root)
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -281,7 +293,7 @@ func RollbackProject(root string, dryRun bool) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, fmt.Errorf("%s/%s: %w", manifest.UpdatesDir, last, err)
 	}
-	changes, err := mergeProject(root, base, theirs, baseManifest, m, theirsManifest, update.To)
+	changes, err := mergeProject(root, base, theirs, baseManifest, m, theirsManifest)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
@@ -298,6 +310,9 @@ func RollbackProject(root string, dryRun bool) (ProjectUpdate, error) {
 	update.describe(changes)
 	if dryRun {
 		return update, nil
+	}
+	if len(update.Conflicts) > 0 && !force {
+		return update, ErrConflicts
 	}
 	p := patch.Patch{Deletes: []string{manifest.UpdatesDir + "/" + last}}
 	if len(names) == 1 {
@@ -355,13 +370,13 @@ func generate(repo *remote.Repo, commit, templateName, projectName string) (tree
 	return files, m, err
 }
 
-func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsManifest manifest.Manifest, label string) (merge, error) {
+func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsManifest manifest.Manifest) (merge, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return merge{}, err
 	}
 	defer dir.Close()
-	return mergeTrees(dir, base, theirs, droppedFiles(baseManifest, ours, theirsManifest), label)
+	return mergeTrees(dir, base, theirs, droppedFiles(baseManifest, ours, theirsManifest))
 }
 
 // isManifest diz se rel guarda o manifesto, que é juntado à parte.

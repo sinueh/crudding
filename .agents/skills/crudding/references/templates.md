@@ -49,13 +49,14 @@ crudding update list               # as versões; mostra a atual e a mais nova
 crudding update --dry-run          # o que mudaria, sem gravar
 crudding update                    # a mais nova; o mesmo que crudding update latest
 crudding update v3                 # uma tag (ou 3), branch ou commit, mais novo ou mais antigo
+crudding update v3 --force         # nos conflitos, fica com o do template
 crudding update rollback           # desfaz o último; repita para os anteriores
 ```
 
 - **Mais nova** é a maior tag de versão (`v3`, `3.1`, `v3.1.4`), sem contar pré-lançamentos (`v4.0.0-rc.1`). Sem tags, é o topo da branch padrão. Um projeto que está numa branch (`crudding update main`) vai ao topo dela.
 - O update gera o projeto nas duas versões e aplica só a diferença. O que o projeto mudou fica, inclusive os comandos executados nele. O que os comandos já geraram não é gerado de novo, mas as receitas em `.crudding/commands/` são atualizadas.
-- **Conflitos**: se os dois lados mudaram o mesmo trecho, ele fica entre `<<<<<<< projeto` e `>>>>>>>`; os arquivos saem em `conflicts` no `--json`. O código de saída continua 0. Resolva antes do próximo update.
-- **Avisos**: um arquivo que saiu do template mas foi alterado no projeto não é apagado; um que o projeto apagou não volta; num binário mudado dos dois lados fica o do projeto.
+- **Conflitos**: se os dois lados mudaram o mesmo trecho, o comando mostra os dois lados e falha, sem gravar nada, nem nos outros arquivos. Com `--force`, o trecho fica como no template, e o resto do que o projeto mudou continua; refaça depois o que ainda for preciso nele. Um binário mudado dos dois lados também é conflito. O `--dry-run` não falha: no `--json`, `conflicts` traz cada trecho (`path`, `project`, `template`). O `rollback` segue a mesma regra, e nele `--force` fica com o de antes do update.
+- **Avisos**: um arquivo que saiu do template mas foi alterado no projeto não é apagado; um que o projeto apagou não volta; um campo do `project.crud` mudado dos dois lados fica como no projeto. Valem também com `--force`.
 - **Rollback** não usa a rede: o que cada update mudou fica em `.crudding/updates/`, fora do git. Por isso só funciona na cópia do projeto em que o update foi feito; nas outras, use `crudding update <versão>` ou o `git revert`. O que mudou depois do update é mantido.
 - O `project.crud` registra o template e a versão (campo `template`) ao usar um template baixado com `pull`. Num projeto mais antigo, informe uma vez: `crudding update v3 --template api-padrao --from v2`.
 

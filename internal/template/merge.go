@@ -41,17 +41,24 @@ type change struct {
 // merge é o resultado de levar ao projeto o que mudou entre duas versões.
 type merge struct {
 	changes   []change
-	conflicts []string
+	conflicts []Conflict
 	warnings  []string
 }
 
-// oursLabel marca o lado do projeto nos conflitos.
-const oursLabel = "projeto"
+// Conflict é um trecho que mudou nos dois lados, de jeitos diferentes.
+type Conflict struct {
+	Path string `json:"path"`
+	// Project e Template são o trecho em cada lado; vazios num binário.
+	Project  string `json:"project"`
+	Template string `json:"template"`
+	Binary   bool   `json:"binary,omitempty"`
+}
 
 // mergeTrees leva ao projeto em root as mudanças de base para theirs, arquivo por
-// arquivo, sem gravar nada. O que só o projeto mudou fica como está. dropped são
-// os arquivos de comandos que o projeto removeu: se não estão lá, não voltam.
-func mergeTrees(root *os.Root, base, theirs tree, dropped []string, theirsLabel string) (merge, error) {
+// arquivo, sem gravar nada. O que só o projeto mudou fica como está; nos conflitos
+// vale theirs, e quem chama decide se aceita. dropped são os arquivos de comandos
+// que o projeto removeu: se não estão lá, não voltam.
+func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, error) {
 	var result merge
 	warn := func(format string, args ...any) {
 		result.warnings = append(result.warnings, fmt.Sprintf(format, args...))
@@ -93,17 +100,15 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string, theirsLabel 
 			case bytes.Equal(before.Content, after.Content):
 				merged.Content = ours.Content
 			case isBinary(ours.Content) || isBinary(before.Content) || isBinary(after.Content):
-				merged.Content = ours.Content
-				warn("%s: é binário e mudou no projeto e no template; ficou o do projeto", rel)
-			case hasConflict(ours) && !hasConflict(before): // no rollback, before é o resultado do update
-				return merge{}, fmt.Errorf("%s ainda tem conflitos do último update; resolva-os ou desfaça com: crudding update rollback", rel)
+				result.conflicts = append(result.conflicts, Conflict{Path: rel, Binary: true})
 			default:
-				var conflict bool
-				if merged.Content, conflict, err = mergeText(before.Content, ours.Content, after.Content, theirsLabel); err != nil {
+				var conflicts []Conflict
+				if merged.Content, conflicts, err = mergeText(before.Content, ours.Content, after.Content); err != nil {
 					return merge{}, fmt.Errorf("juntar %s: %w", rel, err)
 				}
-				if conflict {
-					result.conflicts = append(result.conflicts, rel)
+				for _, conflict := range conflicts {
+					conflict.Path = rel
+					result.conflicts = append(result.conflicts, conflict)
 				}
 			}
 			if merged.equal(ours) {
@@ -114,8 +119,6 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string, theirsLabel 
 	}
 	return result, nil
 }
-
-func hasConflict(f *file) bool { return bytes.Contains(f.Content, []byte("<<<<<<< "+oursLabel+"\n")) }
 
 // readFile lê um arquivo do projeto; nil se ele não existe. Links para fora do
 // projeto são recusados pelo os.Root.
@@ -141,32 +144,65 @@ func readFile(root *os.Root, rel string) (*file, error) {
 	return &file{content, info.Mode().Perm()&0o100 != 0}, nil
 }
 
-// mergeText faz o merge de três vias com o git. Onde os dois lados mudaram o
-// mesmo trecho, ficam os dois, entre as marcas de conflito.
-func mergeText(base, ours, theirs []byte, theirsLabel string) (merged []byte, conflict bool, err error) {
+// conflictMarker é o tamanho das marcas de conflito pedidas ao git: maior que o
+// padrão, 7, para não ser confundido com o texto do arquivo (ex.: um título em rst).
+const conflictMarker = 99
+
+// mergeText faz o merge de três vias com o git. Onde os dois lados mudaram o mesmo
+// trecho, fica o de theirs, e o trecho sai em conflicts.
+func mergeText(base, ours, theirs []byte) (merged []byte, conflicts []Conflict, err error) {
 	dir, err := os.MkdirTemp("", "crudding-merge-*")
 	if err != nil {
-		return nil, false, fmt.Errorf("criar pasta temporária: %w", err)
+		return nil, nil, fmt.Errorf("criar pasta temporária: %w", err)
 	}
 	defer os.RemoveAll(dir)
 	for name, content := range map[string][]byte{"base": base, "ours": ours, "theirs": theirs} {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
-			return nil, false, err
+			return nil, nil, err
 		}
 	}
-	cmd := exec.Command("git", "-c", "merge.conflictStyle=merge", "merge-file", "-p", "-q", "-L", oursLabel, "-L", "base", "-L", theirsLabel, "ours", "base", "theirs")
-	cmd.Dir = dir
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	merged, err = cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() > 0 && exit.ExitCode() < 128 { // o número de conflitos
-		return merged, true, nil
+	run := func(option string) ([]byte, bool, error) {
+		cmd := exec.Command("git", "-c", "merge.conflictStyle=merge", "merge-file", "-p", "-q", option, "ours", "base", "theirs")
+		cmd.Dir = dir
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 && exit.ExitCode() < 128 { // o número de conflitos
+			return out, true, nil
+		}
+		if err != nil {
+			return nil, false, errors.Join(err, errors.New(strings.TrimSpace(stderr.String())))
+		}
+		return out, false, nil
 	}
-	if err != nil {
-		return nil, false, errors.Join(err, errors.New(strings.TrimSpace(stderr.String())))
+	merged, conflict, err := run(fmt.Sprintf("--marker-size=%d", conflictMarker))
+	if err != nil || !conflict {
+		return merged, nil, err
 	}
-	return merged, false, nil
+	conflicts = readConflicts(merged)
+	merged, _, err = run("--theirs")
+	return merged, conflicts, err
+}
+
+// readConflicts lê os trechos entre as marcas de conflito do git.
+func readConflicts(merged []byte) []Conflict {
+	var conflicts []Conflict
+	var side *string // o lado que está sendo lido; nil fora de um conflito
+	for line := range strings.Lines(string(merged)) {
+		switch {
+		case strings.HasPrefix(line, strings.Repeat("<", conflictMarker)):
+			conflicts = append(conflicts, Conflict{})
+			side = &conflicts[len(conflicts)-1].Project
+		case side != nil && strings.HasPrefix(line, strings.Repeat("=", conflictMarker)):
+			side = &conflicts[len(conflicts)-1].Template
+		case side != nil && strings.HasPrefix(line, strings.Repeat(">", conflictMarker)):
+			side = nil
+		case side != nil:
+			*side += line
+		}
+	}
+	return conflicts
 }
 
 // mergeManifest leva ao project.crud do projeto as mudanças de base para theirs.

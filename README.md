@@ -150,11 +150,12 @@ When the template lives in a git repository, its tags are its versions. Inside a
 crudding update --dry-run        # what would change
 crudding update                  # to the newest version (same as: update latest)
 crudding update v3               # to a tag, branch or commit, newer or older
+crudding update v3 --force       # where both sides changed the same lines, take the template's
 crudding update list
 crudding update rollback         # undo the last update
 ```
 
-Only what changed in the template between the two versions is applied, as a three-way merge: your edits stay, and if both sides changed the same lines you get conflict markers to resolve. `project.crud` records the template and version when the project is created with `template use` from a template downloaded with `template pull`; for older projects, say it once: `crudding update v3 --template base-api --from v2`.
+Only what changed in the template between the two versions is applied, as a three-way merge: your edits stay. If both sides changed the same lines, the command shows them and fails without writing anything; `--force` takes the template's version of those lines and keeps the rest of your edits. `project.crud` records the template and version when the project is created with `template use` from a template downloaded with `template pull`; for older projects, say it once: `crudding update v3 --template base-api --from v2`.
 
 ## Scripts and AI agents
 

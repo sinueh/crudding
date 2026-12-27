@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
@@ -26,6 +27,8 @@ uso:
 
 opções:
   --dry-run               mostra o que mudaria, sem gravar nada (update e rollback)
+  --force                 nos conflitos, fica com o do template (no rollback, com o de
+                          antes do update)
   --from <versão>         a versão em que o projeto está, se o project.crud não disser
   --template <template>   o template, baixado com crudding template pull, idem
 
@@ -33,13 +36,15 @@ As versões são as tags do repositório git do template (v2, v3.1). latest é a
 sem contar pré-lançamentos (v4.0.0-rc.1); sem tags, é o topo da branch padrão. Um
 projeto que segue uma branch vai para o topo dela.
 
-Se você e o template mudaram o mesmo trecho, os dois ficam no arquivo entre
-<<<<<<< e >>>>>>>, para você escolher. Arquivos criados por comandos (crudding add)
-não são gerados de novo.
+Se você e o template mudaram o mesmo trecho, o update mostra os dois lados e para,
+com erro e sem gravar nada. Com --force, esse trecho fica como no template; o resto
+do que você mudou continua. Arquivos criados por comandos (crudding add) não são
+gerados de novo.
 
 exemplos:
   crudding update --dry-run
   crudding update v3
+  crudding update v3 --force
   crudding update rollback
   crudding update v3 --template api --from v2     projeto criado antes de existir o update
 `
@@ -61,7 +66,8 @@ func runUpdate(args []string, stdout io.Writer) error {
 	}
 	args = slices.DeleteFunc(args, func(arg string) bool {
 		options.DryRun = options.DryRun || arg == "--dry-run"
-		return arg == "--dry-run"
+		options.Force = options.Force || arg == "--force"
+		return arg == "--dry-run" || arg == "--force"
 	})
 	if len(args) > 1 || len(args) == 1 && strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("argumentos inesperados: %s; veja: crudding update --help", strings.Join(args, " "))
@@ -80,56 +86,130 @@ func runUpdate(args []string, stdout io.Writer) error {
 
 	switch options.Version {
 	case "list":
-		if options.DryRun || options.From != "" {
+		if options.DryRun || options.Force || options.From != "" {
 			return errors.New("uso: crudding update list [--template <template>]")
 		}
 		return listVersions(root, options.Template, stdout, asJSON)
 	case "rollback":
 		if options.From != "" || options.Template != "" {
-			return errors.New("uso: crudding update rollback [--dry-run]")
+			return errors.New("uso: crudding update rollback [--dry-run] [--force]")
 		}
-		update, err := template.RollbackProject(root, options.DryRun)
+		update, err := template.RollbackProject(root, options.DryRun, options.Force)
 		if err != nil {
-			return err
+			return updateError("update rollback", err, update)
 		}
-		return writeUpdate("update rollback", root, update, options.DryRun, stdout, asJSON)
+		return writeUpdate("update rollback", root, update, options, stdout, asJSON)
 	}
 	update, err := template.UpdateProject(root, options)
 	if err != nil {
+		return updateError("update", err, update)
+	}
+	return writeUpdate("update", root, update, options, stdout, asJSON)
+}
+
+// updateError completa o erro de um update parado por conflitos com os trechos e o
+// que fazer.
+func updateError(name string, err error, update template.ProjectUpdate) error {
+	if !errors.Is(err, template.ErrConflicts) {
 		return err
 	}
-	return writeUpdate("update", root, update, options.DryRun, stdout, asJSON)
+	return fmt.Errorf("%w; nada foi gravado\n\n%s\nPara ficar com o lado %q nesses trechos, repita o comando com --force. O resto do\nque você mudou continua; depois, refaça neles o que ainda precisar",
+		err, conflictsText(name, update.Conflicts), otherSide(name))
+}
+
+// otherSide é o lado que não é o do projeto, nos conflitos do comando name.
+func otherSide(name string) string {
+	if name == "update rollback" {
+		return "antes"
+	}
+	return "template"
+}
+
+// conflictLines limita as linhas mostradas de cada lado de um conflito.
+const conflictLines = 10
+
+// conflictsText mostra os dois lados de cada conflito.
+func conflictsText(name string, conflicts []template.Conflict) string {
+	var b strings.Builder
+	side := func(label, text string) {
+		// O texto do template pode ser de terceiros: sem sequências de controle no terminal.
+		text = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) && r != '\n' && r != '\t' {
+				return -1
+			}
+			return r
+		}, text)
+		lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+		if text == "" {
+			lines = []string{"(sem o trecho)"}
+		}
+		if extra := len(lines) - conflictLines; extra > 0 {
+			lines = append(lines[:conflictLines], fmt.Sprintf("... (mais %d)", extra))
+		}
+		for _, line := range lines {
+			fmt.Fprintf(&b, "  %-*s%s\n", summaryLabelWidth, label, line)
+			label = ""
+		}
+	}
+	last := ""
+	for _, conflict := range conflicts {
+		if conflict.Path != last {
+			fmt.Fprintln(&b, conflict.Path)
+		} else {
+			fmt.Fprintln(&b, "  --")
+		}
+		last = conflict.Path
+		if conflict.Binary {
+			fmt.Fprintln(&b, "  binário, mudou nos dois lados")
+			continue
+		}
+		side("projeto:", conflict.Project)
+		side(otherSide(name)+":", conflict.Template)
+	}
+	return b.String()
 }
 
 // updateSummary é a saída de "crudding update --json".
 type updateSummary struct {
 	summary
-	Template  string   `json:"template"`
-	From      string   `json:"from"`
-	To        string   `json:"to"`
-	UpToDate  bool     `json:"up_to_date"`
-	DryRun    bool     `json:"dry_run"`
-	Conflicts []string `json:"conflicts"`
+	Template  string              `json:"template"`
+	From      string              `json:"from"`
+	To        string              `json:"to"`
+	UpToDate  bool                `json:"up_to_date"`
+	DryRun    bool                `json:"dry_run"`
+	Conflicts []template.Conflict `json:"conflicts"`
 }
 
-func writeUpdate(name, root string, update template.ProjectUpdate, dryRun bool, stdout io.Writer, asJSON bool) error {
-	for _, rel := range update.Conflicts {
-		update.Edit = append(update.Edit, command.Edit{Path: rel, Reason: "conflito: escolha entre <<<<<<< e >>>>>>>"})
+func writeUpdate(name, root string, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, asJSON bool) error {
+	for _, conflict := range update.Conflicts {
+		edit := command.Edit{Path: conflict.Path, Reason: "conflito"}
+		if options.Force {
+			edit.Reason = fmt.Sprintf("conflito: ficou o lado %q; confira", otherSide(name))
+		}
+		if !slices.Contains(update.Edit, edit) {
+			update.Edit = append(update.Edit, edit)
+		}
 	}
 	s := newSummary(name, root, update.Result)
 	if asJSON {
-		return writeJSON(stdout, updateSummary{s, update.Template, update.From, update.To, update.UpToDate, dryRun, append([]string{}, update.Conflicts...)})
+		return writeJSON(stdout, updateSummary{s, update.Template, update.From, update.To, update.UpToDate, options.DryRun, append([]template.Conflict{}, update.Conflicts...)})
 	}
 	if update.UpToDate {
 		fmt.Fprintf(stdout, "%s: já está na versão mais nova ou na pedida, %s; nada mudou\n", update.Template, update.To)
 		return nil
 	}
-	if dryRun {
+	if options.DryRun {
 		fmt.Fprintln(stdout, "Simulação: nada foi gravado.")
 	}
 	fmt.Fprintf(stdout, "%s: %s -> %s\n", update.Template, update.From, update.To)
 	fmt.Fprint(stdout, s.text())
-	if !dryRun && name == "update" {
+	if len(update.Conflicts) > 0 {
+		fmt.Fprintf(stdout, "\nMudaram nos dois lados:\n\n%s", conflictsText(name, update.Conflicts))
+		if !options.Force {
+			fmt.Fprintln(stdout, "\nPor causa desses trechos, sem --force o comando para e não grava nada.")
+		}
+	}
+	if !options.DryRun && name == "update" {
 		fmt.Fprintln(stdout, "\nConfira as mudanças e rode os testes. Para desfazer: crudding update rollback")
 	}
 	return nil

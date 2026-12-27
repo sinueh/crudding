@@ -13,12 +13,14 @@ import (
 	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
 	"github.com/sinueh/crudding/internal/remote"
+	"github.com/sinueh/crudding/internal/template"
 )
 
 type updateResult struct {
-	Created, Modified, Removed, Edit, Warnings, Conflicts []string
-	From, To                                              string
-	UpToDate                                              bool `json:"up_to_date"`
+	Created, Modified, Removed, Edit, Warnings []string
+	Conflicts                                  []template.Conflict
+	From, To                                   string
+	UpToDate                                   bool `json:"up_to_date"`
 }
 
 func runUpdate(t *testing.T, args ...string) updateResult {
@@ -173,19 +175,11 @@ func TestRollbackIsExact(t *testing.T) {
 	writeFile(t, root, "Dockerfile", "FROM python:3.12\n"+numbered)
 	first := readTree(t, root)
 
-	got := runUpdate(t, "3")
-	if !slices.Equal(got.Conflicts, []string{"Dockerfile"}) || !slices.Contains(got.Edit, "Dockerfile") {
-		t.Errorf("update = %+v", got)
-	}
-	if text := readFile(t, root, "Dockerfile"); !strings.HasPrefix(text, "<<<<<<< projeto\nFROM python:3.12\n=======\nFROM python:3.14\n>>>>>>> v3 (") {
-		t.Errorf("Dockerfile = %q", text)
-	}
+	runUpdate(t, "3", "--force")
 
 	writeFile(t, repo, "Dockerfile", "FROM python:3.15\n"+numbered)
 	commit()
 	gitTag(t, repo, "v3.1")
-	runFail(t, "ainda tem conflitos", "update")
-	writeFile(t, root, "Dockerfile", "FROM python:3.14\n"+numbered)
 	second := readTree(t, root)
 	if got := runUpdate(t); !strings.HasPrefix(got.To, "v3.1 (") {
 		t.Errorf("update = %+v", got)
@@ -208,13 +202,62 @@ func TestRollbackIsExact(t *testing.T) {
 
 	runUpdate(t, "rollback")
 	assertSameTree(t, second, readTree(t, root))
-	// Com o conflito desfeito à mão, o primeiro também volta inteiro.
-	writeFile(t, root, "Dockerfile", first["Dockerfile"])
+	// O que o --force trocou também volta.
 	runUpdate(t, "rollback")
 	assertSameTree(t, first, readTree(t, root))
 	if info, err := os.Stat(filepath.Join(root, "run.sh")); err != nil || info.Mode().Perm()&0o100 != 0 {
 		t.Errorf("run.sh continuou executável (%v)", err)
 	}
+}
+
+// Sem --force, um conflito impede o update inteiro; com ele, só o trecho em
+// conflito fica como no template.
+func TestUpdateConflicts(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	// Um título em rst não é confundido com as marcas do git.
+	title := "=======\nTítulo\n=======\n"
+	writeFile(t, repo, "logo.bin", "\x00v3")
+	writeFile(t, repo, "Dockerfile", "FROM python:3.14\n"+title+numbered)
+	commit()
+	gitTag(t, repo, "v5")
+	writeFile(t, root, "Dockerfile", "FROM python:3.13-slim\n"+numbered+"meu\n")
+	writeFile(t, root, "logo.bin", "\x00meu")
+	before := readTree(t, root)
+	want := []template.Conflict{
+		{Path: "Dockerfile", Project: "FROM python:3.13-slim\n", Template: "FROM python:3.14\n" + title},
+		{Path: "logo.bin", Binary: true},
+	}
+
+	for _, text := range []string{"nada foi gravado", "projeto:  FROM python:3.13-slim", "template: FROM python:3.14", "binário", "--force"} {
+		runFail(t, text, "update")
+	}
+	if got := runUpdate(t, "--dry-run"); !slices.Equal(got.Conflicts, want) || !slices.Equal(got.Edit, []string{"Dockerfile", "logo.bin"}) {
+		t.Errorf("dry-run = %+v", got)
+	}
+	runUpdate(t, "--dry-run", "--force")
+	assertSameTree(t, before, readTree(t, root))
+
+	if got := runUpdate(t, "--force"); !slices.Equal(got.Conflicts, want) {
+		t.Errorf("update = %+v", got)
+	}
+	if got := readFile(t, root, "Dockerfile"); got != "FROM python:3.14\n"+title+numbered+"meu\n" {
+		t.Errorf("Dockerfile = %q", got)
+	}
+	if got := readFile(t, root, "logo.bin"); got != "\x00v3" {
+		t.Errorf("logo.bin = %q", got)
+	}
+	if got := loadProject(t, root).Template.Ref; got != "v5" {
+		t.Errorf("ref = %s", got)
+	}
+
+	// O rollback segue a mesma regra.
+	writeFile(t, root, "Dockerfile", "FROM python:3.15\n"+title+numbered+"meu\n")
+	updated := readTree(t, root)
+	runFail(t, "antes:    FROM python:3.13-slim", "update", "rollback")
+	assertSameTree(t, updated, readTree(t, root))
+	runUpdate(t, "rollback", "--force")
+	assertSameTree(t, before, readTree(t, root))
+	runFail(t, "uso:", "update", "list", "--force")
 }
 
 func TestUpdateChoosesVersion(t *testing.T) {
@@ -409,14 +452,19 @@ func TestUpdateGeneratedProject(t *testing.T) {
 	}
 	runIn("crud category name:str")
 	gitTag(t, repo, "v2")
-	got := runUpdate(t)
+	got := runUpdate(t, "--force")
 	m := loadProject(t, root)
 	if !m.Has("crud product") || !m.Has("crud category") {
 		t.Errorf("comandos = %+v; %+v", m.Commands, got)
 	}
 	// Os dois lados puseram rotas no mesmo marker.
-	if !slices.Equal(got.Conflicts, []string{"src/main.py"}) {
-		t.Errorf("conflitos = %v", got.Conflicts)
+	for _, conflict := range got.Conflicts {
+		if conflict.Path != "src/main.py" {
+			t.Errorf("conflito = %+v", conflict)
+		}
+	}
+	if len(got.Conflicts) == 0 {
+		t.Error("sem conflitos")
 	}
 	runUpdate(t, "rollback")
 	assertSameTree(t, before, readTree(t, root))
