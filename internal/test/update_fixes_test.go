@@ -159,3 +159,19 @@ func TestUpdateRemovedCommandStaysRemoved(t *testing.T) {
 		t.Errorf("tests/test_pedido.py = %q", got)
 	}
 }
+
+// O template mudou uma linha e acrescentou um bloco depois dela, e o projeto
+// acrescentou outro no mesmo ponto: ficam os dois, com o aviso.
+func TestUpdateWarnsWhenBothAddBlocks(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	release(t, repo, commit, "v5", map[string]string{"main.py": "app = FastAPI()\n\napp.include_router(r)\n"})
+	runUpdate(t, "v5")
+	writeFile(t, root, "main.py", "app = FastAPI()\n\n\n@app.get(\"/health\")\ndef health():\n    return 0\n\n\napp.include_router(r)\n")
+	release(t, repo, commit, "v6", map[string]string{"main.py": "app = FastAPI(version=\"2\")\n\n\n@app.get(\"/health\")\ndef health():\n    return 1\n\n\napp.include_router(r)\n"})
+	got := runUpdate(t, "v6")
+	if len(got.Conflicts) != 0 || !slices.ContainsFunc(got.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "main.py: o projeto e o template acrescentaram linhas no mesmo ponto")
+	}) {
+		t.Errorf("update = %+v", got)
+	}
+}

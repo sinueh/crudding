@@ -430,15 +430,56 @@ func mergeText(base, ours, theirs []byte, created bool) (textMerge, error) {
 	// mudaram igual, e o hunk.force deixaria de ver o que ours acrescentou nelas.
 	out, conflict, err := run("--diff3")
 	if err != nil || !conflict {
-		return textMerge{merged: out}, err
+		return textMerge{merged: out, joined: err == nil && addedTogether(base, ours, theirs)}, err
 	}
 	result := resolveConflicts(out, created)
+	result.joined = result.joined || addedTogether(base, ours, theirs)
 	// O git põe a quebra de linha que falta antes das marcas de conflito: sem ela
 	// nos dois lados, o resultado também fica sem.
 	if len(ours) > 0 && len(theirs) > 0 && !bytes.HasSuffix(ours, []byte("\n")) && !bytes.HasSuffix(theirs, []byte("\n")) {
 		result.merged = bytes.TrimSuffix(result.merged, []byte("\n"))
 	}
 	return result, nil
+}
+
+// addedTogether diz se os dois lados acrescentaram linhas no mesmo ponto de
+// base, ou em pontos separados só por linhas em branco, fora de um marker do
+// crudding: podem ser a mesma coisa duas vezes (ex.: uma rota /health), e o git
+// junta sem conflito quando as linhas em branco o deixam alinhar cada lado num
+// ponto.
+func addedTogether(base, ours, theirs []byte) bool {
+	original := lines(string(base))
+	mine, their := lines(string(ours)), lines(string(theirs))
+	if len(original)*max(len(mine), len(their)) > maxDiff {
+		return false
+	}
+	grows := func(e edit) bool { return len(e.lines) > e.end-e.start }
+	blank := func(from, to int) bool {
+		return !slices.ContainsFunc(original[from:to], func(line string) bool { return strings.TrimSpace(line) != "" })
+	}
+	for _, a := range edits(original, mine) {
+		if !grows(a) {
+			continue
+		}
+		for _, b := range edits(original, their) {
+			if !grows(b) {
+				continue
+			}
+			lo, hi := a.end, b.start
+			if b.end <= a.start {
+				lo, hi = b.end, a.start
+			} else if a.end > b.start {
+				continue // mexem nas mesmas linhas: é o resolve que decide
+			}
+			if hi < len(original) && strings.Contains(original[hi], "crudding:") {
+				continue
+			}
+			if blank(lo, hi) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hunk é um trecho que os dois lados mudaram.
