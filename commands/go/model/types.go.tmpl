@@ -52,6 +52,19 @@ type {{.name.Pascal}}Response struct {
 		return errors.New("{{.Column}} deve ter no máximo {{.MaxLen}} caracteres")
 	}
 {{- end}}
+{{- if .Min}}
+{{- if eq .Kind "decimal"}}
+	if r.{{.Name}} != nil {
+		if value, err := r.{{.Name}}.Float64(); err != nil || value < {{.Min}} {
+			return errors.New("{{.Column}} deve ser no mínimo {{.Min}}")
+		}
+	}
+{{- else}}
+	if r.{{.Name}} != nil && *r.{{.Name}} < {{.Min}} {
+		return errors.New("{{.Column}} deve ser no mínimo {{.Min}}")
+	}
+{{- end}}
+{{- end}}
 {{- if eq .Kind "date"}}
 	if r.{{.Name}} != nil {
 		if _, err := time.Parse("2006-01-02", *r.{{.Name}}); err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sinueh/crudding/internal/fields"
@@ -19,6 +20,7 @@ type FieldsValue struct {
 	HasRequired bool
 	// HasRequiredRef: criar um registro exige outro já existente.
 	HasRequiredRef bool
+	HasUnique      bool
 	// Owner é o campo do tipo owner, ou nil.
 	Owner *FieldView
 	// Store é "sql" quando o projeto tem postgres ou mysql, senão "memory".
@@ -50,9 +52,11 @@ type FieldView struct {
 	Nullable  bool
 	Required  bool
 	IsRef     bool
-	IsUser    bool // ref para users: o id é texto (UUID)
-	IsOwner   bool // vem do usuário autenticado, não do corpo
-	MaxLen    int  // tamanho máximo de str (0 = sem limite)
+	IsUser    bool   // ref para users: o id é texto (UUID)
+	IsOwner   bool   // vem do usuário autenticado, não do corpo
+	MaxLen    int    // tamanho máximo de str (0 = sem limite)
+	Min       string // menor valor aceito ("" = sem limite)
+	Unique    bool   // não se repete (por dono, se houver owner)
 
 	sample, update string // valores de exemplo em JSON
 }
@@ -108,6 +112,7 @@ func newFieldsValue(m manifest.Manifest, table, spec string) (FieldsValue, error
 	for _, field := range list {
 		view := newFieldView(lang, field)
 		value.List = append(value.List, view)
+		value.HasUnique = value.HasUnique || view.Unique
 		if view.Required && !view.IsOwner {
 			value.HasRequired = true
 			value.HasRequiredRef = value.HasRequiredRef || view.IsRef
@@ -142,6 +147,13 @@ func newFieldView(lang language, field fields.Field) FieldView {
 			sample[index] = fmt.Sprintf(sample[index], field.Name)
 		}
 	}
+	if limit, err := strconv.ParseFloat(field.Min, 64); err == nil {
+		for index := range sample { // os exemplos respeitam o mínimo
+			if number, _ := strconv.ParseFloat(sample[index], 64); number < limit {
+				sample[index] = field.Min
+			}
+		}
+	}
 	view := FieldView{
 		Name:     lang.fieldName(field),
 		Column:   field.Column(),
@@ -152,6 +164,8 @@ func newFieldView(lang language, field fields.Field) FieldView {
 		IsRef:    field.IsRef(),
 		IsUser:   field.IsUser(),
 		IsOwner:  field.Type == "owner",
+		Min:      field.Min,
+		Unique:   field.Unique,
 		sample:   sample[0],
 		update:   sample[1],
 	}

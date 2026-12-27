@@ -150,6 +150,10 @@ def test_crud({{if include "protected" .}}token{{end}}):
     status, created = request("POST", BASE, PAYLOAD{{$t}})
     assert status == 201, created
     item_id = created["id"]
+{{- if .fields.HasUnique}}
+    status, _ = request("POST", BASE, PAYLOAD{{$t}})  # valor repetido
+    assert status == 409
+{{- end}}
 
     status, _ = request("GET", item(item_id){{$t}})
     assert status == 200

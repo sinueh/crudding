@@ -56,7 +56,8 @@ func (d Dialect) ColumnType(f Field) string {
 }
 
 // CreateTable é a migração .up.sql da tabela: id autoincremento, uma coluna
-// por campo (NOT NULL quando obrigatório) e uma FOREIGN KEY por ref.
+// por campo (NOT NULL quando obrigatório), uma FOREIGN KEY por ref e as regras
+// min (CHECK) e unique.
 func CreateTable(d Dialect, table string, list []Field) string {
 	q := d.Quote
 	idType := "BIGSERIAL PRIMARY KEY"
@@ -65,12 +66,23 @@ func CreateTable(d Dialect, table string, list []Field) string {
 	}
 	lines := []string{fmt.Sprintf("%s %s", q("id"), idType)}
 	var constraints, indexes []string
+	owner := Owner(list)
 	for _, field := range list {
 		line := fmt.Sprintf("%s %s", q(field.Column()), d.ColumnType(field))
 		if !field.Nullable {
 			line += " NOT NULL"
 		}
 		lines = append(lines, line)
+		if field.Min != "" {
+			constraints = append(constraints, fmt.Sprintf("CONSTRAINT %s CHECK (%s >= %s)", q("ck_"+table+"_"+field.Column()), q(field.Column()), field.Min))
+		}
+		if field.Unique {
+			columns := q(field.Column())
+			if owner != nil && owner.Name != field.Name {
+				columns = q(owner.Column()) + ", " + columns
+			}
+			constraints = append(constraints, fmt.Sprintf("CONSTRAINT %s UNIQUE (%s)", q("uq_"+table+"_"+field.Column()), columns))
+		}
 		if refTable := field.Table(); refTable != "" {
 			name := "fk_" + table + "_" + field.Column()
 			constraints = append(constraints, fmt.Sprintf("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)", q(name), q(field.Column()), q(refTable), q("id")))

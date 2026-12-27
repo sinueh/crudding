@@ -3,7 +3,7 @@ from dataclasses import dataclass
 {{end}}
 
 class {{.name.Pascal}}ConflictError(Exception):
-    """O banco recusou a operação (ex.: referência inexistente ou registro em uso)."""
+    """O banco recusou a operação (referência inexistente, registro em uso ou valor repetido)."""
 
 
 @dataclass

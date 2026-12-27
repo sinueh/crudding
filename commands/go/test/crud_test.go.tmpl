@@ -36,6 +36,9 @@ func Test{{.name.Pascal}}CRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := fmt.Sprintf("%s/%d", base, created.ID)
+{{- if .fields.HasUnique}}
+	api.expect(http.StatusConflict, http.MethodPost, base, {{$token}}, {{.fields.SamplePayload}}) // valor repetido
+{{- end}}
 
 	api.expect(http.StatusOK, http.MethodGet, item, {{$token}}, "")
 	api.expect(http.StatusOK, http.MethodGet, base, {{$token}}, "")

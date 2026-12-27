@@ -244,7 +244,7 @@ func (r Recipe) Usage() string {
 				details = append(details, "opções: "+strings.Join(arg.Choices, ", "))
 			}
 			if arg.Type == TypeFields {
-				details = append(details, "tipos: "+strings.Join(fields.Types, ", "), "? no fim torna o campo opcional")
+				details = append(details, "tipos: "+strings.Join(fields.Types, ", "), "? no fim torna o campo opcional; :min=N e :unique limitam o valor")
 			}
 			line := arg.Help
 			if len(details) > 0 {

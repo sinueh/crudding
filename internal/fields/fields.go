@@ -24,11 +24,19 @@ type Field struct {
 	Name     string
 	Type     string
 	Nullable bool
+	Min      string // menor valor aceito, em int, float e decimal ("" = sem limite)
+	Unique   bool   // não se repete na tabela ou, se ela tem owner, entre os registros do dono
 }
 
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+var (
+	namePattern   = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+	numberPattern = regexp.MustCompile(`^-?[0-9]{1,9}(\.[0-9]{1,4})?$`)
+	// minTypes e uniqueTypes são os tipos que aceitam cada regra.
+	minTypes    = []string{"int", "float", "decimal"}
+	uniqueTypes = []string{"str", "int", "date", "uuid", "ref", "owner"}
+)
 
-// Parse lê os campos na sintaxe "nome:tipo" ou "nome:tipo?". Recusa nomes
+// Parse lê os campos na sintaxe "nome:tipo[?][:min=N][:unique]". Recusa nomes
 // fora de snake_case, reservados na linguagem (reserved, aceitando prefixos
 // terminados em "*"), "id" e repetidos (contando a coluna <nome>_id de ref).
 func Parse(specs []string, reserved ...string) ([]Field, error) {
@@ -40,9 +48,15 @@ func Parse(specs []string, reserved ...string) ([]Field, error) {
 		if !ok || name == "" || kind == "" {
 			return nil, fmt.Errorf("campo %q inválido: use nome:tipo (ex.: price:decimal, image_url:str?, cart:ref)", spec)
 		}
+		kind, rules, hasRules := strings.Cut(kind, ":")
 		field := Field{Name: name, Type: strings.TrimSuffix(kind, "?"), Nullable: strings.HasSuffix(kind, "?")}
 		if !slices.Contains(Types, field.Type) {
 			return nil, fmt.Errorf("campo %q: tipo %q desconhecido (tipos: %s)", spec, field.Type, strings.Join(Types, ", "))
+		}
+		if hasRules {
+			if err := field.addRules(strings.Split(rules, ":")); err != nil {
+				return nil, fmt.Errorf("campo %q: %w", spec, err)
+			}
 		}
 		if !namePattern.MatchString(name) {
 			return nil, fmt.Errorf("campo %q: nome inválido %q; use snake_case com letras minúsculas, números e sublinhados, começando por letra", spec, name)
@@ -73,6 +87,27 @@ func Parse(specs []string, reserved ...string) ([]Field, error) {
 	return result, nil
 }
 
+func (f *Field) addRules(rules []string) error {
+	for _, rule := range rules {
+		min, isMin := strings.CutPrefix(rule, "min=")
+		switch {
+		case isMin && !slices.Contains(minTypes, f.Type):
+			return fmt.Errorf("min só vale para %s", strings.Join(minTypes, ", "))
+		case isMin && (!numberPattern.MatchString(min) || f.Type == "int" && strings.Contains(min, ".")):
+			return fmt.Errorf("min=%s não é um número válido para %s", min, f.Type)
+		case isMin:
+			f.Min = min
+		case rule == "unique" && !slices.Contains(uniqueTypes, f.Type):
+			return fmt.Errorf("unique só vale para %s", strings.Join(uniqueTypes, ", "))
+		case rule == "unique":
+			f.Unique = true
+		default:
+			return fmt.Errorf("regra %q desconhecida (use min=N ou unique)", rule)
+		}
+	}
+	return nil
+}
+
 func isReserved(name string, reserved []string) bool {
 	for _, word := range reserved {
 		if prefix, ok := strings.CutSuffix(word, "*"); ok {
@@ -86,12 +121,19 @@ func isReserved(name string, reserved []string) bool {
 	return false
 }
 
-// String devolve o campo na sintaxe da linha de comando ("image_url:str?").
+// String devolve o campo na sintaxe da linha de comando ("stock:int?:min=0").
 func (f Field) String() string {
+	spec := f.Name + ":" + f.Type
 	if f.Nullable {
-		return f.Name + ":" + f.Type + "?"
+		spec += "?"
 	}
-	return f.Name + ":" + f.Type
+	if f.Min != "" {
+		spec += ":min=" + f.Min
+	}
+	if f.Unique {
+		spec += ":unique"
+	}
+	return spec
 }
 
 // Spec junta os campos na sintaxe da linha de comando.
@@ -106,6 +148,7 @@ func Spec(list []Field) string {
 // IsSpec diz se token parece um campo com um tipo conhecido ("price:decimal").
 func IsSpec(token string) bool {
 	name, kind, ok := strings.Cut(token, ":")
+	kind, _, _ = strings.Cut(kind, ":")
 	return ok && name != "" && slices.Contains(Types, strings.TrimSuffix(kind, "?"))
 }
 

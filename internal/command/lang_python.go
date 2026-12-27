@@ -61,6 +61,8 @@ func (pythonLanguage) completeField(field fields.Field, view *FieldView) {
 		constraint = append(constraint, fmt.Sprintf("max_length=%d", view.MaxLen))
 	case view.IsRef && !view.IsUser:
 		constraint = append(constraint, "gt=0")
+	case view.Min != "":
+		constraint = append(constraint, "ge="+view.Min)
 	}
 	declare := func(optional bool) string {
 		annotation, args := view.Type, slices.Clone(constraint)

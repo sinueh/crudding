@@ -38,7 +38,7 @@ func TestBuiltinCommandsRoundTrip(t *testing.T) {
 				if database != "" {
 					mustAdd(t, root, "db "+database)
 				}
-				mustAdd(t, root, "auth --refresh -- crud category name:str -- crud product "+allFields+" -- crud log_line text:str --protected -- crud note text:str roles:admin -- crud page text:str roles:admin read:public")
+				mustAdd(t, root, "auth --refresh -- crud category name:str -- crud product "+allFields+" -- crud log_line text:str --protected -- crud note text:str roles:admin -- crud page text:str roles:admin read:public -- crud seat code:str:unique spot:int?:min=3:unique buyer:owner")
 				for name, content := range readTree(t, root) {
 					if strings.HasSuffix(name, ".go") {
 						if formatted, err := format.Source([]byte(content)); err != nil || string(formatted) != content {
@@ -46,7 +46,7 @@ func TestBuiltinCommandsRoundTrip(t *testing.T) {
 						}
 					}
 				}
-				for _, line := range []string{"crud product", "crud category", "crud note", "crud page", "crud log_line", "auth"} {
+				for _, line := range []string{"crud product", "crud category", "crud note", "crud page", "crud seat", "crud log_line", "auth"} {
 					mustRemove(t, root, line)
 				}
 				if database != "" {

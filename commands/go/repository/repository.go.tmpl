@@ -49,13 +49,43 @@ func New{{$repo}}(dbs ...*sql.DB) *{{$repo}} {
 
 
 {{- if eq .fields.Store "sql"}}
-// dbError troca a recusa de chave estrangeira do banco por {{$conflict}}.
+// dbError troca a recusa do banco (chave estrangeira ou valor repetido) por {{$conflict}}.
 func (r *{{$repo}}) dbError(err error) error {
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key constraint") {
-		return fmt.Errorf("%w: %v", {{$conflict}}, err)
+	if err == nil {
+		return nil
+	}
+	text := strings.ToLower(err.Error())
+	for _, refusal := range []string{"foreign key constraint", "unique constraint", "duplicate entry"} {
+		if strings.Contains(text, refusal) {
+			return fmt.Errorf("%w: %v", {{$conflict}}, err)
+		}
 	}
 	return err
 }
+{{- end}}
+{{- if .fields.HasUnique}}
+
+// repeated diz se outro registro em memória já tem um valor único de item.
+func (r *{{$repo}}) repeated(item *{{$model}}) bool {
+	for _, other := range r.items {
+		if other.ID == item.ID{{with .fields.Owner}} || other.{{.Name}} != item.{{.Name}}{{end}} {
+			continue
+		}
+{{- if and .fields.Owner .fields.Owner.Unique}}
+		return true // um registro por dono
+	}
+	return false
+}
+{{- else}}
+{{- range .fields.List}}{{if .Unique}}
+		if {{if .Nullable}}other.{{.Name}} != nil && item.{{.Name}} != nil && *other.{{.Name}} == *item.{{.Name}}{{else}}other.{{.Name}} == item.{{.Name}}{{end}} {
+			return true
+		}
+{{- end}}{{end}}
+	}
+	return false
+}
+{{- end}}
 {{- end}}
 
 func (r *{{$repo}}) Create(item *{{$model}}) error {
@@ -79,6 +109,11 @@ func (r *{{$repo}}) Create(item *{{$model}}) error {
 {{end}}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+{{- if .fields.HasUnique}}
+	if r.repeated(item) {
+		return {{$conflict}}
+	}
+{{- end}}
 	item.ID = r.nextID
 	r.nextID++
 	r.items[item.ID] = *item
@@ -157,6 +192,11 @@ func (r *{{$repo}}) Update(item *{{$model}}) error {
 	if _, exists := r.items[item.ID]; !exists {
 		return {{$notFound}}
 	}
+{{- if .fields.HasUnique}}
+	if r.repeated(item) {
+		return {{$conflict}}
+	}
+{{- end}}
 	r.items[item.ID] = *item
 	return nil
 }

@@ -1,4 +1,4 @@
-# Campos tipados (`campo:tipo[?]`)
+# Campos tipados (`campo:tipo[?][:min=N][:unique]`)
 
 Usados por `crud`, `model` e `migration`, em Go e Python. Cada campo vira coluna, campo do model, campo dos corpos de criação e alteração, validação e entrada no teste.
 
@@ -17,6 +17,8 @@ Usados por `crud`, `model` e `migration`, em Go e Python. Cada campo vira coluna
 | `owner` | FK para `users` | `author:owner` → coluna `author_id`, preenchida com o usuário logado e nunca aceita no corpo; no máximo um por model |
 
 - `?` no fim (`image_url:str?`) torna o campo opcional (`NULL`). `owner` não pode ser opcional.
+- `:min=N` (`stock:int:min=0`, `price:decimal:min=0`), em `int`, `float` e `decimal`: recusa valores menores na API (400 em Go, 422 em Python) e no banco (`CHECK`).
+- `:unique` (`sku:str:unique`), em `str`, `int`, `date`, `uuid`, `ref` e `owner`: um valor repetido responde 409. Se o model tem `owner`, vale entre os registros do mesmo dono: `cart_item buyer:owner product:ref:unique` impede o mesmo produto duas vezes no carrinho de alguém. Em `buyer:owner:unique`, cada usuário tem um registro só.
 - `id` é gerado sozinho; não o declare. Não há timestamps automáticos: declare `created_at:datetime` se precisar.
 - Em `ref` e `owner`, escreva o nome sem `_id`.
 - `user:ref` aponta para a tabela `users` do `auth`, com o valor vindo do corpo da requisição.

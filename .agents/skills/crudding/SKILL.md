@@ -44,8 +44,8 @@ crudding new n:loja l:go f:gin a:layered --json -- \
   db postgres -- \
   auth --refresh -- \
   crud category name:str roles:admin read:public -- \
-  crud product category:ref name:str price:decimal stock:int image_url:str? roles:admin read:public -- \
-  crud cart_item buyer:owner product:ref quantity:int -- \
+  crud product category:ref name:str price:decimal:min=0 stock:int:min=0 image_url:str? roles:admin read:public -- \
+  crud cart_item buyer:owner product:ref:unique quantity:int:min=1 -- \
   model order buyer:owner total:decimal created_at:datetime -- migration order -- \
   model order_item order:ref product:ref unit_price:decimal quantity:int -- migration order_item
 ```
@@ -82,7 +82,7 @@ crudding add <comando> --help
 - **Rode `db` antes dos `crud`**: um repository criado sem banco guarda em memória e não é convertido depois (a CLI avisa; refaça com `remove` e `add`).
 - Node só tem `base` (com um exemplo em memória), `db` e `compose`: escreva os CRUDs à mão seguindo o exemplo.
 
-Tipos, SQL e migrações: [references/fields.md](references/fields.md).
+Campos: `nome:tipo`, com tipo `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref` ou `owner`. `?` no fim deixa opcional; `:min=N` e `:unique` limitam o valor (`stock:int:min=0`, `sku:str:unique`). SQL, relações e migrações: [references/fields.md](references/fields.md).
 
 ## Testar a regra de negócio (Go)
 

@@ -10,7 +10,7 @@ import itertools
 import threading
 {{- end}}
 
-from {{.Layout.model.Module}} import {{.name.Pascal}}{{if eq .fields.Store "sql"}}, {{.name.Pascal}}ConflictError{{end}}
+from {{.Layout.model.Module}} import {{.name.Pascal}}{{if or (eq .fields.Store "sql") .fields.HasUnique}}, {{.name.Pascal}}ConflictError{{end}}
 {{- if .Layout.Has "repository_port"}}
 from {{.Layout.repository_port.Module}} import {{.name.Pascal}}Repository
 {{- end}}
@@ -100,8 +100,24 @@ def _select_one({{template "owner-param" .}}item_id: int) -> dict | None:
         return dict(row) if row is not None{{if .fields.Owner}} and row["{{.fields.Owner.Column}}"] == owner{{end}} else None
 
 
+{{- if .fields.HasUnique}}
+
+
+def _check_unique(data: dict, item_id: int | None = None) -> None:
+    for row in _items.values():
+        if row["id"] == item_id{{with .fields.Owner}} or row["{{.Column}}"] != data["{{.Column}}"]{{end}}:
+            continue
+        for column in ({{range .fields.List}}{{if .Unique}}"{{.Column}}", {{end}}{{end}}):
+            if data[column] is not None and row[column] == data[column]:
+                raise {{.name.Pascal}}ConflictError(f"{column} já está em uso")
+{{- end}}
+
+
 def _insert(data: dict) -> int:
     with _lock:
+{{- if .fields.HasUnique}}
+        _check_unique(data)
+{{- end}}
         item_id = next(_ids)
         _items[item_id] = {"id": item_id, **{column: data[column] for column in _COLUMNS}}
         return item_id
@@ -110,6 +126,9 @@ def _insert(data: dict) -> int:
 def _update({{template "owner-param" .}}item_id: int, data: dict) -> None:
     with _lock:
         if item_id in _items{{if .fields.Owner}} and _items[item_id]["{{.fields.Owner.Column}}"] == owner{{end}}:
+{{- if .fields.HasUnique}}
+            _check_unique(data, item_id)
+{{- end}}
             _items[item_id] = {"id": item_id, **{column: data[column] for column in _COLUMNS}}
 
 
