@@ -557,14 +557,21 @@ func isMigration(rel string) bool { return path.Dir(rel) == migrationsDir }
 // keepMigrations tira do update as mudanças nas migrações que o projeto já tem:
 // ela pode já ter sido aplicada, e trocá-la deixaria os bancos que a aplicaram
 // diferentes dos novos, e apagá-la (numa versão mais antiga do template), o banco
-// com uma tabela sem migração. Como no remove, ela fica, com um aviso, e não é um
-// conflito: a saída é sempre uma migração nova. As que o template cria entram.
+// com uma tabela sem migração. Como no remove, ela fica, com um aviso. Se os dois
+// lados a mudaram (o template passou a executar um comando do projeto, com outros
+// campos), continua sendo um conflito: o código do comando iria para o do
+// template, e a tabela não; mesmo com --force a migração fica a do projeto. As que
+// o template cria entram.
 func keepMigrations(result *merge) {
 	kept := map[string]bool{}
 	for old, rel := range result.renamed {
 		if isMigration(old) || isMigration(rel) {
 			kept[old], kept[rel] = true, true // renomeada, seria aplicada de novo
 		}
+	}
+	conflicting := map[string]bool{}
+	for _, conflict := range result.conflicts {
+		conflicting[conflict.Path] = true
 	}
 	result.changes = slices.DeleteFunc(result.changes, func(item change) bool {
 		if !isMigration(item.Path) || item.Before == nil && !kept[item.Path] {
@@ -575,16 +582,12 @@ func keepMigrations(result *merge) {
 		case item.Before == nil:
 		case item.After == nil:
 			result.warnings = append(result.warnings, fmt.Sprintf("%s: saiu do template, mas é uma migração e ficou: o banco pode já tê-la aplicado. Se não aplicou, apague-a à mão", item.Path))
+		case conflicting[item.Path]:
+			result.warnings = append(result.warnings, fmt.Sprintf("%s: mudou no projeto e no template; é uma migração e, mesmo com --force, fica a do projeto, porque o banco pode já tê-la aplicado. O código do comando vai para o do template: crie uma migração nova com o que ele mudou na tabela", item.Path))
 		default:
 			result.warnings = append(result.warnings, fmt.Sprintf("%s: mudou no template, mas é uma migração que o projeto já tem e não foi trocada: o banco pode já tê-la aplicado. Para levar a mudança, crie uma migração nova", item.Path))
 		}
 		return true
-	})
-	result.conflicts = slices.DeleteFunc(result.conflicts, func(conflict Conflict) bool {
-		if kept[conflict.Path] && !slices.ContainsFunc(result.warnings, func(w string) bool { return strings.HasPrefix(w, conflict.Path+": mudou no template") }) {
-			result.warnings = append(result.warnings, fmt.Sprintf("%s: mudou no template, mas é uma migração que o projeto já tem e não foi trocada: o banco pode já tê-la aplicado. Para levar a mudança, crie uma migração nova", conflict.Path))
-		}
-		return kept[conflict.Path]
 	})
 	// Os avisos do merge dessas migrações (linhas juntadas) não valem mais.
 	result.warnings = slices.DeleteFunc(result.warnings, func(warning string) bool {
