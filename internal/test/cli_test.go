@@ -166,3 +166,16 @@ func TestCLISkill(t *testing.T) {
 		t.Error("arquivo de uma versão anterior da skill ficou")
 	}
 }
+
+// json:true e json:false são a flag; um campo chamado json (json:str) não.
+func TestCLIFieldNamedJSON(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runOK(t, "new", "n:loja", "l:go", "f:gin", "a:flat")
+	t.Chdir("loja")
+	if got := runJSON(t, "add", "model", "payload", "json:str", "json:true"); !slices.Contains(got.Executed, "model payload") {
+		t.Errorf("executed = %q", got.Executed)
+	}
+	if got := readFile(t, ".", "payload_model.go"); !strings.Contains(got, "JSON") {
+		t.Errorf("payload_model.go sem o campo json:\n%s", got)
+	}
+}

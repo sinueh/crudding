@@ -230,7 +230,8 @@ func joinPath(dir, name string) string {
 }
 
 // splitJSONFlag tira de args a flag de saída JSON, aceita como --json, -json,
-// --json=true|false ou json:true|false (o estilo chave:valor do "new").
+// --json=true|false ou json:true|false (o estilo chave:valor do "new"). Outro
+// json:<valor> fica nos argumentos: é um campo chamado json (json:str).
 func splitJSONFlag(args []string) ([]string, bool, error) {
 	rest := make([]string, 0, len(args))
 	asJSON := false
@@ -242,7 +243,7 @@ func splitJSONFlag(args []string) ([]string, bool, error) {
 			continue
 		case strings.HasPrefix(token, "--json="), strings.HasPrefix(token, "-json="):
 			_, value, _ = strings.Cut(token, "=")
-		case strings.HasPrefix(token, "json:"):
+		case slices.Contains([]string{"json:", "json:true", "json:false"}, token):
 			value = strings.TrimPrefix(token, "json:")
 		default:
 			rest = append(rest, token)
