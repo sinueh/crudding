@@ -48,7 +48,8 @@ internal/command/            # o motor
 ├── args.go                  # argumentos, herança e ajuda gerada da receita
 ├── data.go                  # dados e funções dos templates, checkPath
 ├── fields.go                # campos tipados -> views dos templates (interface language)
-├── lang_go.go, lang_python.go
+├── lang_go.go, lang_python.go, lang_node.go
+├── merge.go                 # merge em JSON que preserva o arquivo e pode ser desfeito
 ├── catalog.go               # onde as receitas são procuradas, copy e as stacks
 ├── add.go                   # execução: receita -> patch -> registro
 ├── outline.go               # assinaturas do código gerado, para o --json
@@ -86,9 +87,9 @@ internal/test/               # testes
 
 Usa só o `Run` gravado, nunca a receita. Desfaz também os `uses`, na ordem inversa, menos os que outra execução também usa (ex.: `test-base`), e recusa se outra execução tem em `requires` algo que sairia. Três tipos de registro têm regra própria:
 
-- `inserts` com `each` (linhas avulsas: imports, dependências) podem ter mais de um dono e só saem com o último. Uma linha que já era do usuário nunca é anotada;
+- `inserts` com `each` (linhas avulsas: imports, dependências) e `merges` (chaves acrescentadas a um JSON, como as dependências do `package.json`) podem ter mais de um dono e só saem com o último. O que já era do usuário nunca é anotado;
 - `shared` (`docker-compose.yml`, `.env.example`, `__init__.py`) só é apagado quando volta ao conteúdo inicial e ninguém mais usa;
-- `kept` (migrações) e `merged` (`package.json`) ficam, com aviso.
+- `kept` (migrações) e `merged` (JSON em que um valor existente foi trocado) ficam, com aviso.
 
 ### `project.crud`
 
@@ -139,4 +140,8 @@ Em sandbox Flatpak, com o `go` só no host: `flatpak-spawn --host sh -c 'cd /cam
 - **Um framework**: o nome em `frameworks` do `stack.json` e os templates dele em `base`, `handler`, `auth` e `test`.
 - **Uma linguagem**: `commands/<linguagem>/` com `stack.json` e `base.crud`. Para ter campos tipados, implemente a interface `language` (`internal/command/fields.go`) e registre-a em `languages`.
 
-Node ainda está parcial: tem `base` (com um exemplo em memória), `db` e `compose`, mas não as peças do `crud` nem `auth`.
+### Node
+
+Um template serve a JS e TS: o que é só do TS fica em `{{if $ts}}`. Também serve a todos os frameworks: controllers recebem `{ params, query, headers, body, user }` e devolvem `{ status, body }`, e só `base/servers/<framework>.tmpl` conhece o framework. Não ponha código de framework nas outras peças. Os caminhos dos imports saem de `importPath`.
+
+Para validar, gere as stacks com o `genall` e, em cada uma, rode `npm install && npm test` (e `npm run typecheck` em TS), sem banco, com postgres e com mysql: os drivers devolvem tipos diferentes.

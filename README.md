@@ -36,7 +36,7 @@ Run `crudding` with no arguments for an interactive menu.
 | `repository <name>` | data access: SQL with postgres/mysql, in memory otherwise |
 | `service <name>` | business rules, on top of the repository |
 | `handler <name> [--protected] [roles:a,b] [read:public]` | HTTP routes, registered in the server. `read:public` keeps GET open and protects only writes |
-| `test <name>` | tests for those routes. In Go it also brings the helpers your own tests can use: `test-base`, `test-auth` and `test-db` |
+| `test <name>` | tests for those routes. In Go and Node it also brings the helpers your own tests can use: `test-base`, `test-auth` and `test-db` |
 | `crud <name> <field:type>...` | all of the model pieces above, in order |
 
 Use `crud` for a full CRUD, or only the pieces you want:
@@ -56,7 +56,7 @@ Run `crudding commands` to list what the current project can use and `crudding a
 | :--- | :--- | :--- |
 | Go | `raw` (net/http), `gin`, `fiber`, `chi` | all |
 | Python | `raw` (http.server), `fastapi`, `django`, `flask` | all; `db` accepts `orm:sqlalchemy` |
-| Node (`js`, `ts`) | `raw`, `express`, `fastify`, `nest` | `base` (with an in-memory example), `db`, `compose` |
+| Node (`js`, `ts`) | `raw` (node:http), `express`, `fastify`, `nest` | all |
 
 Architectures, in every language: `flat`, `layered`, `modular`, `hexagonal`, `clean_arch`. `crudding stacks` prints this list.
 

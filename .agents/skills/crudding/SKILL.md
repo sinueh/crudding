@@ -73,20 +73,19 @@ crudding add <comando> --help
 | `db <postgres\|mysql\|mongo>` | conexão, migrações e docker-compose. Python aceita `orm:sqlalchemy` |
 | `auth [--refresh]` | `/auth/register`, `/auth/login`, `/auth/me` (e `/auth/refresh`) com JWT e proteção de rotas. Python aceita `hasher:argon2id` |
 | `compose <banco>` | só o docker-compose e o `.env.example` (o `db` já inclui) |
-| `test-base`, `test-auth`, `test-db` | base dos testes em Go; o `crud` já traz as que servem |
+| `test-base`, `test-auth`, `test-db` | base dos testes em Go e Node; o `crud` já traz as que servem |
 
 - `repository`, `service`, `handler` e `test` leem os campos do `model`; não os repita.
 - `crud` e `handler` aceitam `--protected` (exige login) e `roles:admin,editor` (exige um dos papéis). Os dois precisam de `auth`. O cadastro sempre cria o papel `user`; os outros são dados direto no banco.
 - Com `--protected` ou `roles`, acrescente `read:public` para deixar a leitura (GET) sem login. É o caso de um catálogo: `crud product ... roles:admin read:public`.
 - `buyer:owner` grava o usuário logado em `buyer_id` e filtra tudo por ele: cada um só vê os próprios registros. Também exige `auth`.
 - **Rode `db` antes dos `crud`**: um repository criado sem banco guarda em memória e não é convertido depois (a CLI avisa; refaça com `remove` e `add`).
-- Node só tem `base` (com um exemplo em memória), `db` e `compose`: escreva os CRUDs à mão seguindo o exemplo.
 
 Campos: `nome:tipo`, com tipo `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref` ou `owner`. `?` no fim deixa opcional; `:min=N` e `:unique` limitam o valor (`stock:int:min=0`, `sku:str:unique`). SQL, relações e migrações: [references/fields.md](references/fields.md).
 
 ## Escrever uma rota à mão
 
-Siga as camadas do projeto (o `layout` do `project.crud` diz onde fica cada uma) e registre a rota acima do marker `crudding:routes`, no arquivo de rotas em Go ou no `main` em Python. Em Go, `dbs...` e `authMiddleware` já existem ali. O id do usuário logado:
+Siga as camadas do projeto (o `layout` do `project.crud` diz onde fica cada uma) e registre a rota acima do marker `crudding:routes`, no arquivo de rotas em Go e Node ou no `main` em Python. Em Go, `dbs...` e `authMiddleware` já existem ali. Em Node, a rota é `{ method, path, handler }`, igual em todo framework: o handler recebe `{ params, query, headers, body, user }` e devolve `{ status, body }`; use `parseBody(schema, request.body)` para validar, `throw new HttpError(status, mensagem)` para erros e `...protect([rota], { roles })` para exigir login. O id do usuário logado:
 
 | | |
 | :--- | :--- |
@@ -95,6 +94,7 @@ Siga as camadas do projeto (o `layout` do `project.crud` diz onde fica cada uma)
 | chi e raw (Go) | `r.Context().Value(authmiddlewares.UserIDKey).(string)` |
 | fastapi | `get_current_user(...)["user_id"]`, via `Depends` |
 | flask, django e raw (Python) | `g`, `request` e `handler` `.current_user["user_id"]` |
+| Node (todos) | `request.user.id` |
 
 ## Testar a regra de negócio (Go)
 
@@ -110,6 +110,22 @@ func TestCheckout(t *testing.T) {
 ```
 
 O `databaseAPI` usa `TEST_DATABASE_URL` (exemplo no `.env.example`); sem ela, o teste é pulado. SQL escrito à mão não roda em memória: teste com ele.
+
+## Testar a regra de negócio (Node)
+
+Os helpers ficam em `tests/`. Com banco, cada arquivo de teste ganha um espaço novo e já migrado, apagado no fim; precisa do banco no ar (`docker compose up -d --wait`):
+
+```js
+import { test } from "node:test";
+import { expect, request } from "./api.js"; // antes de qualquer import de src/
+import { login } from "./login.js";
+
+test("checkout", async () => {
+  const token = await login("user"); // cria um usuário com esse papel
+  const order = await expect(201, "POST", "/order", { token, body: {} });
+  // request devolve { status, body } sem conferir; SQL direto: query, do arquivo database
+});
+```
 
 ## Desfazer
 

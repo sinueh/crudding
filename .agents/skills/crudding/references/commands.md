@@ -54,18 +54,18 @@ Antes, ponha a linha `// crudding:workers` no `main`, onde as chamadas devem ent
 | `packages` | pastas Python que precisam de `__init__.py` (e as de cima) |
 | `inserts` | linhas logo acima de um marker, com a indentação dele: `{ "when", "into", "marker", "lines" ou "from", "unique", "create" }`. Sem `into`, procura o único arquivo do projeto com o marker. `unique` pula as linhas que já existem (imports). `create` é o conteúdo inicial se o arquivo não existir |
 | `append` | acrescenta ao fim as linhas que faltam: `{ "when", "into", "lines" ou "from" }` (dependências) |
-| `merge` | mescla num JSON: `{ "when", "into", "value" ou "from" }`. O `remove` não desfaz, só avisa |
+| `merge` | mescla num JSON, sem mexer no resto do arquivo: `{ "when", "into", "value" ou "from" }`. O `remove` tira as chaves acrescentadas; um valor que já existia e foi trocado não volta (a CLI avisa) |
 | `vars` | dados publicados para os outros comandos, em `.Project` |
 | `routes`, `next`, `warnings` | listas mostradas no resumo. `routes` também aparece em `crudding info` |
 | `edit` | arquivos que a pessoa deve completar: `{ "path", "reason" }` |
-| `outline` | arquivos (`.go` e `.py`) de que o `--json` mostra as assinaturas: o que o código da pessoa vai chamar |
+| `outline` | arquivos (`.go`, `.py`, `.js` e `.ts`) de que o `--json` mostra as assinaturas: o que o código da pessoa vai chamar |
 
 ### `args`
 
 | Chave | Significado |
 | :--- | :--- |
 | `name` | nome do argumento |
-| `type` | `string` (padrão); `name` (snake_case, obrigatório, no máximo um, identifica a execução); `flag` (`--protected`); `list` (separado por vírgula); `fields` (campos `nome:tipo`, só em Go e Python, exige um `name`) |
+| `type` | `string` (padrão); `name` (snake_case, obrigatório, no máximo um, identifica a execução); `flag` (`--protected`); `list` (separado por vírgula); `fields` (campos `nome:tipo`, exige um `name`) |
 | `help`, `default`, `choices`, `required` | |
 | `inherit` | usa o valor que outro comando recebeu para o mesmo nome: com `"inherit": "model"`, `service product` lê os campos de `model product` |
 | `refs` | em `fields`: cada `x:ref` exige que este comando já tenha sido executado para `x` |
@@ -85,7 +85,7 @@ Todo texto da receita e os arquivos de `from` passam pelo `text/template` do Go.
 | `{{.Migration}}` | número da próxima migração |
 | `{{.fields}}` | num argumento `fields`: `.List` (cada campo com `.Name`, `.Column`, `.Kind`, `.Type`, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL`, `.CreateTable`, `.DropTable`, `.ModelImports`, `.SamplePayload` |
 
-Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `include "partial" .`, `fail "mensagem"` (recusa a execução), e em Go `imports` e `pkg`. Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
 
 Arquivos `.go` gerados passam pelo gofmt.
 
@@ -93,14 +93,15 @@ Arquivos `.go` gerados passam pelo gofmt.
 
 Prefira `{{.Layout.main}}` a um caminho fixo: a receita passa a servir para qualquer arquitetura. O projeto pode ter entradas próprias: acrescente `"worker": "internal/workers/{{.name}}.go"` ao `layout` do `project.crud` e use `{{.Layout.worker}}`.
 
-Chaves dos projetos gerados: `main`, `config`, `auth`, `model`, `repository`, `service`, `handler`, `test`; em Go também `routes` e `types`; em `hexagonal` e `clean_arch`, `repository_port` (e `service_port` em Go). Em Node, veja o `layout` do projeto.
+Chaves dos projetos gerados: `main`, `config`, `auth`, `model`, `repository`, `service`, `handler`, `test`; em Go também `routes` e `types`; em `hexagonal` e `clean_arch`, `repository_port` (e `service_port` em Go). Em Node também `routes`, `env`, `http` (tipos e erros HTTP), `server`, `database`, `mongo` e `tests`.
 
-| Marker (`//` em Go, `#` nos demais) | Onde |
+| Marker (`//` em Go e Node, `#` nos demais) | Onde |
 | :--- | :--- |
-| `crudding:imports`, `crudding:routes` | `routes` em Go, `main` em Python |
+| `crudding:imports`, `crudding:routes` | `routes` em Go e Node, `main` em Python |
 | `crudding:middlewares` | `routes`, em Go |
 | `crudding:db-imports`, `db-struct`, `db-load`, `db-methods` (Go); `db-imports`, `db-config`, `db-methods` (Python) | `config` |
-| `crudding:db-init` | `main`, em Go |
+| `crudding:db-init` | `main`, em Go e Node (que também tem `db-imports` ali) |
+| `crudding:test-database` | `tests/api`, em Node |
 | `crudding:compose-services`, `crudding:compose-volumes` | `docker-compose.yml` |
 | `crudding:env` | `.env.example` |
 
@@ -110,7 +111,7 @@ Crie os seus à vontade: um marker é só uma linha de comentário única no arq
 
 - Tudo é validado antes de gravar e nada é sobrescrito. Se algo falhar, inclusive no meio de um lote com `--`, o projeto volta ao que era.
 - Os caminhos precisam ficar dentro do projeto e fora do `project.crud` e de `.crudding/commands/`. Symlinks não saem da pasta das receitas.
-- Cada execução fica no `project.crud`, e o `remove` usa só esse registro. Uma linha avulsa (`unique`, `append`) usada por dois comandos só sai com o último; um bloco que você alterou fica, com aviso.
+- Cada execução fica no `project.crud`, e o `remove` usa só esse registro. Uma linha avulsa (`unique`, `append`) ou uma chave de `merge` usada por dois comandos só sai com o último; um bloco que você alterou fica, com aviso.
 
 ## Compartilhar
 
