@@ -35,6 +35,7 @@ func verbs() []verb {
 		{"add", "<comando> [args] [-- <comando> [args]]...", "executa comandos no projeto atual", addUsage, runAdd},
 		{"remove", "<comando> [nome]", "desfaz um comando", removeUsage, runRemove},
 		{"commands", "[copy|create|pull|update]", "lista os comandos disponíveis, copia ou cria um no projeto, ou baixa pacotes", commandsUsage, runCommands},
+		{"template", "[list|use|export|import|pull|update]", "guarda projetos como modelo (com crudding add template) e cria outros a partir deles", templateUsage, runTemplate},
 		{"info", "", "mostra a stack, os comandos executados e as rotas do projeto atual", nil, runInfo},
 		{"stacks", "", "lista linguagens, frameworks e arquiteturas", nil, runStacks},
 		{"skill", "", "instala o guia do crudding para agentes de IA em " + skillRoot, nil, runSkill},
@@ -60,7 +61,7 @@ func Usage() string {
 
 func (v verb) label() string {
 	label := strings.TrimSpace("crudding " + v.name)
-	if v.name == "add" || v.name == "remove" || v.name == "commands" {
+	if v.name == "add" || v.name == "remove" || v.name == "commands" || v.name == "template" {
 		label += " " + v.args
 	}
 	return label
@@ -104,11 +105,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 // removedCommands diz o que usar no lugar dos comandos de versões antigas.
 var removedCommands = map[string]string{
-	"endpoint": "use crud (ex.: crudding add crud product name:str price:decimal)",
+	"endpoint": "num projeto feito de um template, o comando que copia o exemplo tem outro nome (veja crudding commands); senão, use crud (ex.: crudding add crud product name:str price:decimal)",
 	"skill":    "use crudding skill",
 }
 
-func isHelp(token string) bool { return token == "-h" || token == "--help" || token == "help" }
+func isHelp(token string) bool { return isHelpFlag(token) || token == "help" }
+
+func isHelpFlag(token string) bool { return token == "-h" || token == "--help" }
 
 // currentProject é o projeto do diretório atual e os comandos que ele enxerga.
 type currentProject struct {
@@ -137,6 +140,7 @@ uso:
   crudding add <comando> [args]
   crudding add <comando> [args] -- <comando> [args] ...
   crudding add <comando> --help     argumentos de um comando
+  crudding add template <pasta> [nome]     salva um projeto como template (crudding template)
 
 Com "--", os comandos rodam em ordem e é tudo ou nada: se um falhar, o projeto
 fica como estava. A lista de comandos sai em crudding commands.
@@ -155,6 +159,13 @@ func runAdd(args []string, stdout io.Writer) error {
 	}
 	if len(args) == 0 {
 		return errors.New("informe o comando; veja os disponíveis com: crudding commands")
+	}
+	if args[0] == "template" { // salva um projeto; não é uma receita
+		if slices.ContainsFunc(args, isHelpFlag) {
+			fmt.Fprint(stdout, templateUsage())
+			return nil
+		}
+		return saveTemplate(args[1:], stdout, asJSON)
 	}
 	current, err := openProject()
 	if err != nil {

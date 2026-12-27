@@ -4,7 +4,8 @@ description: >-
   Use ao criar um projeto de API com a CLI crudding ou ao trabalhar num projeto
   gerado por ela (tem project.crud na raiz): adicionar ou remover CRUDs e peças
   soltas (model, repository, service, handler, teste, migração), banco de dados
-  e autenticação, inspecionar a stack ou escrever comandos próprios.
+  e autenticação, inspecionar a stack, escrever comandos próprios ou guardar e
+  usar projetos como template.
 ---
 
 # crudding
@@ -14,7 +15,7 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 ## Regras
 
 1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`).
-2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new` e `init`.
+2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new`, `init` e `template`.
 3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
 4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud`: é o registro que o `remove` usa.
 5. **O crudding gera o CRUD básico por tabela.** Ao montar um sistema:
@@ -103,4 +104,16 @@ crudding commands pull <url> [nome] [--ref <tag>] [--path <pasta>]
 
 A versão em `.crudding/commands/` vale no lugar da embutida, inclusive dentro do `crud`. Como escrever uma receita: [references/commands.md](references/commands.md).
 
+Para transformar em comando algo que já existe no projeto, sem escrever a receita: `crudding commands create <comando> <exemplo> <arquivos>... [--register <arquivo>]` (ver [references/templates.md](references/templates.md)).
+
 Em projetos que não nasceram do crudding: `crudding init l:<lang> f:<framework> a:<arch>`, ajuste `layout` no `project.crud` às pastas do projeto e ponha os markers nos arquivos.
+
+## Templates de projeto
+
+```sh
+crudding template list --json
+crudding template use <template> <nome-do-projeto> [-- <comando> [args]]...
+crudding add template <pasta> [nome]
+```
+
+Um template é um projeto inteiro guardado em `~/.crudding/templates/`. O que ele sabe acrescentar são os comandos dele: rode `crudding commands` no projeto criado. Exportar, importar, baixar do git e projetos de versões antigas (`add endpoint`, `template_endpoint`): [references/templates.md](references/templates.md).

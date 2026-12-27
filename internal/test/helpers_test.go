@@ -12,15 +12,17 @@ import (
 
 	"github.com/sinueh/crudding/internal/cli"
 	"github.com/sinueh/crudding/internal/command"
+	"github.com/sinueh/crudding/internal/template"
 )
 
-// TestMain isola os testes dos pacotes de comandos do usuário.
+// TestMain isola os testes dos pacotes de comandos e dos templates do usuário.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "crudding-packs-")
 	if err != nil {
 		panic(err)
 	}
 	os.Setenv(command.UserDirEnv, filepath.Join(dir, "commands"))
+	os.Setenv(template.DirEnv, filepath.Join(dir, "templates"))
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

@@ -98,6 +98,9 @@ func TestCLIInit(t *testing.T) {
 func TestCLIErrorsAndHelp(t *testing.T) {
 	t.Chdir(t.TempDir())
 	runFail(t, "comando desconhecido: nada", "nada")
+	runFail(t, "argumento desconhecido", "template", "nada")
+	runFail(t, "não encontrado", "template", "use", "nada", "x")
+	runFail(t, "uso:", "template", "use", "nada", "--json") // sem o nome, perguntaria
 	runFail(t, "arch, framework", "new", "n:x", "l:go")
 	runFail(t, "runtime", "new", "n:x", "l:node", "f:express", "a:flat")
 	runFail(t, "não suportado", "new", "n:x", "l:go", "f:django", "a:flat")
@@ -111,7 +114,7 @@ func TestCLIErrorsAndHelp(t *testing.T) {
 	if got := runOK(t, "new", "l:python", "f"); strings.Contains(got, "gin") || !strings.Contains(got, "fastapi") {
 		t.Errorf("new l:python f = %s", got)
 	}
-	for _, args := range [][]string{{"--help"}, {"new", "--help"}, {"add", "--help"}, {"remove", "-h"}, {"commands", "--help"}, {"init", "--help"}, {"info", "--help"}, {"stacks"}, {"commands"}} {
+	for _, args := range [][]string{{"--help"}, {"new", "--help"}, {"add", "--help"}, {"remove", "-h"}, {"commands", "--help"}, {"init", "--help"}, {"template", "--help"}, {"add", "template", "--help"}, {"template"}, {"info", "--help"}, {"stacks"}, {"commands"}} {
 		if got := runOK(t, args...); got == "" {
 			t.Errorf("%v não imprimiu nada", args)
 		}

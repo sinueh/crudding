@@ -29,9 +29,10 @@ commands/                    # catálogo embutido (crudding.Commands)
 cmd/crudding/                # entrada; delega para internal/cli
 cmd/genall/                  # gera todas as stacks: genall -out DIR -lang go -- db postgres -- crud ...
 internal/cli/                # linha de comando
-├── cli.go                   # verbos fixos (new, init, add, remove, commands, info, stacks, skill) e a ajuda
+├── cli.go                   # verbos fixos (new, init, add, remove, commands, template, info, stacks, skill) e a ajuda
 ├── new.go                   # new e o menu interativo
 ├── commands.go              # commands list|copy|create|pull|update
+├── template.go              # add template, template list|use|export|import|pull|update
 ├── info.go                  # info, stacks, skill
 ├── steps.go                 # separa os comandos em "--"
 └── summary.go               # resumo em texto e --json
@@ -48,7 +49,8 @@ internal/command/            # o motor
 ├── example.go               # commands create: um exemplo do projeto vira receita
 ├── upgrade.go               # project.crud da versão 1 -> atual
 └── pack.go                  # pacotes de comandos baixados do git
-internal/remote/             # git clone e .remotes.json
+internal/template/           # projetos guardados como modelo: copiar, renomear, zip
+internal/remote/             # git clone e .remotes.json, para pacotes e templates
 internal/patch/              # aplica mudanças num projeto, com Journal para o rollback
 internal/fields/             # leitura dos campos e SQL por dialeto
 internal/manifest/           # project.crud
@@ -84,6 +86,12 @@ Usa só o `Run` gravado, nunca a receita. Desfaz também os `uses`, na ordem inv
 
 `version: 2`. Guarda a stack, o `layout` (onde cada peça grava, copiado do `stack.json` e editável), `ignore` (o que não vai para um template) e `commands`. A versão 1 é recusada, com a indicação de rodar `crudding init`. Argumentos ficam gravados porque outros comandos os herdam: é assim que `service product` conhece os campos de `model product`.
 
+### Templates
+
+Um template é só uma pasta copiada com o nome trocado (`internal/template`); ele não gera código. O que os projetos dele sabem acrescentar são receitas em `.crudding/commands/`, executadas pelo mesmo motor. **Não crie outro mecanismo de geração para templates.**
+
+`command.CreateFromExample` escreve uma receita a partir de arquivos que já existem: troca o nome do exemplo por `{{.name}}` em todas as formas, põe os markers e registra o exemplo como um `Run`. `command.Upgrade` usa isso para converter o `template_endpoint` da versão 1. Os templates dos usuários podem ser da versão 1: `template.Use` converte a cópia e nunca altera o que está salvo.
+
 ---
 
 ## 4. Desenvolvimento
@@ -112,7 +120,7 @@ Em sandbox Flatpak, com o `go` só no host: `flatpak-spawn --host sh -c 'cd /cam
 2. **Todo comando embutido precisa ser desfeito por inteiro.** `TestBuiltinCommandsRoundTrip` adiciona e remove tudo em todas as stacks e compara byte a byte.
 3. **Peças soltas precisam funcionar sozinhas.** Declare em `requires` o que falta para o código compilar, e use `inherit` em vez de repetir argumentos. `TestPiecesEqualCrud` garante que rodar as peças uma a uma dá o mesmo que o `crud`.
 4. **Use `{{.Layout.x}}`, não caminhos fixos**, para a receita servir a todas as arquiteturas. Diferenças de framework ficam em templates separados ou em `when`.
-5. **Não relaxe a segurança dos caminhos.** Receitas e `project.crud` podem vir de terceiros: todo caminho passa por `checkPath` (dentro do projeto, fora do `project.crud` e de `.crudding/commands/`), leituras passam por `os.Root` e o `git clone` recusa `ext::` e argumentos começando por `-`.
+5. **Não relaxe a segurança dos caminhos.** Receitas e `project.crud` podem vir de terceiros: todo caminho passa por `checkPath` (dentro do projeto, fora do `project.crud` e de `.crudding/commands/`), leituras passam por `os.Root`, o `git clone` recusa `ext::` e argumentos começando por `-`, e templates e `.zip` com symlinks ou caminhos para fora são recusados.
 6. **Nada é sobrescrito**, e todo efeito em disco durante um `add` ou `remove` passa pelo `Journal`.
 7. Erros com `fmt.Errorf("...: %w", err)`, dizendo o que fazer em seguida.
 

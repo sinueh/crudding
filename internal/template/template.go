@@ -1,0 +1,367 @@
+// Package template guarda projetos inteiros como modelo para outros: copia a
+// pasta, trocando o nome do projeto. Não gera código; o que o projeto novo
+// souber acrescentar vem dos comandos que estiverem em .crudding/commands.
+package template
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sinueh/crudding/internal/command"
+	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/project"
+	"github.com/sinueh/crudding/internal/remote"
+)
+
+// DirEnv troca a pasta dos templates (usado nos testes).
+const DirEnv = "CRUDDING_TEMPLATES_DIR"
+
+// Dir é a pasta dos templates: ~/.crudding/templates/<nome>/.
+func Dir() (string, error) {
+	if dir := os.Getenv(DirEnv); dir != "" {
+		return filepath.Abs(dir)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("localizar a pasta do usuário: %w", err)
+	}
+	return filepath.Join(home, ".crudding", "templates"), nil
+}
+
+// Info descreve um template salvo.
+type Info struct {
+	Name     string
+	Dir      string
+	Stack    string
+	Commands []string       // os comandos que os projetos dele terão
+	Remote   *remote.Remote // de onde veio, se foi baixado
+	Err      error          // por que não pode ser usado
+}
+
+// List devolve os templates salvos, em ordem alfabética.
+func List() ([]Info, error) {
+	dir, err := Dir()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("listar os templates: %w", err)
+	}
+	remotes, err := remote.Store{Dir: dir}.Remotes()
+	if err != nil {
+		return nil, err
+	}
+	var list []Info
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") { // oculta: versão antiga guardada pelo update
+			continue
+		}
+		info := describe(filepath.Join(dir, entry.Name()))
+		if origin, ok := remotes[entry.Name()]; ok {
+			info.Remote = &origin
+		}
+		list = append(list, info)
+	}
+	return list, nil
+}
+
+func describe(dir string) Info {
+	info := Info{Name: filepath.Base(dir), Dir: dir}
+	target := filepath.Join(dir, manifest.FileName)
+	m, err := manifest.Read(target)
+	if errors.Is(err, manifest.ErrOld) { // convertido ao ser usado
+		var old manifest.V1
+		old, err = manifest.ReadV1(target)
+		m = manifest.Manifest{Language: old.Language, Runtime: old.Runtime, Framework: old.Framework, Architecture: old.Architecture}
+	}
+	info.Stack, info.Err = m.Stack(), err
+	recipes, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(manifest.CommandsDir), "*"+command.Ext))
+	for _, recipe := range recipes {
+		info.Commands = append(info.Commands, strings.TrimSuffix(filepath.Base(recipe), command.Ext))
+	}
+	return info
+}
+
+// find devolve a pasta do template name.
+func find(name string) (string, error) {
+	if err := project.ValidateName(name); err != nil {
+		return "", fmt.Errorf("nome de template inválido %q: %w", name, err)
+	}
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(dir, name)
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("template %q não encontrado; veja os salvos com: crudding template list", name)
+	}
+	return target, nil
+}
+
+// Save guarda o projeto de source como o template name, sem sobrescrever outro.
+// Name vazio usa o nome da pasta.
+func Save(source, name string) (Info, command.Result, error) {
+	if name == "" {
+		absolute, err := filepath.Abs(source)
+		if err != nil {
+			return Info{}, command.Result{}, fmt.Errorf("resolver %s: %w", source, err)
+		}
+		name = filepath.Base(absolute)
+	}
+	if err := project.ValidateName(name); err != nil {
+		return Info{}, command.Result{}, fmt.Errorf("nome de template inválido %q: %w", name, err)
+	}
+	dir, err := Dir()
+	if err != nil {
+		return Info{}, command.Result{}, err
+	}
+	target := filepath.Join(dir, name)
+	result, err := copyProject(source, target, name)
+	if err != nil {
+		return Info{}, command.Result{}, err
+	}
+	return describe(target), result, nil
+}
+
+// Use cria em destination o projeto projectName a partir do template name e
+// executa steps nele. Se algo falhar, apaga o que criou.
+func Use(name, destination, projectName string, steps []command.Step) (result command.Result, err error) {
+	source, err := find(name)
+	if err != nil {
+		return command.Result{}, err
+	}
+	if err := project.ValidateName(projectName); err != nil {
+		return command.Result{}, err
+	}
+	result, err = copyProject(source, destination, projectName)
+	if err != nil || len(steps) == 0 {
+		return result, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(destination)
+		}
+	}()
+	catalog, err := command.OpenCatalog(destination)
+	if err != nil {
+		return command.Result{}, err
+	}
+	defer catalog.Close()
+	added, err := command.Add(destination, catalog, steps)
+	if err != nil {
+		return command.Result{}, err
+	}
+	added.Created = append(result.Created, added.Created...)
+	added.Warnings = append(result.Warnings, added.Warnings...)
+	added.Modified = nil // tudo é novo
+	return added, nil
+}
+
+// store baixa templates de repositórios git. result recebe os avisos do Save.
+func store(result *command.Result) (remote.Store, error) {
+	dir, err := Dir()
+	return remote.Store{Dir: dir, Kind: "template", Command: "crudding template", Install: func(source, target string) error {
+		copied, err := copyProject(source, target, filepath.Base(target))
+		*result = copied
+		return err
+	}}, err
+}
+
+// Pull baixa o projeto de um repositório git e o guarda como o template name.
+func Pull(origin remote.Remote, name string) (Info, command.Result, error) {
+	var result command.Result
+	from, err := store(&result)
+	if err != nil {
+		return Info{}, command.Result{}, err
+	}
+	name, origin, err = from.Pull(origin, name)
+	if err != nil {
+		return Info{}, command.Result{}, err
+	}
+	info := describe(filepath.Join(from.Dir, name))
+	info.Remote = &origin
+	return info, result, nil
+}
+
+// Update baixa de novo um template; false se ele já estava em dia.
+func Update(name string) (Info, command.Result, bool, error) {
+	var result command.Result
+	from, err := store(&result)
+	if err != nil {
+		return Info{}, command.Result{}, false, err
+	}
+	origin, updated, err := from.Update(name)
+	if err != nil {
+		return Info{}, command.Result{}, false, err
+	}
+	info := describe(filepath.Join(from.Dir, name))
+	info.Remote = &origin
+	return info, result, updated, nil
+}
+
+// copyProject copia o projeto de source para target, que não pode existir, com o
+// nome trocado para name nos caminhos e nos textos. Um project.crud da versão
+// antiga é convertido na cópia; source nunca muda.
+func copyProject(source, target, name string) (result command.Result, err error) {
+	if source, err = filepath.Abs(source); err != nil {
+		return result, fmt.Errorf("resolver %s: %w", source, err)
+	}
+	if target, err = filepath.Abs(target); err != nil {
+		return result, fmt.Errorf("resolver %s: %w", target, err)
+	}
+	if info, err := os.Stat(source); err != nil || !info.IsDir() {
+		return result, fmt.Errorf("a pasta %s não existe", source)
+	}
+	if rel, err := filepath.Rel(source, target); err == nil && filepath.IsLocal(rel) {
+		return result, fmt.Errorf("o destino não pode ficar dentro de %s", source)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return result, fmt.Errorf("%s já existe", target)
+	}
+
+	config := map[string]any{"version": manifest.Version, "name": filepath.Base(source)}
+	content, err := os.ReadFile(filepath.Join(source, manifest.FileName))
+	if err == nil {
+		err = json.Unmarshal(content, &config)
+	} else if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		return result, fmt.Errorf("ler o %s de %s: %w", manifest.FileName, source, err)
+	}
+	from, _ := config["name"].(string)
+	if from == "" {
+		from = filepath.Base(source)
+	}
+	rename := renamer(from, name)
+	var ignored []string
+	patterns, _ := config["ignore"].([]any)
+	for _, pattern := range patterns {
+		if text, ok := pattern.(string); ok {
+			ignored = append(ignored, text)
+		}
+	}
+	ignore, err := newIgnoreMatcher(append(ignored, alwaysIgnored...))
+	if err != nil {
+		return result, err
+	}
+
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(target)
+		}
+	}()
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return result, fmt.Errorf("criar %s: %w", target, err)
+	}
+	files := os.DirFS(source)
+	err = fs.WalkDir(files, ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil || rel == "." || rel == manifest.FileName {
+			return err
+		}
+		if ignore.match(rel) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		renamed := rename.Replace(rel)
+		output := filepath.Join(target, filepath.FromSlash(renamed))
+		if entry.IsDir() {
+			return os.MkdirAll(output, 0o755)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s não é um arquivo comum (links não são aceitos); ponha-o em \"ignore\" no %s", rel, manifest.FileName)
+		}
+		content, err := fs.ReadFile(files, rel)
+		if err != nil {
+			return err
+		}
+		if !isBinary(content) {
+			content = []byte(rename.Replace(string(content)))
+		}
+		// Como o git, só o bit de execução é preservado.
+		out, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644|info.Mode().Perm()&0o111)
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("mais de um arquivo viraria %s", renamed)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(content)
+		return errors.Join(err, out.Close())
+	})
+	if err != nil {
+		return result, fmt.Errorf("copiar %s: %w", source, err)
+	}
+
+	// A stack não é trocada: um template chamado "go" não muda a linguagem.
+	for key, value := range config {
+		if !slices.Contains([]string{"version", "language", "runtime", "framework", "architecture", "ignore"}, key) {
+			config[key] = renameValue(rename, value)
+		}
+	}
+	config["name"] = name
+	if content, err = json.Marshal(config); err != nil {
+		return result, err
+	}
+	saved := filepath.Join(target, manifest.FileName)
+	if err := os.WriteFile(saved, content, 0o644); err != nil {
+		return result, fmt.Errorf("gravar %s: %w", saved, err)
+	}
+	m, err := manifest.Read(saved)
+	if errors.Is(err, manifest.ErrOld) {
+		result, err = command.Upgrade(target)
+	} else if err == nil {
+		err = manifest.Write(target, m)
+	}
+	if err != nil {
+		return result, err
+	}
+	// Numa cópia nova tudo foi criado, inclusive o que a conversão mudou.
+	result = command.Result{Warnings: result.Warnings}
+	err = fs.WalkDir(os.DirFS(target), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			result.Created = append(result.Created, rel)
+		}
+		return err
+	})
+	return result, err
+}
+
+func renameValue(rename *strings.Replacer, value any) any {
+	switch typed := value.(type) {
+	case string:
+		return rename.Replace(typed)
+	case []any:
+		for index := range typed {
+			typed[index] = renameValue(rename, typed[index])
+		}
+	case map[string]any:
+		for key := range typed {
+			typed[key] = renameValue(rename, typed[key])
+		}
+	}
+	return value
+}
+
+// renamer troca o nome do template pelo do projeto. A forma exata ("Meu
+// Template") vira o nome digitado; slug (meu-template) e snake_case
+// (meu_template) viram as formas equivalentes. Num nome de uma palavra só as duas
+// coincidem e ganha o snake_case, que continua válido como pacote Python ou Go.
+func renamer(from, to string) *strings.Replacer {
+	fromSlug, toSlug := project.Slug(from), project.Slug(to)
+	snake := func(slug string) string { return strings.ReplaceAll(slug, "-", "_") }
+	return project.NewReplacer([][2]string{{snake(fromSlug), snake(toSlug)}, {fromSlug, toSlug}, {from, to}})
+}

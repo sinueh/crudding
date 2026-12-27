@@ -127,13 +127,28 @@ crudding commands update acme
 
 Recipes cannot write outside the project, but they do generate code you will run: only pull from sources you trust. Full reference: [commands.md](.agents/skills/crudding/references/commands.md).
 
+## Project templates
+
+Keep a whole project, in any language, as the starting point for others:
+
+```sh
+crudding add template ./my-api base-api      # save it in ~/.crudding/templates/
+crudding template list
+crudding template use base-api shop          # new project in ./shop, renamed throughout
+crudding template export base-api            # base-api.zip; on another machine: template import
+crudding template pull https://github.com/acme/base-api.git   # [name] [--ref tag] [--path folder]
+crudding template update base-api
+```
+
+A template brings its own commands, the ones in its `.crudding/commands/`, so `crudding add job send_email` works in every project made from it. `.git`, `.env`, dependency folders and whatever `ignore` lists in `project.crud` are left out. Details: [templates.md](.agents/skills/crudding/references/templates.md).
+
 ## Scripts and AI agents
 
 Add `--json` to get a single JSON object on stdout (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`); errors go to stderr. `crudding info --json` describes the project. `crudding skill` installs the crudding guide for AI agents in `.agents/skills/crudding`.
 
 ## Upgrading from earlier versions
 
-Run `crudding init` in projects created before this version: it converts their `project.crud` (`version: 1`). The example endpoint that `add endpoint` used to copy becomes a command of the project. `db`, `auth` and `crud` do not recognize what the old version generated, so use them in new projects.
+Run `crudding init` in projects created before this version: it converts their `project.crud` (`version: 1`). The example endpoint that `add endpoint` used to copy becomes a command of the project. Saved templates need nothing, they are converted as they are used. `db`, `auth` and `crud` do not recognize what the old version generated, so use them in new projects.
 
 What changed:
 
@@ -156,6 +171,7 @@ cmd/genall/          generates every stack, to validate the built-in commands
 commands/            the built-in commands, embedded into the binary
 internal/cli/        command line
 internal/command/    the engine: catalog, recipes, add, remove, new
+internal/template/   project templates
 internal/remote/     downloads from git repositories
 internal/patch/      applies a set of changes to a project, with rollback
 internal/fields/     typed fields and SQL

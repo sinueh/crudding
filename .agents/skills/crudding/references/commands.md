@@ -1,6 +1,6 @@
 # Escrever um comando (`<comando>.crud`)
 
-Um comando é uma receita JSON, `<comando>.crud`, mais a pasta `<comando>/` com os templates dela. Os embutidos usam este mesmo formato: `crudding commands copy <comando>` traz qualquer um para servir de exemplo ou ser adaptado.
+Um comando é uma receita JSON, `<comando>.crud`, mais a pasta `<comando>/` com os templates dela. Os embutidos usam este mesmo formato: `crudding commands copy <comando>` traz qualquer um para servir de exemplo ou ser adaptado. Se o comando só precisa copiar algo do projeto com outro nome, `crudding commands create` escreve a receita: ver [templates.md](templates.md).
 
 A receita é procurada nesta ordem, e a primeira vale:
 
