@@ -167,6 +167,8 @@ func TestBuiltinDependencies(t *testing.T) {
 	failAdd(t, root, "db mysql", "não pode ser usado junto")
 	failAdd(t, root, "crud class name:str", "palavra reservada")
 	failAdd(t, root, "crud decimal name:str", "quebraria o código gerado")
+	failAdd(t, root, "crud y name:str roles:", "argumento roles sem valor")
+	failAdd(t, root, "crud y name:str roles:,", "não tem nenhum item")
 	failAdd(t, root, "base", "já foi executado")
 	node := newProject(t, command.Config{Language: "node", Framework: "express", Architecture: "flat"}, "")
 	failAdd(t, node, "crud date name:str", "quebraria o código gerado")

@@ -143,6 +143,10 @@ func TestRecipeArgs(t *testing.T) {
 		"x z low on:talvez":  "use true ou false",
 		"x Z low":            "snake_case",
 		"x z --level":        "falta o valor",
+		"x z low tags:":      "argumento tags sem valor",
+		"x z low --tags=":    "argumento tags sem valor",
+		"x z low tags:,":     "não tem nenhum item",
+		"x z level:":         "argumento level sem valor",
 	} {
 		if line == "x z low level:high" {
 			want = "argumentos inesperados: low" // level já veio pelo nome

@@ -26,6 +26,10 @@ func (r Recipe) parseArgs(tokens []string) (map[string]string, error) {
 		if _, dup := values[name]; dup {
 			return fmt.Errorf("argumento %s informado mais de uma vez", name)
 		}
+		// roles: vazio seria o mesmo que não informar, e a rota sairia sem a restrição pedida.
+		if arg, _ := find(name); arg.Type != TypeFlag && strings.TrimSpace(value) == "" {
+			return fmt.Errorf("argumento %s sem valor (%s); para não usá-lo, não o informe", name, arg.describe())
+		}
 		values[name] = value
 		return nil
 	}
@@ -157,6 +161,17 @@ func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[str
 			default:
 				return nil, fmt.Errorf("argumento %s: valor %q inválido (use true ou false)", arg.Name, value)
 			}
+		case TypeList:
+			var items []string
+			for _, item := range strings.Split(value, ",") {
+				if item = strings.TrimSpace(item); item != "" {
+					items = append(items, item)
+				}
+			}
+			if len(items) == 0 {
+				return nil, fmt.Errorf("argumento %s: %q não tem nenhum item (%s)", arg.Name, value, arg.describe())
+			}
+			value = strings.Join(items, ",")
 		case TypeFields:
 			list, err := parseFields(m, value)
 			if err != nil {
