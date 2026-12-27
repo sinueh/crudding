@@ -61,17 +61,51 @@ func TestCustomRecipeRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	removed := mustRemove(t, root, "worker")
-	if len(removed.Warnings) != 1 || !strings.Contains(removed.Warnings[0], "conf.json") {
-		t.Errorf("avisos = %q, esperado só o do merge", removed.Warnings)
+	if len(removed.Warnings) != 0 {
+		t.Errorf("avisos = %q", removed.Warnings)
 	}
 	after := readTree(t, root)
 	for name := range before {
-		if strings.HasPrefix(name, ".crudding") || name == "conf.json" {
+		if strings.HasPrefix(name, ".crudding") {
 			delete(before, name)
 		}
 	}
-	delete(after, "conf.json")
 	assertSameTree(t, before, after)
+}
+
+// O merge não reescreve o que não é dele, e o remove tira só o que ele pôs.
+func TestMergeRoundTrip(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"dep.crud": `{
+			"args": [{"name": "name", "type": "name"}],
+			"merge": [{"into": "package.json", "value": {"dependencies": {"{{.name}}": "^1", "shared": "^1", "mine": "^1"}, "extra": {"on": true}}}]
+		}`,
+		"swap.crud": `{"merge": [{"into": "package.json", "value": {"name": "novo"}}]}`,
+	})
+	const original = "{\n\t\"name\": \"x\",\n\t\"files\": [\"a\", \"b\"],\n\t\"dependencies\": {\n\t\t\"mine\": \"^1\",\n\t\t\"z\": \"^2\"\n\t}\n}\n"
+	writeFile(t, root, "package.json", original)
+	mustAdd(t, root, "dep b -- dep c")
+	want := "{\n\t\"name\": \"x\",\n\t\"files\": [\"a\", \"b\"],\n\t\"dependencies\": {\n\t\t\"b\": \"^1\",\n\t\t\"c\": \"^1\",\n\t\t\"mine\": \"^1\",\n\t\t\"shared\": \"^1\",\n\t\t\"z\": \"^2\"\n\t},\n\t\"extra\": {\n\t\t\"on\": true\n\t}\n}\n"
+	if got := readFile(t, root, "package.json"); got != want {
+		t.Errorf("package.json = %s", got)
+	}
+	mustRemove(t, root, "dep b")
+	if got := readFile(t, root, "package.json"); !strings.Contains(got, "shared") || strings.Contains(got, `"b": `) {
+		t.Errorf("package.json com um dono = %s", got)
+	}
+	if removed := mustRemove(t, root, "dep c"); len(removed.Warnings) != 0 || readFile(t, root, "package.json") != original {
+		t.Errorf("package.json = %s, avisos = %q", readFile(t, root, "package.json"), removed.Warnings)
+	}
+
+	// Um valor que o usuário mudou fica, com aviso; um trocado pelo comando não volta.
+	mustAdd(t, root, "dep b -- swap")
+	writeFile(t, root, "package.json", strings.Replace(readFile(t, root, "package.json"), `"b": "^1"`, `"b": "^9"`, 1))
+	if removed := mustRemove(t, root, "dep b"); len(removed.Warnings) != 1 || !strings.Contains(removed.Warnings[0], "dependencies.b") {
+		t.Errorf("avisos = %q", removed.Warnings)
+	}
+	if removed := mustRemove(t, root, "swap"); len(removed.Warnings) != 1 || !strings.Contains(removed.Warnings[0], "trocou valores") {
+		t.Errorf("avisos = %q", removed.Warnings)
+	}
 }
 
 func TestRecipeArgs(t *testing.T) {

@@ -64,7 +64,9 @@ type Run struct {
 	// só são apagados quando voltam ao conteúdo inicial.
 	Shared  []SharedFile `json:"shared,omitempty"`
 	Inserts []Lines      `json:"inserts,omitempty"`
-	// Merged são os JSON alterados por merge, que o remove não desfaz.
+	// Merges são os valores acrescentados por merge em arquivos JSON.
+	Merges []Merge `json:"merges,omitempty"`
+	// Merged são os JSON em que algum valor foi trocado, que o remove não desfaz.
 	Merged []string `json:"merged,omitempty"`
 	Routes []string `json:"routes,omitempty"`
 }
@@ -80,6 +82,13 @@ type Lines struct {
 	Path  string   `json:"path"`
 	Lines []string `json:"lines"`
 	Each  bool     `json:"each,omitempty"`
+}
+
+// Merge são os valores acrescentados ao JSON de Path. Como as linhas com Each, um
+// valor pode ter mais de um dono.
+type Merge struct {
+	Path  string         `json:"path"`
+	Value map[string]any `json:"value"`
 }
 
 // Key identifica uma execução: "db postgres", "auth".

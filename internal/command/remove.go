@@ -114,6 +114,9 @@ func (s *session) undo(run manifest.Run) error {
 	for _, insert := range run.Inserts {
 		paths = append(paths, insert.Path)
 	}
+	for _, merge := range run.Merges {
+		paths = append(paths, merge.Path)
+	}
 	for _, rel := range paths {
 		if err := checkPath(rel); err != nil { // o project.crud pode ter sido editado à mão
 			return fmt.Errorf("registro em %s: %w", manifest.FileName, err)
@@ -123,17 +126,23 @@ func (s *session) undo(run manifest.Run) error {
 
 	p := patch.Patch{Deletes: slices.Clone(run.Files)}
 	contents := map[string][]byte{}
+	read := func(rel string) ([]byte, bool) {
+		if content, ok := contents[rel]; ok {
+			return content, true
+		}
+		content, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(rel)))
+		if err != nil {
+			warn("%s não pôde ser lido; o que %s acrescentou nele não foi removido", rel, run.Key())
+		}
+		return content, err == nil
+	}
 	for _, insert := range run.Inserts {
 		if slices.Contains(run.Files, insert.Path) {
 			continue
 		}
-		content, ok := contents[insert.Path]
+		content, ok := read(insert.Path)
 		if !ok {
-			var err error
-			if content, err = os.ReadFile(filepath.Join(s.root, filepath.FromSlash(insert.Path))); err != nil {
-				warn("%s não pôde ser lido; as linhas de %s não foram removidas", insert.Path, run.Key())
-				continue
-			}
+			continue
 		}
 		blocks := [][]string{insert.Lines}
 		if insert.Each {
@@ -152,6 +161,27 @@ func (s *session) undo(run manifest.Run) error {
 			content = changed
 		}
 		contents[insert.Path] = content
+	}
+
+	for _, merge := range run.Merges {
+		if slices.Contains(run.Files, merge.Path) {
+			continue
+		}
+		content, ok := read(merge.Path)
+		if !ok {
+			continue
+		}
+		// O que outra execução também acrescentou só sai com a última.
+		values := withoutJSON(merge.Value, ownedJSON(s.m.Commands, merge.Path))
+		content, changed, err := unmergeJSON(content, values)
+		if err != nil {
+			warn("%s: %v; o que %s acrescentou nele não foi removido", merge.Path, err, run.Key())
+			continue
+		}
+		if len(changed) > 0 {
+			warn("%s: valores de %s mudaram; confira à mão: %s", merge.Path, run.Key(), strings.Join(changed, ", "))
+		}
+		contents[merge.Path] = content
 	}
 
 	for _, shared := range run.Shared {
@@ -184,7 +214,7 @@ func (s *session) undo(run manifest.Run) error {
 		}})
 	}
 	for _, merged := range run.Merged {
-		warn("%s foi alterado por %s e não foi revertido; tire à mão o que não usar mais", merged, run.Key())
+		warn("%s: %s trocou valores que já existiam e eles não voltam sozinhos; confira à mão", merged, run.Key())
 	}
 	if kept := slices.DeleteFunc(slices.Clone(run.Kept), func(rel string) bool { return !s.exists(rel) }); len(kept) > 0 {
 		warn("%s: não apagado; se já foi aplicado, desfaça no banco antes de apagar", strings.Join(kept, ", "))

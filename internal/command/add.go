@@ -1,7 +1,6 @@
 package command
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -446,7 +445,9 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 			}
 			values = rendered.(map[string]any)
 		}
-		appendNew(&run.Merged, into)
+		if err := s.claimMerge(&p, run, into, values); err != nil {
+			return p, fmt.Errorf("%s: %s: %w", label, into, err)
+		}
 		p.Rewrites = append(p.Rewrites, patch.Rewrite{Path: into, Edit: func(content []byte) ([]byte, error) { return mergeJSON(content, values) }})
 	}
 
@@ -511,12 +512,7 @@ func (s *session) files(scope *scope, label string, file File) ([]patch.File, er
 // devolve as que ainda faltam no arquivo. Uma linha que já estava lá só é anotada
 // se for de outro comando: as do usuário não podem sair no remove.
 func (s *session) claim(p *patch.Patch, run *manifest.Run, into string, lines []string) []string {
-	content, _ := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(into)))
-	for _, file := range p.Files {
-		if file.Path == into {
-			content = file.Content
-		}
-	}
+	content := s.planned(p, into)
 	var missing, claimed []string
 	for _, line := range lines {
 		if strings.TrimSpace(line) == "" || slices.ContainsFunc(missing, func(other string) bool { return patch.SameLine(other, line) }) {
@@ -533,6 +529,38 @@ func (s *session) claim(p *patch.Patch, run *manifest.Run, into string, lines []
 		run.Inserts = append(run.Inserts, manifest.Lines{Path: into, Lines: claimed, Each: true})
 	}
 	return missing
+}
+
+// planned é o conteúdo de rel antes das mudanças de p, que pode estar criando-o.
+func (s *session) planned(p *patch.Patch, rel string) []byte {
+	for _, file := range p.Files {
+		if file.Path == rel {
+			return file.Content
+		}
+	}
+	content, _ := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(rel)))
+	return content
+}
+
+// claimMerge anota em run o que um merge acrescenta ao JSON into, para o remove
+// tirar. Um valor trocado não tem volta: fica em Merged, só para o aviso.
+func (s *session) claimMerge(p *patch.Patch, run *manifest.Run, into string, values map[string]any) error {
+	content := s.planned(p, into)
+	if content == nil {
+		return nil // o patch.Apply recusa, dizendo que o arquivo não existe
+	}
+	var current map[string]any
+	if err := json.Unmarshal(content, &current); err != nil {
+		return fmt.Errorf("decodificar JSON: %w", err)
+	}
+	claimed, replaced := claimJSON(current, values, ownedJSON(s.m.Commands, into))
+	if len(claimed) > 0 {
+		run.Merges = append(run.Merges, manifest.Merge{Path: into, Value: claimed})
+	}
+	if replaced {
+		appendNew(&run.Merged, into)
+	}
+	return nil
 }
 
 // claims diz se alguma das execuções usa a linha avulsa line de rel.
@@ -655,34 +683,4 @@ func (s *session) report(recipe Recipe, scope *scope, run manifest.Run) error {
 	warnings, err := scope.renderAll("warnings", recipe.Warnings)
 	appendNew(&s.result.Warnings, warnings...)
 	return err
-}
-
-// mergeJSON mescla values no objeto JSON de content; objetos são mesclados
-// recursivamente e os demais valores, substituídos.
-func mergeJSON(content []byte, values map[string]any) ([]byte, error) {
-	var current map[string]any
-	if err := json.Unmarshal(content, &current); err != nil {
-		return nil, fmt.Errorf("decodificar JSON: %w", err)
-	}
-	mergeValues(current, values)
-	var merged bytes.Buffer
-	encoder := json.NewEncoder(&merged)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(current); err != nil {
-		return nil, fmt.Errorf("codificar JSON: %w", err)
-	}
-	return merged.Bytes(), nil
-}
-
-func mergeValues(target, values map[string]any) {
-	for key, value := range values {
-		nested, isObject := value.(map[string]any)
-		existing, hasObject := target[key].(map[string]any)
-		if isObject && hasObject {
-			mergeValues(existing, nested)
-			continue
-		}
-		target[key] = value
-	}
 }
