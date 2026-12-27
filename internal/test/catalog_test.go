@@ -1,0 +1,176 @@
+package test
+
+import (
+	"go/format"
+	"maps"
+	"path"
+	"strings"
+	"testing"
+
+	"github.com/sinueh/crudding/internal/command"
+)
+
+// allFields usa todos os tipos de campo.
+const allFields = "title:str body:text? amount:int rate:float? price:decimal active:bool day:date? at:datetime code:uuid? category:ref author:owner"
+
+func stackName(config command.Config) string {
+	return path.Join(config.Language, config.Runtime, config.Framework, config.Architecture)
+}
+
+// Tudo o que os comandos embutidos acrescentam sai com o remove, em qualquer
+// stack: o projeto volta byte a byte ao que era, menos as migrações.
+func TestBuiltinCommandsRoundTrip(t *testing.T) {
+	for _, config := range command.Combinations() {
+		t.Run(stackName(config), func(t *testing.T) {
+			t.Parallel()
+			root := newProject(t, config, "")
+			before := readTree(t, root)
+			if config.Language == "node" { // só base e db; o merge do package.json não é desfeito
+				mustAdd(t, root, "db postgres")
+				delete(before, "package.json")
+				mustRemove(t, root, "db")
+				after := readTree(t, root)
+				delete(after, "package.json")
+				assertSameTree(t, before, after)
+				return
+			}
+			for _, database := range []string{"", "postgres", "mysql", "mongo"} {
+				if database != "" {
+					mustAdd(t, root, "db "+database)
+				}
+				mustAdd(t, root, "auth --refresh -- crud category name:str -- crud product "+allFields+" -- crud log_line text:str --protected -- crud note text:str roles:admin")
+				for name, content := range readTree(t, root) {
+					if strings.HasSuffix(name, ".go") {
+						if formatted, err := format.Source([]byte(content)); err != nil || string(formatted) != content {
+							t.Errorf("%s não está no formato do gofmt: %v", name, err)
+						}
+					}
+				}
+				for _, line := range []string{"crud product", "crud category", "crud note", "crud log_line", "auth"} {
+					mustRemove(t, root, line)
+				}
+				if database != "" {
+					mustRemove(t, root, "db")
+				}
+				after := readTree(t, root)
+				maps.DeleteFunc(after, func(name, _ string) bool { return strings.HasPrefix(name, "migrations/") })
+				assertSameTree(t, before, after)
+				if t.Failed() {
+					t.Fatalf("banco %q", database)
+				}
+			}
+		})
+	}
+}
+
+// As peças rodadas uma a uma dão o mesmo projeto que o crud, que só as compõe.
+func TestPiecesEqualCrud(t *testing.T) {
+	for _, config := range command.Combinations() {
+		if config.Language == "node" {
+			continue
+		}
+		t.Run(stackName(config), func(t *testing.T) {
+			t.Parallel()
+			const fields = " name:str price:decimal"
+			whole := readTree(t, newProject(t, config, "db postgres -- crud product"+fields))
+			pieces := readTree(t, newProject(t, config, "db postgres -- model product"+fields+" -- migration product -- repository product -- service product -- handler product -- test product"))
+			delete(whole, "project.crud") // só um deles registra o crud
+			delete(pieces, "project.crud")
+			assertSameTree(t, whole, pieces)
+		})
+	}
+}
+
+// Um model só com owner, ou só com opcionais sem validação, não sobra import nem
+// deixa classe vazia.
+func TestModelsWithFewFields(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "layered"}, "auth -- model cart buyer:owner -- model flag active:bool?")
+	for _, name := range []string{"cart", "flag"} {
+		if types := readFile(t, root, "internal/types/"+name+".go"); strings.Contains(types, "import") {
+			t.Errorf("import sem uso em types/%s.go:\n%s", name, types)
+		}
+	}
+	root = newProject(t, command.Config{Language: "python", Framework: "flask", Architecture: "layered"}, "auth -- model cart buyer:owner")
+	if model := readFile(t, root, "src/app/models/cart.py"); strings.Count(model, "BaseModel):\n    pass\n") != 2 {
+		t.Errorf("cart.py:\n%s", model)
+	}
+}
+
+// Cada peça traz só o código dela.
+func TestPieceBringsOnlyItsCode(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "layered"}, "")
+	before := readTree(t, root)
+	result := mustAdd(t, root, "model product name:str")
+	if got := strings.Join(result.Created, " "); got != "internal/models/product.go internal/types/product.go" {
+		t.Errorf("model criou %q", got)
+	}
+	after := readTree(t, root)
+	for name, content := range before {
+		if name != "project.crud" && after[name] != content {
+			t.Errorf("model alterou %s", name)
+		}
+	}
+	failAdd(t, root, "handler product", "crudding add service product")
+	failAdd(t, root, "service product", "crudding add repository product")
+	mustAdd(t, root, "repository product")
+	mustAdd(t, root, "service product")
+	mustAdd(t, root, "handler product")
+	if routes := readFile(t, root, "internal/routes/routes.go"); !strings.Contains(routes, "product") {
+		t.Error("handler não registrou as rotas")
+	}
+}
+
+func TestBuiltinDependencies(t *testing.T) {
+	root := newProject(t, command.Config{Language: "python", Framework: "fastapi", Architecture: "modular"}, "db postgres")
+	failAdd(t, root, "crud product name:str category:ref", "crudding add crud category")
+	failAdd(t, root, "crud note text:str --protected", "crudding add auth")
+	failAdd(t, root, "crud note text:str author:owner", "crudding add auth")
+	failAdd(t, root, "db mysql", "não pode ser usado junto")
+	failAdd(t, root, "crud class name:str", "palavra reservada")
+	failAdd(t, root, "crud decimal name:str", "quebraria o código gerado")
+	failAdd(t, root, "base", "já foi executado")
+	mustAdd(t, root, "crud category name:str -- crud product name:str category:ref")
+	failAdd(t, root, "crud product name:str", "crud product já foi executado")
+	for line, want := range map[string]string{"crud category": "remove crud product", "model product": "remove crud product", "db": "crudding remove crud category"} {
+		name, arg, _ := strings.Cut(line, " ")
+		if _, err := command.Remove(root, name, arg); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("remove %s: err = %v, esperado algo com %q", line, err, want)
+		}
+	}
+}
+
+func TestDatabasesCoexist(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "chi", Architecture: "flat"}, "db mongo -- db postgres")
+	compose := readFile(t, root, "docker-compose.yml")
+	if !strings.Contains(compose, "postgres") || !strings.Contains(compose, "mongo") {
+		t.Errorf("docker-compose.yml:\n%s", compose)
+	}
+	mustRemove(t, root, "db mongo")
+	compose = readFile(t, root, "docker-compose.yml")
+	if !strings.Contains(compose, "postgres") || strings.Contains(compose, "mongo") {
+		t.Errorf("docker-compose.yml depois do remove:\n%s", compose)
+	}
+}
+
+func TestNewCleansUpOnFailure(t *testing.T) {
+	parent := t.TempDir()
+	catalog, err := command.OpenCatalog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	config := command.Config{Name: "demo", Language: "go", Framework: "gin", Architecture: "flat"}
+	if _, err := command.New(parent+"/demo", config, catalog, parseSteps(t, "crud a x:str -- nada")); err == nil {
+		t.Fatal("New com comando inexistente deveria falhar")
+	}
+	if exists(parent, "demo") {
+		t.Error("New que falhou deixou a pasta")
+	}
+	writeFile(t, parent, "demo/meu.txt", "x")
+	if _, err := command.New(parent+"/demo", config, catalog, nil); err == nil || !strings.Contains(err.Error(), "já existe") {
+		t.Errorf("New sobre pasta existente: %v", err)
+	}
+	if readFile(t, parent, "demo/meu.txt") != "x" {
+		t.Error("New mexeu na pasta existente")
+	}
+}

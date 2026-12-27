@@ -1,0 +1,257 @@
+package test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sinueh/crudding/internal/command"
+	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/patch"
+)
+
+func TestCustomRecipeRoundTrip(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"worker.crud": `{
+			"args": [{"name": "name", "type": "name"}, {"name": "queue", "default": "padrao"}],
+			"files": [{"from": "w.txt.tmpl", "to": "workers/{{.name.Kebab}}/w.txt"}, {"from": "raw.txt", "to": "workers/{{.name}}/raw.txt", "raw": true}],
+			"inserts": [{"marker": "# workers", "lines": ["start {{.name.Pascal}}", "  on {{.queue}}"]}],
+			"append": [{"into": "deps.txt", "lines": ["redis", "{{.queue}}"]}],
+			"merge": [{"into": "conf.json", "value": {"workers": {"{{.name}}": true}}}],
+			"routes": ["GET /{{.name.Kebab}}"], "next": ["make run"],
+			"warnings": ["cuidado"], "edit": [{"path": "workers/{{.name.Kebab}}/w.txt", "reason": "lógica"}]
+		}`,
+		"worker/w.txt.tmpl": "{{.name.Camel}} {{.name.Snake}} {{.Project.Name}} {{.queue}}\n",
+		"worker/raw.txt":    "{{intacto}}\n",
+	})
+	writeFile(t, root, "main.txt", "a\n  # workers\nb\n")
+	writeFile(t, root, "deps.txt", "flask\n")
+	writeFile(t, root, "conf.json", `{"a": "x & y"}`)
+	before := readTree(t, root)
+
+	result := mustAdd(t, root, "worker send_mail queue:fila")
+	if got := readFile(t, root, "workers/send-mail/w.txt"); got != "sendMail send_mail demo fila\n" {
+		t.Errorf("w.txt = %q", got)
+	}
+	if got := readFile(t, root, "workers/send_mail/raw.txt"); got != "{{intacto}}\n" {
+		t.Errorf("raw.txt = %q", got)
+	}
+	if got := readFile(t, root, "main.txt"); got != "a\n  start SendMail\n    on fila\n  # workers\nb\n" {
+		t.Errorf("main.txt = %q", got)
+	}
+	if got := readFile(t, root, "deps.txt"); got != "flask\nredis\nfila\n" {
+		t.Errorf("deps.txt = %q", got)
+	}
+	if got := readFile(t, root, "conf.json"); !strings.Contains(got, `"send_mail": true`) || !strings.Contains(got, "x & y") {
+		t.Errorf("conf.json = %s", got)
+	}
+	if len(result.Routes) != 1 || result.Routes[0] != "GET /send-mail" || len(result.Edit) != 1 || len(result.Warnings) != 1 {
+		t.Errorf("resultado = %+v", result)
+	}
+
+	// redis tem dois donos: só sai com o último.
+	mustAdd(t, root, "worker other")
+	mustRemove(t, root, "worker send_mail")
+	if got := readFile(t, root, "deps.txt"); got != "flask\nredis\npadrao\n" {
+		t.Errorf("deps.txt com um worker = %q", got)
+	}
+	// O remove não precisa da receita.
+	if err := os.RemoveAll(filepath.Join(root, ".crudding")); err != nil {
+		t.Fatal(err)
+	}
+	removed := mustRemove(t, root, "worker")
+	if len(removed.Warnings) != 1 || !strings.Contains(removed.Warnings[0], "conf.json") {
+		t.Errorf("avisos = %q, esperado só o do merge", removed.Warnings)
+	}
+	after := readTree(t, root)
+	for name := range before {
+		if strings.HasPrefix(name, ".crudding") || name == "conf.json" {
+			delete(before, name)
+		}
+	}
+	delete(after, "conf.json")
+	assertSameTree(t, before, after)
+}
+
+func TestRecipeArgs(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"x.crud": `{
+			"args": [{"name": "name", "type": "name"}, {"name": "level", "choices": ["low", "high"], "required": true}, {"name": "on", "type": "flag"}, {"name": "tags", "type": "list"}],
+			"files": [{"from": "x.tmpl", "to": "{{.name}}.txt"}]
+		}`,
+		"x/x.tmpl": `{{.level}} {{.on}} {{quoted .tags}}`,
+	})
+	for line, want := range map[string]string{
+		"x a low":                            "low false ",
+		"x b level:high --on tags:p,q":       `high true "p", "q"`,
+		"x name:c --level=high --tags p":     `high false "p"`,
+		"x d low on:false":                   "low false ",
+		"x --name e --level low tags:http:x": `low false "http:x"`,
+	} {
+		result := mustAdd(t, root, line)
+		if got := readFile(t, root, result.Created[0]); got != want {
+			t.Errorf("%s: %q, esperado %q", line, got, want)
+		}
+	}
+	for line, want := range map[string]string{
+		"x":                  "falta o argumento name",
+		"x z":                "falta o argumento level",
+		"x z medium":         "inválido (use low, high)",
+		"x z low sobra":      "argumentos inesperados: sobra",
+		"x z low --nada":     "opção desconhecida",
+		"x z low nada:1":     "argumento desconhecido",
+		"x z low level:high": "mais de uma vez",
+		"x z low on:talvez":  "use true ou false",
+		"x Z low":            "snake_case",
+		"x z --level":        "falta o valor",
+	} {
+		if line == "x z low level:high" {
+			want = "argumentos inesperados: low" // level já veio pelo nome
+		}
+		failAdd(t, root, line, want)
+	}
+}
+
+func TestUseRequiresConflictsOnce(t *testing.T) {
+	file := func(extra string) string {
+		return `{` + extra + `"args": [{"name": "name", "type": "name"}], "files": [{"from": "f", "to": "{{.name}}/` + "KIND" + `"}]}`
+	}
+	recipe := func(kind, extra string) string { return strings.ReplaceAll(file(extra), "KIND", kind) }
+	root := customProject(t, map[string]string{
+		"part.crud": recipe("part", ""), "part/f": "p",
+		"top.crud": recipe("top", `"requires": ["part {{.name}}"],`), "top/f": "t",
+		"all.crud": `{"args": [{"name": "name", "type": "name"}], "use": [
+			{"command": "part", "args": {"name": "{{.name}}"}}, {"command": "top", "args": {"name": "{{.name}}"}}]}`,
+		"anti.crud":   recipe("anti", `"conflicts": ["part {{.name}}"],`),
+		"anti/f":      "a",
+		"single.crud": `{"once": true, "files": [{"from": "f", "to": "single"}]}`, "single/f": "s",
+		"loop.crud": `{"use": [{"command": "loop"}]}`,
+	})
+	failAdd(t, root, "top a", "crudding add part a")
+	failAdd(t, root, "loop", "ciclo")
+	mustAdd(t, root, "part a")
+	failAdd(t, root, "anti a", "não pode ser usado junto")
+	mustAdd(t, root, "anti b -- single")
+	failAdd(t, root, "single", "já foi executado")
+
+	// all só executa o que falta, e o remove dele não leva a peça de antes.
+	mustAdd(t, root, "all a")
+	if _, err := command.Remove(root, "part", "a"); err == nil || !strings.Contains(err.Error(), "remove all a") {
+		t.Errorf("remove part a: %v", err)
+	}
+	mustRemove(t, root, "all a")
+	if !exists(root, "a/part") || exists(root, "a/top") {
+		t.Error("remove all a deveria tirar só o top")
+	}
+	mustAdd(t, root, "all c")
+	mustRemove(t, root, "all c")
+	if exists(root, "c") {
+		t.Error("remove all c deixou a pasta c")
+	}
+	mustAdd(t, root, "part d")
+	if _, err := command.Remove(root, "part", ""); err == nil || !strings.Contains(err.Error(), "mais de uma vez") {
+		t.Errorf("remove part sem nome: %v", err)
+	}
+}
+
+func TestBatchRollsBackEverything(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "fiber", Architecture: "hexagonal"}, "db postgres")
+	failAdd(t, root, "crud a x:str -- crud b y:str a:ref -- crud c z:ref", "crud")
+	failAdd(t, root, "auth -- nada", "nada")
+	writeFile(t, root, "internal/handlers/a.go", "package handlers\n")
+	failAdd(t, root, "crud a x:str", "internal/handlers/a.go já existe")
+}
+
+func TestRemoveKeepsUserChanges(t *testing.T) {
+	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "layered"}, "crud product name:str")
+	const routes = "internal/routes/routes.go"
+	content := readFile(t, root, routes)
+	line := ""
+	for _, candidate := range strings.Split(content, "\n") {
+		if strings.Contains(candidate, "product") && strings.Contains(candidate, "POST") {
+			line = candidate
+		}
+	}
+	writeFile(t, root, routes, strings.Replace(content, line, line+" // meu", 1))
+	changed := readFile(t, root, routes)
+	result := mustRemove(t, root, "crud product")
+	if !strings.Contains(strings.Join(result.Warnings, "\n"), routes) {
+		t.Errorf("avisos = %q, esperado um sobre %s", result.Warnings, routes)
+	}
+	if got := readFile(t, root, routes); !strings.Contains(got, "// meu") {
+		t.Errorf("o bloco alterado foi apagado:\nantes %s\ndepois %s", changed, got)
+	}
+}
+
+func TestUnsafeRecipesAreRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ recipe, args, want string }{
+		"fora":          {recipe: `{"files": [{"from": "f", "to": "../fora.txt"}]}`, want: "inválido"},
+		"absoluto":      {recipe: `{"files": [{"from": "f", "to": "/tmp/fora.txt"}]}`, want: "inválido"},
+		"project.crud":  {recipe: `{"inserts": [{"into": "project.crud", "marker": "x", "lines": ["y"]}]}`, want: "não pode ser alterado"},
+		"append":        {recipe: `{"append": [{"into": "../x", "lines": ["y"]}]}`, want: "inválido"},
+		"merge":         {recipe: `{"merge": [{"into": "project.crud", "value": {"a": 1}}]}`, want: "não pode ser alterado"},
+		"comandos":      {recipe: `{"files": [{"from": "f", "to": ".crudding/commands/x.crud"}]}`, want: "não pode ser alterado"},
+		"argumento":     {recipe: `{"args": [{"name": "dir"}], "files": [{"from": "f", "to": "{{.dir}}/x"}]}`, args: " dir:../../fora", want: "inválido"},
+		"from":          {recipe: `{"files": [{"from": "../bad.crud", "to": "x"}]}`, want: "inválido"},
+		"packages":      {recipe: `{"packages": ["../x"], "files": [{"from": "f", "to": "x"}]}`, want: "inválido"},
+		"desconhecido":  {recipe: `{"filez": []}`, want: `unknown field "filez"`},
+		"vazia":         {recipe: `{"summary": "x"}`, want: "não faz nada"},
+		"sem marker":    {recipe: `{"files": [{"from": "f", "to": "novo"}], "inserts": [{"into": "a.txt", "marker": "# nao", "lines": ["x"]}]}`, want: "não encontrado"},
+		"chave errada":  {recipe: `{"files": [{"from": "f", "to": "{{.nada}}"}]}`, want: "nada"},
+		"layout errado": {recipe: `{"files": [{"from": "f", "to": "{{.Layout.nada}}"}]}`, want: `acrescente a chave em "layout"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := customProject(t, map[string]string{"bad.crud": tc.recipe, "bad/f": "x"})
+			writeFile(t, root, "a.txt", "a\n")
+			failAdd(t, root, "bad"+tc.args, tc.want)
+			if exists(root, "../fora.txt") {
+				t.Error("criou um arquivo fora do projeto")
+			}
+		})
+	}
+}
+
+func TestRecipeSymlinksDoNotEscape(t *testing.T) {
+	root := customProject(t, map[string]string{"leak.crud": `{"files": [{"from": "link", "to": "vazou.txt"}]}`, "leak/.keep": ""})
+	outside := t.TempDir()
+	writeFile(t, outside, "segredo.txt", "segredo")
+	if err := os.Symlink(filepath.Join(outside, "segredo.txt"), filepath.Join(root, ".crudding/commands/leak/link")); err != nil {
+		t.Skipf("symlink indisponível: %v", err)
+	}
+	failAdd(t, root, "leak", "leak")
+}
+
+// O project.crud pode ter sido editado ou vir de terceiros: o remove não confia
+// nos caminhos dele.
+func TestRemoveRefusesUnsafeManifest(t *testing.T) {
+	root := customProject(t, map[string]string{"x.crud": `{"files": [{"from": "f", "to": "x.txt"}]}`, "x/f": "x"})
+	mustAdd(t, root, "x")
+	writeFile(t, filepath.Dir(root), "vizinho.txt", "fica")
+	content := readFile(t, root, manifest.FileName)
+	writeFile(t, root, manifest.FileName, strings.Replace(content, `"x.txt"`, `"../vizinho.txt"`, 1))
+	if _, err := command.Remove(root, "x", ""); err == nil || !strings.Contains(err.Error(), "inválido") {
+		t.Errorf("err = %v", err)
+	}
+	if !exists(filepath.Dir(root), "vizinho.txt") {
+		t.Error("apagou um arquivo fora do projeto")
+	}
+}
+
+func TestOldManifestIsRefused(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, manifest.FileName, `{"version": 1, "name": "x", "language": "go", "endpoints": []}`)
+	if _, _, err := manifest.Find(root); err == nil || !strings.Contains(err.Error(), "version") && !strings.Contains(err.Error(), "versão") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRemoveBlockOnlyRemovesFirstMatchingSequence(t *testing.T) {
+	content := []byte("a\n}\nb\n  x\n  }\nc\n")
+	if got, ok := patch.RemoveBlock(content, []string{"x", "}"}); !ok || string(got) != "a\n}\nb\nc\n" {
+		t.Fatalf("RemoveBlock = %q, %v", got, ok)
+	}
+	if _, ok := patch.RemoveBlock(content, []string{"x", "c"}); ok {
+		t.Fatal("RemoveBlock aceitou linhas que não são seguidas")
+	}
+}

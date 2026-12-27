@@ -1,0 +1,232 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/sinueh/crudding/internal/command"
+	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/remote"
+)
+
+func commandsUsage() string {
+	return `Lista os comandos que "crudding add" executa no projeto atual (fora de um
+projeto, os de todas as linguagens). Vêm de três lugares; os primeiros ganham:
+
+  ` + manifest.CommandsDir + `/            do projeto, versionados com ele
+  ~/.crudding/commands/<pacote>/  seus, para todos os projetos
+  binário                         os que acompanham o crudding
+
+uso:
+  crudding commands                                  lista
+  crudding commands copy <comando>                   copia um comando para o projeto, para editar
+  crudding commands pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
+                                                     baixa um pacote de um repositório git
+  crudding commands update <pacote>                  atualiza um pacote baixado com pull
+
+Como escrever um comando: references/commands.md da skill (crudding skill).
+`
+}
+
+func runCommands(args []string, stdout io.Writer) error {
+	args, asJSON, err := splitJSONFlag(args)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return listCommands(stdout, asJSON)
+	}
+	switch args[0] {
+	case "copy":
+		return copyCommand(args[1:], stdout, asJSON)
+	case "pull":
+		return pullCommands(args[1:], stdout, asJSON)
+	case "update":
+		return updateCommands(args[1:], stdout, asJSON)
+	}
+	return fmt.Errorf("argumento desconhecido %q (use copy, pull ou update; a ajuda de um comando sai em crudding add <comando> --help)", args[0])
+}
+
+// listedCommand é um comando na saída de "crudding commands --json".
+type listedCommand struct {
+	Name     string   `json:"name"`
+	Language string   `json:"language,omitempty"` // só fora de um projeto
+	Args     string   `json:"args"`
+	Summary  string   `json:"summary"`
+	Source   string   `json:"source"`
+	Executed []string `json:"executed"`
+	Error    string   `json:"error,omitempty"`
+}
+
+func listCommands(stdout io.Writer, asJSON bool) error {
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root, m, findErr := manifest.Find(dir)
+	languages := []string{m.Language}
+	if findErr != nil {
+		root, languages = "", nil
+		for _, stack := range command.Stacks() {
+			languages = append(languages, stack.Name)
+		}
+	}
+	catalog, err := command.OpenCatalog(root)
+	if err != nil {
+		return err
+	}
+	defer catalog.Close()
+
+	listed := []listedCommand{}
+	for _, language := range languages {
+		entries, err := catalog.List(language)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			item := listedCommand{Name: entry.Name, Args: entry.Synopsis(), Summary: entry.Summary, Source: entry.Source, Executed: []string{}}
+			if entry.Err != nil {
+				item.Error = entry.Err.Error()
+			}
+			if root == "" {
+				item.Language = language
+			} else {
+				item.Executed = append(item.Executed, executedKeys(m, entry.Name)...)
+			}
+			listed = append(listed, item)
+		}
+	}
+	if asJSON {
+		return writeJSON(stdout, listed)
+	}
+
+	width := 0
+	for _, item := range listed {
+		width = max(width, len([]rune(strings.TrimSpace(item.Name+" "+item.Args))))
+	}
+	width = min(width, 58)
+	language := ""
+	for _, item := range listed {
+		if item.Language != language {
+			if language != "" {
+				fmt.Fprintln(stdout)
+			}
+			language = item.Language
+			fmt.Fprintf(stdout, "%s:\n", language)
+		}
+		details := item.Summary
+		if item.Source != command.BuiltinLabel {
+			details += " [" + item.Source + "]"
+		}
+		if item.Error != "" {
+			details = "ERRO: " + item.Error
+		}
+		if len(item.Executed) > 0 {
+			details += " ✓ " + strings.Join(item.Executed, ", ")
+		}
+		fmt.Fprintf(stdout, "  %-*s  %s\n", width, strings.TrimSpace(item.Name+" "+item.Args), strings.TrimSpace(details))
+	}
+	fmt.Fprintln(stdout, "\ndetalhes: crudding add <comando> --help")
+	return nil
+}
+
+// executedKeys são os nomes com que command já rodou ("sim" se não tem nome).
+func executedKeys(m manifest.Manifest, name string) []string {
+	names := slices.Clone(m.Names(name))
+	for index := range names {
+		if names[index] == "" {
+			names[index] = "executado"
+		}
+	}
+	return names
+}
+
+func copyCommand(args []string, stdout io.Writer, asJSON bool) error {
+	if len(args) != 1 {
+		return errors.New("uso: crudding commands copy <comando>")
+	}
+	current, err := openProject()
+	if err != nil {
+		return err
+	}
+	defer current.catalog.Close()
+	created, err := current.catalog.Copy(current.root, current.m.Language, args[0])
+	if err != nil {
+		return err
+	}
+	return newSummary("commands copy", current.root, command.Result{
+		Created: created,
+		Edit:    []command.Edit{{Path: created[0], Reason: "a partir de agora o projeto usa esta versão"}},
+	}).write(stdout, asJSON)
+}
+
+// parseOrigin lê "<url> [nome] [--ref x] [--path y]" de prefix+" pull".
+func parseOrigin(prefix string, args []string) (origin remote.Remote, name string, err error) {
+	var positional []string
+	for index := 0; index < len(args); index++ {
+		flag, value, hasValue := strings.Cut(args[index], "=")
+		target := map[string]*string{"--ref": &origin.Ref, "--path": &origin.Path}[flag]
+		if target == nil {
+			positional = append(positional, args[index])
+			continue
+		}
+		if !hasValue {
+			if index++; index == len(args) {
+				return origin, "", fmt.Errorf("falta o valor de %s", flag)
+			}
+			value = args[index]
+		}
+		*target = value
+	}
+	if len(positional) == 0 || len(positional) > 2 {
+		return origin, "", fmt.Errorf("uso: %s pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]", prefix)
+	}
+	origin.URL = positional[0]
+	if len(positional) == 2 {
+		name = trimNameKey(positional[1])
+	}
+	return origin, name, nil
+}
+
+func pullCommands(args []string, stdout io.Writer, asJSON bool) error {
+	origin, name, err := parseOrigin("crudding commands", args)
+	if err != nil {
+		return err
+	}
+	pack, err := command.Pull(origin, name)
+	if err != nil {
+		return err
+	}
+	return writePack(pack, "baixado", stdout, asJSON)
+}
+
+func updateCommands(args []string, stdout io.Writer, asJSON bool) error {
+	if len(args) != 1 {
+		return errors.New("uso: crudding commands update <pacote>")
+	}
+	pack, updated, err := command.Update(args[0])
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return writePack(pack, "já estava na versão mais nova", stdout, asJSON)
+	}
+	return writePack(pack, "atualizado", stdout, asJSON)
+}
+
+func writePack(pack command.Pack, status string, stdout io.Writer, asJSON bool) error {
+	if asJSON {
+		return writeJSON(stdout, map[string]any{
+			"name": pack.Name, "dir": pack.Dir, "commands": append([]string{}, pack.Commands...), "url": pack.Remote.URL, "commit": pack.Remote.Commit, "status": status,
+		})
+	}
+	fmt.Fprintf(stdout, "Pacote %s %s (commit %.8s) em %s\n", pack.Name, status, pack.Remote.Commit, pack.Dir)
+	if len(pack.Commands) > 0 {
+		fmt.Fprintf(stdout, "comandos: %s\n", strings.Join(pack.Commands, ", "))
+	}
+	return nil
+}

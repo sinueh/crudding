@@ -1,0 +1,207 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/patch"
+)
+
+// Remove desfaz a execução name de command, e as dos comandos que ela usou, só
+// com o que está no project.crud: a receita não precisa mais existir. Com name
+// vazio e uma única execução de command, remove essa. Recusa se outra execução
+// depende de alguma delas.
+func Remove(root, command, name string) (Result, error) {
+	m, err := manifest.Read(filepath.Join(root, manifest.FileName))
+	if err != nil {
+		return Result{}, err
+	}
+	names := m.Names(command)
+	if !slices.Contains(names, name) {
+		switch {
+		case len(names) == 0 || name != "":
+			return Result{}, fmt.Errorf("%s não foi executado neste projeto", manifest.Key(command, name))
+		case len(names) > 1:
+			return Result{}, fmt.Errorf("%s foi executado mais de uma vez; informe qual remover: %s", command, strings.Join(names, ", "))
+		}
+		name = names[0]
+	}
+
+	targets := []string{}
+	var collect func(key string)
+	collect = func(key string) {
+		index := m.Find(key)
+		if index < 0 || slices.Contains(targets, key) {
+			return
+		}
+		targets = append(targets, key)
+		for _, used := range m.Commands[index].Uses {
+			collect(used)
+		}
+	}
+	collect(manifest.Key(command, name))
+	for _, run := range m.Commands {
+		if slices.Contains(targets, run.Key()) {
+			continue
+		}
+		for _, required := range run.Requires {
+			if slices.Contains(targets, required) {
+				return Result{}, fmt.Errorf("%s é usado por %s; remova antes: crudding remove %s", required, run.Key(), dependent(m, run.Key()))
+			}
+		}
+	}
+
+	s := &session{root: root, m: m}
+	return s.commit(func() error {
+		// Na ordem inversa da execução.
+		for index := len(s.m.Commands) - 1; index >= 0; index-- {
+			run := s.m.Commands[index]
+			if !slices.Contains(targets, run.Key()) {
+				continue
+			}
+			s.m.Commands = slices.Delete(slices.Clone(s.m.Commands), index, index+1)
+			if err := s.undo(run); err != nil {
+				return fmt.Errorf("%s: %w", run.Key(), err)
+			}
+		}
+		for index := range s.m.Commands {
+			uses := slices.DeleteFunc(slices.Clone(s.m.Commands[index].Uses), func(key string) bool { return slices.Contains(targets, key) })
+			s.m.Commands[index].Uses = uses
+		}
+		return nil
+	})
+}
+
+// dependent é a execução que o usuário deve remover para tirar key: a que a usou
+// (crud product, e não service product), se houver.
+func dependent(m manifest.Manifest, key string) string {
+	for _, run := range m.Commands {
+		if slices.Contains(run.Uses, key) {
+			return dependent(m, run.Key())
+		}
+	}
+	return key
+}
+
+// undo desfaz uma execução já retirada de s.m.
+func (s *session) undo(run manifest.Run) error {
+	paths := slices.Clone(run.Files)
+	for _, shared := range run.Shared {
+		paths = append(paths, shared.Path)
+	}
+	for _, insert := range run.Inserts {
+		paths = append(paths, insert.Path)
+	}
+	for _, rel := range paths {
+		if err := checkPath(rel); err != nil { // o project.crud pode ter sido editado à mão
+			return fmt.Errorf("registro em %s: %w", manifest.FileName, err)
+		}
+	}
+	warn := func(format string, args ...any) { appendNew(&s.result.Warnings, fmt.Sprintf(format, args...)) }
+
+	p := patch.Patch{Deletes: slices.Clone(run.Files)}
+	contents := map[string][]byte{}
+	for _, insert := range run.Inserts {
+		if slices.Contains(run.Files, insert.Path) {
+			continue
+		}
+		content, ok := contents[insert.Path]
+		if !ok {
+			var err error
+			if content, err = os.ReadFile(filepath.Join(s.root, filepath.FromSlash(insert.Path))); err != nil {
+				warn("%s não pôde ser lido; as linhas de %s não foram removidas", insert.Path, run.Key())
+				continue
+			}
+		}
+		blocks := [][]string{insert.Lines}
+		if insert.Each {
+			blocks = nil
+			for _, line := range insert.Lines {
+				if !claims(s.m.Commands, insert.Path, line) {
+					blocks = append(blocks, []string{line})
+				}
+			}
+		}
+		for _, block := range blocks {
+			changed, found := patch.RemoveBlock(content, block)
+			if !found && !insert.Each { // linhas avulsas costumam ser movidas (go mod tidy, isort)
+				warn("%s: linhas de %s mudaram ou já foram apagadas; confira à mão", insert.Path, run.Key())
+			}
+			content = changed
+		}
+		contents[insert.Path] = content
+	}
+
+	for _, shared := range run.Shared {
+		if s.owned(shared.Path) {
+			continue // outro comando ainda usa
+		}
+		content, ok := contents[shared.Path]
+		if !ok {
+			var err error
+			if content, err = os.ReadFile(filepath.Join(s.root, filepath.FromSlash(shared.Path))); err != nil {
+				continue
+			}
+		}
+		if strings.TrimSpace(string(content)) != strings.TrimSpace(shared.Content) {
+			continue
+		}
+		if path.Base(shared.Path) == "__init__.py" && !s.onlyPackageFile(path.Dir(shared.Path), run.Files) {
+			continue
+		}
+		delete(contents, shared.Path)
+		p.Deletes = append(p.Deletes, shared.Path)
+	}
+
+	for _, rel := range sortedKeys(contents) {
+		p.Rewrites = append(p.Rewrites, patch.Rewrite{Path: rel, Edit: func(original []byte) ([]byte, error) {
+			if s.m.Language == "go" && strings.HasSuffix(rel, ".go") && isFormattedGo(original) {
+				return formatGo(contents[rel]), nil
+			}
+			return contents[rel], nil
+		}})
+	}
+	for _, merged := range run.Merged {
+		warn("%s foi alterado por %s e não foi revertido; tire à mão o que não usar mais", merged, run.Key())
+	}
+	if kept := slices.DeleteFunc(slices.Clone(run.Kept), func(rel string) bool { return !s.exists(rel) }); len(kept) > 0 {
+		warn("%s: não apagado; se já foi aplicado, desfaça no banco antes de apagar", strings.Join(kept, ", "))
+	}
+	applied, err := patch.Apply(s.root, p, &s.journal)
+	if err != nil {
+		return err
+	}
+	s.result.add(applied)
+	s.result.Keys = append(s.result.Keys, run.Key())
+	appendNew(&s.result.Routes, run.Routes...)
+	return nil
+}
+
+// onlyPackageFile diz se a pasta dir só tem o __init__.py, sem contar os
+// arquivos em removed e as subpastas vazias.
+func (s *session) onlyPackageFile(dir string, removed []string) bool {
+	only := true
+	_ = filepath.WalkDir(filepath.Join(s.root, filepath.FromSlash(dir)), func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == "__pycache__" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(s.root, name)
+		if rel = filepath.ToSlash(rel); entry.Name() != "__init__.py" && !slices.Contains(removed, rel) {
+			only = false
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return only
+}

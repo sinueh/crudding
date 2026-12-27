@@ -2,112 +2,105 @@
 name: crudding
 description: >-
   Use ao criar um projeto de API com a CLI crudding ou ao trabalhar num projeto
-  gerado por ela (tem project.crud na raiz): adicionar ou remover endpoints CRUD
-  com campos tipados, banco de dados, autenticação, inspecionar a stack ou
-  salvar e reutilizar templates de projeto.
+  gerado por ela (tem project.crud na raiz): adicionar ou remover CRUDs e peças
+  soltas (model, repository, service, handler, teste, migração), banco de dados
+  e autenticação, inspecionar a stack ou escrever comandos próprios.
 ---
 
 # crudding
 
-CLI que gera o esqueleto de APIs CRUD tipadas em Go, Python e Node.
+CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só o código dele e pode ser desfeito. Comandos maiores só combinam os menores.
 
 ## Regras
 
-1. **Sempre passe argumentos.** Sem argumentos a CLI abre menus interativos. Acrescente `--json` para receber um único objeto JSON (`created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`).
-2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new` e `template use`.
-3. **A CLI só gera o CRUD básico por tabela.** Ao montar um sistema:
-   - modele também as tabelas de relação (1:N e N:N) com `<entidade>:ref`. Exemplo: além de `cart` e `order`, crie `product`, `cart_item` e `order_item`;
-   - depois de gerar, edite os arquivos listados em `edit` (service, handler/controller) para implementar regras de negócio, totais, validações de estoque, JOINs, transações e autorização.
+1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`).
+2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new` e `init`.
+3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
+4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud`: é o registro que o `remove` usa.
+5. **O crudding gera o CRUD básico por tabela.** Ao montar um sistema:
+   - modele também as tabelas de relação com `<entidade>:ref`. Além de `cart` e `order`, crie `product`, `cart_item` e `order_item`;
+   - depois, edite os arquivos listados em `edit` (os services) para regras de negócio, totais, estoque, JOINs e transações.
 
 ## Criar projeto
 
 ```sh
-crudding new n:<nome> l:<lang> [r:<runtime>] f:<framework> a:<arch> [d:<db>] [o:<orm>]
+crudding new n:<nome> l:<lang> [r:<runtime>] f:<framework> a:<arch> [-- <comando> [args]]...
 ```
 
-| `l:` | `r:` | `f:` | `o:` |
-| :--- | :--- | :--- | :--- |
-| `go` | — | `raw`, `gin`, `fiber`, `chi` | `none`, `gorm` |
-| `python` | — | `raw`, `fastapi`, `django`, `flask` | `none`, `sqlalchemy` |
-| `node` | `js`, `ts` (obrigatório) | `raw`, `express`, `fastify`, `nest` | `none`, `prisma`, `typeorm` |
+| `l:` | `r:` | `f:` |
+| :--- | :--- | :--- |
+| `go` | — | `raw`, `gin`, `fiber`, `chi` |
+| `python` | — | `raw`, `fastapi`, `django`, `flask` |
+| `node` | `js`, `ts` (obrigatório) | `raw`, `express`, `fastify`, `nest` |
 
-- `a:` `flat`, `layered`, `modular`, `hexagonal`, `clean_arch` (todas as linguagens).
-- `d:` `none`, `postgres`, `mysql`, `mongo`.
+`a:` é `flat`, `layered`, `modular`, `hexagonal` ou `clean_arch`.
 
 ```sh
-crudding new n:minha-api l:go f:gin a:hexagonal d:postgres
-crudding new n:core-service l:python f:fastapi a:clean_arch d:postgres
-crudding new n:ts-api l:node r:ts f:fastify a:modular
+crudding new n:loja l:go f:gin a:layered --json -- \
+  db postgres -- \
+  auth --refresh -- \
+  crud category name:str -- \
+  crud product category:ref name:str price:decimal stock:int image_url:str? -- \
+  crud cart buyer:owner -- \
+  crud cart_item cart:ref product:ref quantity:int --protected
 ```
 
-## Endpoints
+**Faça tudo num comando só**, separando com `--`. Os comandos rodam na ordem dada e é tudo ou nada: se um falhar, nada é criado. Quem é citado em `ref` vem antes.
+
+## Peças
 
 ```sh
-crudding add endpoint <nome> [campo:tipo[?] ...] [--protected] [--roles <r1,r2>] [--owner]
-crudding remove endpoint <nome>
+crudding add <comando> [args] [-- <comando> [args]]...
+crudding add <comando> --help
 ```
 
-**Crie vários endpoints num comando só**, separando-os com `--`. O lote é atômico: os citados em `ref` são criados primeiro, em qualquer ordem que você passar, e se um falhar nenhum é criado. As flags valem para o endpoint da parte em que aparecem.
-
-```sh
-crudding remove endpoint template && crudding add endpoint \
-  store name:str -- \
-  product store:ref name:str price:decimal stock:int image_url:str? -- \
-  cart customer:str --owner -- \
-  cart_item cart:ref product:ref quantity:int --json
-```
-
-- Tipos (Go e Python): `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref`. `?` no fim torna o campo opcional. `store:ref` gera a coluna `store_id` com FK para `store.id`.
-- Gera model, DTOs, acesso ao banco, handler, rotas, migração e teste. Sem campos, só copia o endpoint de exemplo trocando o nome.
-- Disponível em Go e Python. Projetos Node ainda não têm `add/remove endpoint`: crie os endpoints à mão seguindo o exemplo gerado.
-- O endpoint citado em `ref` precisa já existir ou estar no mesmo lote. `ref` circular no lote (`a` cita `b` e `b` cita `a`) é recusado.
-- Os campos não ficam guardados no `project.crud`: para mudar um campo depois, edite model, schemas e crie uma migração nova à mão.
-- `--protected` exige login, `--roles` restringe a papéis (RBAC) e `--owner` adiciona `user:ref` e filtra leitura e escrita pelo usuário logado. Os três exigem `crudding add auth` antes.
-- `crudding remove endpoint template` limpa a rota `/template` de exemplo. Os moldes em `.crudding/template/` nunca são removidos, e o nome `template` não pode ser reusado.
-- O `remove` apaga arquivos, rotas e teste, mesmo que outro endpoint referencie o removido. As migrações ficam.
-
-Detalhes de tipos, SQL e migrações: [references/fields.md](references/fields.md).
-
-## Banco de dados
-
-```sh
-crudding add db <postgres|mysql|mongo>
-```
-
-Cria ou atualiza `docker-compose.yml`, `.env.example` e `migrations/`, injeta a conexão e a função de migração e atualiza as dependências. As migrações rodam uma vez cada (tabela `schema_migrations`), então migrações novas não precisam de `IF NOT EXISTS`.
-
-| Linguagem | Onde roda a migração |
+| Comando | O que traz |
 | :--- | :--- |
-| Go | `MigratePostgres`/`MigrateMySQL` em `config/config.go`, chamado ao subir a API |
-| Python | `run_migrations()` em `config/config.py`; `python -m src.app.config.config` |
-| Node | `runMigrations()` em `src/database.{js,ts}` |
+| `crud <nome> <campo:tipo>...` | todas as peças do model abaixo, em ordem |
+| `model <nome> <campo:tipo>...` | entidade e corpos de requisição e resposta, com validação |
+| `migration <nome>` | migração SQL da tabela (precisa de `db postgres` ou `db mysql`) |
+| `repository <nome>` | acesso a dados: SQL com postgres/mysql, memória sem banco ou com mongo |
+| `service <nome>` | regras de negócio, sobre o repository |
+| `handler <nome>` | rotas HTTP, já registradas |
+| `test <nome>` | testes das rotas |
+| `db <postgres\|mysql\|mongo>` | conexão, migrações e docker-compose. Python aceita `orm:sqlalchemy` |
+| `auth [--refresh]` | `/auth/register`, `/auth/login`, `/auth/me` (e `/auth/refresh`) com JWT e proteção de rotas. Python aceita `hasher:argon2id` |
+| `compose <banco>` | só o docker-compose e o `.env.example` (o `db` já inclui) |
 
-## Autenticação
+- `repository`, `service`, `handler` e `test` leem os campos do `model`; não os repita.
+- `crud` e `handler` aceitam `--protected` (exige login) e `roles:admin,editor` (exige um dos papéis). Os dois precisam de `auth`. O cadastro sempre cria o papel `user`; os outros são dados direto no banco.
+- `buyer:owner` grava o usuário logado em `buyer_id` e filtra tudo por ele: cada um só vê os próprios registros. Também exige `auth`.
+- **Rode `db` antes dos `crud`**: um repository criado sem banco guarda em memória e não é convertido depois (a CLI avisa; refaça com `remove` e `add`).
+- Node só tem `base` (com um exemplo em memória), `db` e `compose`: escreva os CRUDs à mão seguindo o exemplo.
+
+Tipos, SQL e migrações: [references/fields.md](references/fields.md).
+
+## Desfazer
 
 ```sh
-crudding add auth [jwt|session|api-key] [--roles "admin,user"] [--hasher bcrypt|argon2id] [--refresh-token]
+crudding remove crud product
+crudding remove auth
 ```
 
-Gera `User` (e `RefreshToken`), hashing de senha, `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/me`, middlewares `RequireAuth`/`RequireRoles` (`get_current_user` em Python) e migrações. O cadastro sempre cria papel `user`; outros papéis são atribuídos direto no banco.
+Apaga os arquivos e as linhas do comando e dos que ele executou. Recusa se outro comando ainda depende dele, dizendo qual remover antes. Linhas que você alterou e migrações ficam, com aviso. **Apaga também as edições feitas nos arquivos que o comando criou.**
+
+Para mudar os campos de um model já editado, altere model, repository e uma migração nova à mão, em vez de remover e recriar.
 
 ## Inspecionar
 
 ```sh
-crudding info --json   # stack, bancos, endpoints, rotas
-crudding info draw     # arquitetura em ASCII
-crudding stacks        # stacks suportadas
+crudding info --json       # stack, layout, comandos executados e rotas
+crudding commands --json   # o que dá para adicionar
+crudding stacks
 ```
 
-## Templates de projeto
-
-Qualquer projeto, local ou num repositório git (`crudding template pull <url>`), pode virar um template reutilizável: [references/templates.md](references/templates.md).
-
-## Comandos do projeto
-
-Receitas em `.crudding/commands/<comando>.crud` viram comandos próprios do projeto (`crudding add <comando>`). Antes de escrever código repetitivo à mão, rode `crudding commands` para ver se o projeto já tem um: [references/commands.md](references/commands.md).
+## Mudar como uma peça é gerada, ou criar outra
 
 ```sh
-crudding commands
-crudding add worker email_sender queue:emails --json
-crudding remove worker email_sender
+crudding commands copy service    # copia a peça para .crudding/commands/, para editar
+crudding commands pull <url> [nome] [--ref <tag>] [--path <pasta>]
 ```
+
+A versão em `.crudding/commands/` vale no lugar da embutida, inclusive dentro do `crud`. Como escrever uma receita: [references/commands.md](references/commands.md).
+
+Em projetos que não nasceram do crudding: `crudding init l:<lang> f:<framework> a:<arch>`, ajuste `layout` no `project.crud` às pastas do projeto e ponha os markers nos arquivos.

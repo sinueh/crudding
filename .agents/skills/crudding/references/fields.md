@@ -1,8 +1,6 @@
-# Campos tipados (`crudding add endpoint <nome> campo:tipo[?] ...`)
+# Campos tipados (`campo:tipo[?]`)
 
-Disponível em Go e Python. Cada `nome:tipo` vira coluna, campo do model, campo dos DTOs de criação e atualização, validação e entrada no teste gerado.
-
-## Tipos
+Usados por `crud`, `model` e `migration`, em Go e Python. Cada campo vira coluna, campo do model, campo dos corpos de criação e alteração, validação e entrada no teste.
 
 | Tipo | SQL (postgres / mysql) | Observação |
 | :--- | :--- | :--- |
@@ -16,35 +14,30 @@ Disponível em Go e Python. Cada `nome:tipo` vira coluna, campo do model, campo 
 | `datetime` | `TIMESTAMPTZ` / `DATETIME(6)` | ISO-8601 |
 | `uuid` | `UUID` / `CHAR(36)` | |
 | `ref` | `BIGINT` + `FOREIGN KEY` | `store:ref` → coluna `store_id` → `store.id` |
+| `owner` | FK para `users` | `author:owner` → coluna `author_id`, preenchida com o usuário logado e nunca aceita no corpo; no máximo um por model |
 
-`?` no fim (`image_url:str?`) torna o campo opcional (`NULL`). A coluna `id` é gerada sozinha; não declare `id`. Não há timestamps automáticos: declare `created_at:datetime` se precisar.
+- `?` no fim (`image_url:str?`) torna o campo opcional (`NULL`). `owner` não pode ser opcional.
+- `id` é gerado sozinho; não o declare. Não há timestamps automáticos: declare `created_at:datetime` se precisar.
+- Em `ref` e `owner`, escreva o nome sem `_id`.
+- `user:ref` aponta para a tabela `users` do `auth`, com o valor vindo do corpo da requisição.
 
 ## Nomes
 
-- `snake_case`, começando por letra.
-- Palavras reservadas da linguagem são recusadas, tanto no nome do endpoint quanto nos campos.
-- `template` é reservado para o endpoint de exemplo.
+`snake_case`, começando por letra. São recusadas as palavras reservadas da linguagem e os nomes que quebrariam o código gerado (ex.: um model `main`, ou `item_test` em Go).
 
-## Ordem e relações
+## Relações
 
-O endpoint citado em `ref` precisa já existir ou vir no mesmo lote. Num lote (endpoints separados por `--`), a CLI cria primeiro os referenciados, e a numeração das migrações segue essa ordem, então as chaves estrangeiras sempre apontam para tabelas que já existem:
+Com banco SQL, o model citado em `ref` precisa da migração dele antes; num lote, ponha-o primeiro:
 
 ```sh
-crudding add endpoint \
-  cart_item cart:ref product:ref quantity:int -- \
-  cart customer:str -- \
-  product store:ref name:str price:decimal -- \
-  store name:str
-# cria cart, store, product e cart_item, nessa ordem
+crudding add crud store name:str -- crud product store:ref name:str price:decimal
 ```
 
-O lote é atômico: se um endpoint falhar (nome repetido, tipo inválido, `ref` inexistente ou circular), nenhum é criado e o projeto fica como estava.
+Um model pode citar a si mesmo (`crud category name:str category:ref?`). Criar com um `ref` inexistente, ou apagar um registro ainda citado, responde 409.
 
-Com autenticação configurada, `user:ref` aponta para a tabela de usuários do `add auth`, e `--owner` já adiciona esse campo.
+## Migrações
 
-## Armazenamento e migrações
-
-- Com `postgres` ou `mysql` no projeto, gera `migrations/NNNNNN_create_<nome>.up.sql` e `.down.sql` e acesso via SQL. Sem banco SQL, gera armazenamento em memória.
-- Cada migração roda uma vez (tabela `schema_migrations`). Para alterar uma tabela depois, crie uma migração nova em vez de editar a antiga.
-- `remove endpoint` mantém as migrações, porque podem já ter sido aplicadas.
-- Os campos não ficam no `project.crud`. Depois da criação, mudanças de campo são feitas à mão no model, nos DTOs e numa migração nova.
+- `migrations/NNNNNN_create_<nome>.up.sql` e `.down.sql`, criadas pelo comando `migration` quando há postgres ou mysql.
+- Cada uma roda uma vez (tabela `schema_migrations`). Para mudar uma tabela, crie outra migração em vez de editar a antiga.
+- Go aplica ao subir a API. Python: `python -m src.app.config.config` (`src.config.config` no `flat`). Node: `runMigrations()` em `src/database.{js,ts}`.
+- `remove` mantém os arquivos, porque podem já ter sido aplicados. Se não foram, apague-os; se foram, crie uma migração com `DROP TABLE`.

@@ -1,6 +1,0 @@
-class Delete{{.Class}}:
-    def __init__(self, repository):
-        self.repository = repository
-
-    def execute(self, {{ template "pp" . }}item_id: int) -> bool:
-        return self.repository.delete({{ template "pa" . }}item_id)

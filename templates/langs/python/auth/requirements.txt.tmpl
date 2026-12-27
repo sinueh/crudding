@@ -1,6 +1,0 @@
-pyjwt>=2.8.0
-{{- if eq .Hasher "argon2id" }}
-argon2-cffi>=23.1.0
-{{- else }}
-bcrypt>=4.0.0
-{{- end }}

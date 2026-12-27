@@ -1,61 +1,123 @@
-# Comandos do Projeto (`.crudding/commands/<comando>.crud`)
+# Escrever um comando (`<comando>.crud`)
 
-Um projeto pode ter comandos próprios além dos embutidos. Cada receita em `.crudding/commands/<comando>.crud` vira `crudding add <comando>`, e `crudding remove <comando>` desfaz uma execução. Os templates da receita ficam em `.crudding/commands/<comando>/`.
+Um comando é uma receita JSON, `<comando>.crud`, mais a pasta `<comando>/` com os templates dela. Os embutidos usam este mesmo formato: `crudding commands copy <comando>` traz qualquer um para servir de exemplo ou ser adaptado.
 
-```sh
-crudding commands                                   # lista os comandos do projeto e as execuções registradas
-crudding add worker --help                          # ajuda gerada a partir da receita
-crudding add worker email_sender queue:emails       # posicionais na ordem de args, ou <arg>:<valor>
-crudding add worker report --json                   # resumo em JSON (created, modified, next)
-crudding remove worker email_sender                 # apaga os arquivos criados e as linhas inseridas
-```
+A receita é procurada nesta ordem, e a primeira vale:
 
-Os comandos embutidos (`endpoint`, `db`, `auth`, `template`, `skill`) têm prioridade: uma receita com um desses nomes é ignorada (`crudding commands` avisa).
+1. `.crudding/commands/` do projeto;
+2. `~/.crudding/commands/<pacote>/` (os de `crudding commands pull`);
+3. as embutidas.
 
-## Formato da receita
+Em cada lugar, uma receita em `<linguagem>/<comando>.crud` (`go/`, `python/`, `node/`) vale antes da que está na raiz. Nomes de comando usam letras minúsculas, números e hífens.
+
+## Exemplo
 
 ```jsonc
+// .crudding/commands/worker.crud
 {
-  "summary": "cria um worker de fila",
-  "once": false,                       // true: só roda uma vez até ser desfeito (ex.: cors)
+  "summary": "worker de fila",
   "args": [
-    { "name": "name", "type": "name", "help": "nome do worker" },     // snake_case, obrigatório, no máximo um
-    { "name": "queue", "default": "default", "help": "fila" },        // type "string" é o padrão
-    { "name": "mode", "choices": ["sync", "async"], "default": "async" }
+    { "name": "name", "type": "name", "help": "nome do worker" },
+    { "name": "queue", "default": "padrao", "help": "fila" }
   ],
-  "files": [                           // arquivos novos; from é relativo a .crudding/commands/<comando>/
-    { "from": "worker.go.tmpl", "to": "internal/workers/{{.name.Snake}}/worker.go" },
-    { "from": "logo.png", "to": "static/{{.name}}.png", "raw": true }   // raw: copia sem text/template
+  "requires": ["base"],
+  "files": [{ "from": "worker.go.tmpl", "to": "internal/workers/{{.name}}.go" }],
+  "inserts": [
+    { "into": "{{.Layout.main}}", "marker": "// crudding:workers", "lines": ["go workers.Start{{.name.Pascal}}(\"{{.queue}}\")"] }
   ],
-  "inserts": [                         // linhas logo antes do marker (com a indentação dele)
-    { "into": "cmd/api/main.go", "marker": "// crudding:workers", "lines": ["go workers.Start{{.name.Pascal}}(ctx)"] },
-    { "marker": "# crudding:routes", "from": "route.py.tmpl", "unique": true }   // sem into: o único arquivo de files com o marker
-  ],
-  "append": [                          // acrescenta ao fim as linhas que o arquivo ainda não tem
-    { "into": "go.mod", "lines": ["require github.com/hibiken/asynq v0.24.1"] }
-  ],
-  "merge": [                           // mescla no JSON do arquivo
-    { "into": "package.json", "value": { "scripts": { "worker:{{.name.Kebab}}": "node worker.js" } } }
-  ],
-  "next": ["go mod tidy"]              // comandos sugeridos no resumo
+  "append": [{ "into": "go.mod", "lines": ["require github.com/hibiken/asynq v0.24.1"] }],
+  "next": ["go mod tidy"]
 }
 ```
 
-Campos desconhecidos são erro. `inserts`, `append` e `merge` aceitam o conteúdo direto (`lines`/`value`) ou um template (`from`), um dos dois.
+```sh
+crudding add worker send_mail queue:emails
+crudding remove worker send_mail
+```
 
-## Dados nos templates
+Antes, ponha a linha `// crudding:workers` no `main`, onde as chamadas devem entrar: ela não existe nos projetos gerados.
 
-Todo texto da receita (`to`, `into`, `lines`, `value`, `next`) e os arquivos de `from` passam pelo `text/template`, com chave ausente sendo erro:
+(O arquivo de verdade é JSON puro, sem comentários. Campos desconhecidos são erro.)
 
-- argumentos no nível de cima: `{{.queue}}`; o argumento do tipo `name` imprime o snake_case (`{{.name}}`) e tem `{{.name.Snake}}`, `{{.name.Kebab}}`, `{{.name.Pascal}}` e `{{.name.Camel}}`;
-- dados do projeto em `.Project`: `ProjectName`, `ProjectSlug`, `Language`, `Runtime`, `Framework`, `Architecture`, `Database`, `ORM` (mais os `vars` do `project.crud`, se houver);
-- função `replace` (`{{replace .queue "-" "_"}}`).
+## Campos da receita
 
-## Regras e garantias
+| Campo | O que faz |
+| :--- | :--- |
+| `summary` | uma linha, para `crudding commands` |
+| `languages` | só aparece nestas linguagens; vazio = todas |
+| `args` | argumentos (abaixo) |
+| `once` | `true`: só pode haver uma execução |
+| `requires` | execuções que precisam existir (`"base"`, `"model {{.name}}"`) e que não poderão ser removidas antes desta |
+| `conflicts` | execuções que não podem existir |
+| `use` | outros comandos a executar antes: `{ "when", "command", "args": {...} }`. Pula os já executados com o mesmo nome. É assim que se compõem peças |
+| `files` | arquivos novos: `{ "when", "from", "to", "raw", "keep" }`. `from` é relativo à pasta da receita; se for uma pasta, copia a árvore, renderizando só os `.tmpl`. `raw` copia sem renderizar. `keep` faz o `remove` deixar o arquivo |
+| `packages` | pastas Python que precisam de `__init__.py` (e as de cima) |
+| `inserts` | linhas logo acima de um marker, com a indentação dele: `{ "when", "into", "marker", "lines" ou "from", "unique", "create" }`. Sem `into`, procura o único arquivo do projeto com o marker. `unique` pula as linhas que já existem (imports). `create` é o conteúdo inicial se o arquivo não existir |
+| `append` | acrescenta ao fim as linhas que faltam: `{ "when", "into", "lines" ou "from" }` (dependências) |
+| `merge` | mescla num JSON: `{ "when", "into", "value" ou "from" }`. O `remove` não desfaz, só avisa |
+| `vars` | dados publicados para os outros comandos, em `.Project` |
+| `routes`, `next`, `warnings` | listas mostradas no resumo. `routes` também aparece em `crudding info` |
+| `edit` | arquivos que a pessoa deve completar: `{ "path", "reason" }` |
 
-- Tudo é validado antes de gravar (arquivo novo que já existe, marker ausente ou repetido, template inválido); se a gravação falhar no meio, nada fica pela metade.
-- Caminhos gerados precisam ficar dentro do projeto e não podem ser o `project.crud` nem `.crudding/commands/`. A leitura das receitas e templates passa por um `os.Root`, então symlinks não saem do projeto.
-- Cada execução é registrada no campo `commands` do `project.crud` (arquivos e pastas criados, blocos inseridos, arquivos alterados por append/merge). Rodar de novo com o mesmo `name` é recusado.
-- `remove` usa só esse registro (funciona mesmo sem a receita): apaga os arquivos e as pastas que ficarem vazias e tira o primeiro bloco igual ao inserido. Se o bloco mudou, avisa em vez de apagar. Alterações de `append`/`merge` (dependências) não são revertidas; o resumo avisa.
-- Comandos com `name` exigem o nome no `remove` quando houver mais de uma execução.
-- As receitas viajam com o projeto: `add template`, `template use`, `export`/`import` levam `.crudding/commands/` (rode `crudding init` depois de criar uma receita à mão, para ela entrar em `files`). Em `template use`, os `.tmpl` dessa pasta não são renderizados nem renomeados.
+### `args`
+
+| Chave | Significado |
+| :--- | :--- |
+| `name` | nome do argumento |
+| `type` | `string` (padrão); `name` (snake_case, obrigatório, no máximo um, identifica a execução); `flag` (`--protected`); `list` (separado por vírgula); `fields` (campos `nome:tipo`, só em Go e Python, exige um `name`) |
+| `help`, `default`, `choices`, `required` | |
+| `inherit` | usa o valor que outro comando recebeu para o mesmo nome: com `"inherit": "model"`, `service product` lê os campos de `model product` |
+| `refs` | em `fields`: cada `x:ref` exige que este comando já tenha sido executado para `x` |
+
+Os obrigatórios podem ser posicionais, na ordem declarada. Os opcionais só pelo nome: `queue:emails` ou `--queue emails`.
+
+## Templates
+
+Todo texto da receita e os arquivos de `from` passam pelo `text/template` do Go. Usar uma chave que não existe é erro. Em `when`, vazio e `false` são falsos; nas listas, um texto que fica vazio é ignorado.
+
+| Dado | Conteúdo |
+| :--- | :--- |
+| `{{.queue}}` | o argumento |
+| `{{.name}}` | snake_case; e `.name.Snake`, `.Kebab`, `.Pascal`, `.Camel` |
+| `{{.Project.X}}` | `Name`, `Slug`, `Language`, `Runtime`, `Framework`, `Architecture`, `Database`, `ORM`, `GoModule` (Go) e os `vars` dos comandos executados (o `base` publica `Run`, o comando que sobe o servidor) |
+| `{{.Layout.x}}` | caminho da entrada `x` do `layout`; e `.Dir`, `.Package` (Go), `.Module` (Python). `{{.Layout.Has "x"}}` diz se existe |
+| `{{.Migration}}` | número da próxima migração |
+| `{{.fields}}` | num argumento `fields`: `.List` (cada campo com `.Name`, `.Column`, `.Kind`, `.Type`, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL`, `.CreateTable`, `.DropTable`, `.ModelImports`, `.SamplePayload` |
+
+Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `include "partial" .`, e em Go `imports` e `pkg`. Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+
+Arquivos `.go` gerados passam pelo gofmt.
+
+## `layout` e markers
+
+Prefira `{{.Layout.main}}` a um caminho fixo: a receita passa a servir para qualquer arquitetura. O projeto pode ter entradas próprias: acrescente `"worker": "internal/workers/{{.name}}.go"` ao `layout` do `project.crud` e use `{{.Layout.worker}}`.
+
+Chaves dos projetos gerados: `main`, `config`, `auth`, `model`, `repository`, `service`, `handler`, `test`; em Go também `routes` e `types`; em `hexagonal` e `clean_arch`, `repository_port` (e `service_port` em Go). Em Node, veja o `layout` do projeto.
+
+| Marker (`//` em Go, `#` nos demais) | Onde |
+| :--- | :--- |
+| `crudding:imports`, `crudding:routes` | `routes` em Go, `main` em Python |
+| `crudding:middlewares` | `routes`, em Go |
+| `crudding:db-imports`, `db-struct`, `db-load`, `db-methods` (Go); `db-imports`, `db-config`, `db-methods` (Python) | `config` |
+| `crudding:db-init` | `main`, em Go |
+| `crudding:compose-services`, `crudding:compose-volumes` | `docker-compose.yml` |
+| `crudding:env` | `.env.example` |
+
+Crie os seus à vontade: um marker é só uma linha de comentário única no arquivo.
+
+## Garantias
+
+- Tudo é validado antes de gravar e nada é sobrescrito. Se algo falhar, inclusive no meio de um lote com `--`, o projeto volta ao que era.
+- Os caminhos precisam ficar dentro do projeto e fora do `project.crud` e de `.crudding/commands/`. Symlinks não saem da pasta das receitas.
+- Cada execução fica no `project.crud`, e o `remove` usa só esse registro. Uma linha avulsa (`unique`, `append`) usada por dois comandos só sai com o último; um bloco que você alterou fica, com aviso.
+
+## Compartilhar
+
+Um repositório git com as receitas na raiz, numa subpasta (`--path`) ou em `.crudding/commands/`:
+
+```sh
+crudding commands pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
+crudding commands update <nome>
+```
+
+As receitas não gravam fora do projeto, mas geram código que será executado: só baixe de quem você confia.

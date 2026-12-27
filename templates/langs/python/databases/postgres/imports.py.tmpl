@@ -1,6 +1,0 @@
-from pathlib import Path
-{{if eq .ORM "sqlalchemy"}}from sqlalchemy import create_engine, text
-from sqlalchemy.orm import declarative_base, sessionmaker
-{{else}}import psycopg2
-from psycopg2.extras import RealDictCursor
-{{end}}
