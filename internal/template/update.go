@@ -210,6 +210,9 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
+	aligned := alignMigrations(root, baseTree, theirsTree)
+	renamePaths(&baseManifest, aligned)
+	renamePaths(&theirsManifest, aligned)
 	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest)
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -549,6 +552,55 @@ func staleRenames(base, theirs tree, m manifest.Manifest) map[string]string {
 	return renamed
 }
 
+// migrationName é o nome de uma migração sem o número: "_create_genre.up.sql".
+func migrationName(rel string) (string, bool) {
+	digits, name, ok := strings.Cut(path.Base(rel), "_")
+	_, err := strconv.Atoi(digits)
+	return "_" + name, ok && err == nil && isMigration(rel)
+}
+
+// alignMigrations dá às migrações das duas versões do template o caminho que elas
+// têm no projeto: um update anterior pode tê-las renumerado (renumberMigrations),
+// e com o número do template o update não as acharia (voltar a uma versão sem ela
+// a esqueceria sem aviso, e ir de novo a criaria outra vez). Só quando o projeto
+// tem uma só com o mesmo nome e nenhuma com o caminho do template. Muda base e
+// theirs e devolve os caminhos trocados, do template para o do projeto.
+func alignMigrations(root string, base, theirs tree) map[string]string {
+	entries, _ := os.ReadDir(filepath.Join(root, migrationsDir))
+	project := map[string][]string{} // o nome sem o número -> os caminhos
+	for _, entry := range entries {
+		rel := path.Join(migrationsDir, entry.Name())
+		if name, ok := migrationName(rel); ok && !entry.IsDir() {
+			project[name] = append(project[name], rel)
+		}
+	}
+	has := func(rel string) bool {
+		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+		return err == nil
+	}
+	aligned := map[string]string{}
+	for _, side := range []tree{base, theirs} {
+		for rel := range side {
+			name, ok := migrationName(rel)
+			if !ok || has(rel) || len(project[name]) != 1 {
+				continue
+			}
+			if to := project[name][0]; base[to] == nil && theirs[to] == nil {
+				aligned[rel] = to
+			}
+		}
+	}
+	for from, to := range aligned {
+		for _, side := range []tree{base, theirs} {
+			if f, ok := side[from]; ok {
+				side[to] = f
+				delete(side, from)
+			}
+		}
+	}
+	return aligned
+}
+
 // migrationsDir é a pasta das migrações, como na receita migration.
 const migrationsDir = "migrations"
 
@@ -612,8 +664,17 @@ func renumberMigrations(root string, result *merge) map[string]string {
 		n, err := strconv.Atoi(digits)
 		return n, digits, ok && err == nil
 	}
+	// A outra metade (up ou down) de uma que o projeto tem fica com o número dela.
+	paired := func(rel string) bool {
+		other := strings.TrimSuffix(rel, ".up.sql") + ".down.sql"
+		if strings.HasSuffix(rel, ".down.sql") {
+			other = strings.TrimSuffix(rel, ".down.sql") + ".up.sql"
+		}
+		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(other)))
+		return other != rel && err == nil
+	}
 	isNew := func(item change) bool {
-		return item.Before == nil && item.After != nil && path.Dir(item.Path) == migrationsDir
+		return item.Before == nil && item.After != nil && path.Dir(item.Path) == migrationsDir && !paired(item.Path)
 	}
 	entries, _ := os.ReadDir(filepath.Join(root, migrationsDir))
 	last := 0

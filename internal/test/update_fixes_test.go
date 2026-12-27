@@ -270,3 +270,62 @@ func TestUpdateConflictsAsJSON(t *testing.T) {
 		t.Errorf("mais de um objeto no stdout:\n%s", stdout)
 	}
 }
+
+// Uma migração do template que um update renumerou continua sendo a mesma nos
+// próximos: voltar a uma versão sem ela a mantém com aviso, ir de novo não cria
+// outra, e uma mudança do template nela é avisada como mudança, não como apagada.
+func TestUpdateFollowsRenumberedMigration(t *testing.T) {
+	templatesDir(t)
+	tree := readTree(t, newProject(t, goLayered, "db postgres"))
+	maps.DeleteFunc(tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, tree)
+	gitTag(t, repo, "v1")
+	mustAdd(t, repo, "crud genre name:str")
+	commit()
+	gitTag(t, repo, "v2")
+	const inTemplate = "migrations/000001_create_genre.up.sql"
+	writeFile(t, repo, inTemplate, readFile(t, repo, inTemplate)+"-- v3\n")
+	commit()
+	gitTag(t, repo, "v3")
+	runOK(t, "template", "pull", repo, "base-modelo", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "base-modelo", "loja", "--", "crud", "product", "name:str")
+	root := filepath.Join(work, "loja")
+	t.Chdir(root)
+
+	genre := func() []string {
+		entries, _ := os.ReadDir(filepath.Join(root, "migrations"))
+		var names []string
+		for _, entry := range entries {
+			if strings.Contains(entry.Name(), "_create_genre.") {
+				names = append(names, entry.Name())
+			}
+		}
+		return names
+	}
+	runUpdate(t, "v2")
+	if got := genre(); !slices.Equal(got, []string{"000002_create_genre.down.sql", "000002_create_genre.up.sql"}) {
+		t.Fatalf("migrações do genre = %v", got)
+	}
+	const inProject = "migrations/000002_create_genre.up.sql"
+	got := runUpdate(t, "v1")
+	if !exists(root, inProject) || !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.HasPrefix(w, inProject+": saiu do template") }) {
+		t.Errorf("voltar à v1: avisos = %q", got.Warnings)
+	}
+	runUpdate(t, "v2")
+	if got := genre(); len(got) != 2 {
+		t.Errorf("a v2 de novo duplicou a migração: %v", got)
+	}
+	if lock := readFile(t, root, ".crudding/lock.json"); !strings.Contains(lock, inProject) {
+		t.Errorf("o lock não tem %s:\n%s", inProject, lock)
+	}
+	got = runUpdate(t, "v3")
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.HasPrefix(w, inProject+": mudou no template") }) ||
+		slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.Contains(w, "apagado do projeto") }) {
+		t.Errorf("v3: avisos = %q", got.Warnings)
+	}
+	if strings.Contains(readFile(t, root, inProject), "-- v3") {
+		t.Error("a migração do projeto mudou")
+	}
+}
