@@ -107,8 +107,29 @@ func editJSON(content []byte, edit func(object *jsonObject, indent string)) ([]b
 		return nil, err
 	}
 	edit(&object, jsonIndent(trimmed))
+	encoded := []byte(object.encode(jsonIndent(trimmed), 0))
+	if bytes.Contains(trimmed, []byte("\r\n")) { // as linhas novas também com \r\n
+		encoded = bytes.ReplaceAll(bytes.ReplaceAll(encoded, []byte("\r\n"), []byte("\n")), []byte("\n"), []byte("\r\n"))
+	}
 	start := bytes.Index(content, trimmed)
-	return slices.Concat(content[:start], object.encode(jsonIndent(trimmed), 0), content[start+len(trimmed):]), nil
+	return slices.Concat(content[:start], encoded, content[start+len(trimmed):]), nil
+}
+
+// reindent troca a indentação from das linhas de value pela to: um valor de outro
+// arquivo segue a indentação deste.
+func reindent(value json.RawMessage, from, to string) json.RawMessage {
+	if from == to || !bytes.Contains(value, []byte("\n")) {
+		return value
+	}
+	lines := strings.Split(string(value), "\n")
+	for index := 1; index < len(lines); index++ {
+		rest, depth := lines[index], 0
+		for strings.HasPrefix(rest, from) {
+			rest, depth = rest[len(from):], depth+1
+		}
+		lines[index] = strings.Repeat(to, depth) + rest
+	}
+	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
 // jsonIndent é a indentação usada no arquivo (dois espaços, se não der para saber).
@@ -290,9 +311,9 @@ func MergeJSON(base, ours, theirs []byte) (merged []byte, conflicts []JSONConfli
 	if err != nil {
 		return nil, nil, err
 	}
-	changed := false
+	changed, theirsIndent := false, jsonIndent(bytes.TrimSpace(theirs))
 	merged, err = editJSON(ours, func(object *jsonObject, indent string) {
-		changed, conflicts = object.merge3(baseObject, theirsObject, indent, 0, "")
+		changed, conflicts = object.merge3(baseObject, theirsObject, indentation{indent, theirsIndent}, 0, "")
 	})
 	if err != nil || !changed {
 		return ours, conflicts, err
@@ -300,9 +321,12 @@ func MergeJSON(base, ours, theirs []byte) (merged []byte, conflicts []JSONConfli
 	return merged, conflicts, nil
 }
 
+// indentation é a indentação de ours e a de theirs num MergeJSON.
+type indentation struct{ ours, theirs string }
+
 // merge3 é o MergeJSON de um objeto, que está a depth níveis da raiz. Diz se o
 // objeto mudou.
-func (o *jsonObject) merge3(base, theirs jsonObject, indent string, depth int, prefix string) (changed bool, conflicts []JSONConflict) {
+func (o *jsonObject) merge3(base, theirs jsonObject, indent indentation, depth int, prefix string) (changed bool, conflicts []JSONConflict) {
 	value := func(object jsonObject, key string) json.RawMessage {
 		if index := object.find(key); index >= 0 {
 			return object.members[index].value
@@ -330,7 +354,7 @@ func (o *jsonObject) merge3(base, theirs jsonObject, indent string, depth int, p
 			continue
 		case equalRaw(before, mine):
 			changed = true
-			o.set(key, after, theirs)
+			o.set(key, reindent(after, indent.theirs, indent.ours), theirs)
 			continue
 		}
 		// Os dois mudaram: objetos são juntados por dentro.
@@ -345,13 +369,13 @@ func (o *jsonObject) merge3(base, theirs jsonObject, indent string, depth int, p
 			conflicts = append(conflicts, inner...)
 			if below {
 				changed = true
-				o.set(key, mineObject.encode(indent, depth+1), theirs)
+				o.set(key, mineObject.encode(indent.ours, depth+1), theirs)
 			}
 			continue
 		}
 		conflicts = append(conflicts, JSONConflict{prefix + key, string(mine), string(after)})
 		changed = true
-		o.set(key, after, theirs)
+		o.set(key, reindent(after, indent.theirs, indent.ours), theirs)
 	}
 	return changed, conflicts
 }

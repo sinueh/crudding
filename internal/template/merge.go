@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
@@ -36,6 +37,14 @@ func (f *file) content() []byte {
 		return nil
 	}
 	return f.Content
+}
+
+// withLF é f com \n no lugar de \r\n, se todas as linhas terminam com \r\n.
+func withLF(f *file) *file {
+	if f == nil || !isCRLF(f.Content) {
+		return f
+	}
+	return &file{bytes.ReplaceAll(f.Content, []byte("\r\n"), []byte("\n")), f.Exec}
 }
 
 // isCRLF diz se todas as linhas de content terminam com \r\n.
@@ -109,13 +118,14 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 				return merge{}, err
 			}
 		}
-		// O projeto com \r\n e o template sem (Windows, core.autocrlf): o fim das
-		// linhas não é uma mudança do projeto. O merge é feito com \n, e o
-		// resultado volta a ter \r\n.
-		crlf := ours != nil && isCRLF(ours.Content) && !isCRLF(before.content()) && !isCRLF(after.content())
-		if crlf {
-			ours = &file{bytes.ReplaceAll(ours.Content, []byte("\r\n"), []byte("\n")), ours.Exec}
+		// O fim das linhas (\r\n no Windows, com core.autocrlf) não é uma mudança.
+		// O merge é feito com \n, e o resultado fica com o do projeto, ou com o do
+		// template, se ele trocou o dele ou se o projeto não tem o arquivo.
+		crlf := isCRLF(ours.content())
+		if ours == nil || before != nil && after != nil && isCRLF(before.Content) != isCRLF(after.Content) {
+			crlf = isCRLF(after.content())
 		}
+		ours, before, after = withLF(ours), withLF(before), withLF(after)
 		merged := after
 		switch {
 		case ours.equal(before):
@@ -184,14 +194,15 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 // de base e se parece (ver similarity) com um que entrou em theirs e o projeto
 // não tem. Vão do caminho antigo para o novo.
 func renames(root *os.Root, base, theirs tree, dropped []string) (map[string]string, error) {
+	common := boilerplate(base, theirs)
 	var gone, added []string
 	for rel, before := range base {
-		if theirs[rel] == nil && !slices.Contains(dropped, rel) && !isBinary(before.Content) {
+		if before != nil && theirs[rel] == nil && !slices.Contains(dropped, rel) && !isBinary(before.Content) {
 			gone = append(gone, rel)
 		}
 	}
 	for rel, after := range theirs {
-		if base[rel] == nil && !isBinary(after.Content) {
+		if after != nil && base[rel] == nil && !isBinary(after.Content) {
 			added = append(added, rel)
 		}
 	}
@@ -212,7 +223,7 @@ func renames(root *os.Root, base, theirs tree, dropped []string) (map[string]str
 			if taken[rel] {
 				continue
 			}
-			if current := similarity(base[old].Content, theirs[rel].Content); current > score {
+			if current := similarity(base[old].Content, theirs[rel].Content, common); current > score {
 				exists, err := readFile(root, rel)
 				if err != nil {
 					return nil, err
@@ -229,10 +240,42 @@ func renames(root *os.Root, base, theirs tree, dropped []string) (map[string]str
 	return renamed, nil
 }
 
-// similarity é a fração das linhas que a e b têm em comum, de 0 a 1.
-func similarity(a, b []byte) float64 {
+// boilerplate são as linhas que aparecem em mais de dois arquivos de base e
+// theirs (package, imports): não dizem que um arquivo é outro renomeado.
+func boilerplate(base, theirs tree) map[string]bool {
+	files := map[string]map[string]bool{} // a linha -> os arquivos com ela
+	for _, side := range []tree{base, theirs} {
+		for rel, f := range side {
+			if f == nil || isBinary(f.Content) {
+				continue
+			}
+			for _, line := range lines(string(f.Content)) {
+				if files[line] == nil {
+					files[line] = map[string]bool{}
+				}
+				files[line][rel] = true
+			}
+		}
+	}
+	common := map[string]bool{}
+	for line, paths := range files {
+		if len(paths) > 2 {
+			common[line] = true
+		}
+	}
+	return common
+}
+
+// similarity é a fração das linhas que a e b têm em comum, de 0 a 1, contando só
+// as que têm letras ou números e não estão em common.
+func similarity(a, b []byte, boilerplate map[string]bool) float64 {
+	significant := func(content []byte) []string {
+		return slices.DeleteFunc(lines(string(content)), func(line string) bool {
+			return boilerplate[line] || !strings.ContainsFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+		})
+	}
 	count := map[string]int{}
-	left, right := lines(string(a)), lines(string(b))
+	left, right := significant(a), significant(b)
 	for _, line := range left {
 		count[line]++
 	}
@@ -376,7 +419,13 @@ func mergeText(base, ours, theirs []byte, created bool) (textMerge, error) {
 	if err != nil || !conflict {
 		return textMerge{merged: out}, err
 	}
-	return resolveConflicts(out, created), nil
+	result := resolveConflicts(out, created)
+	// O git põe a quebra de linha que falta antes das marcas de conflito: sem ela
+	// nos dois lados, o resultado também fica sem.
+	if len(ours) > 0 && len(theirs) > 0 && !bytes.HasSuffix(ours, []byte("\n")) && !bytes.HasSuffix(theirs, []byte("\n")) {
+		result.merged = bytes.TrimSuffix(result.merged, []byte("\n"))
+	}
+	return result, nil
 }
 
 // hunk é um trecho que os dois lados mudaram.
@@ -469,10 +518,12 @@ func (h hunk) resolve(next string) (string, outcome) {
 	case h.base == "":
 		return h.theirs + h.ours, joined
 	}
-	// Um lado fez a mesma mudança do outro e acrescentou linhas antes ou depois.
+	// Um lado fez a mesma mudança do outro e acrescentou linhas, em qualquer ponto.
+	// Se o outro tem menos linhas que o original, ele apagou alguma, e as a mais
+	// podem ser ela mudada: é um conflito.
 	for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
 		if longer, shorter := sides[0], sides[1]; shorter != "" && strings.HasSuffix(shorter, "\n") &&
-			(strings.HasPrefix(longer, shorter) || strings.HasSuffix(longer, shorter) && strings.HasSuffix(strings.TrimSuffix(longer, shorter), "\n")) {
+			strings.Count(shorter, "\n") >= strings.Count(h.base, "\n") && onlyInserts(shorter, longer) {
 			return longer, resolved
 		}
 	}
@@ -493,10 +544,20 @@ func (h hunk) resolve(next string) (string, outcome) {
 	return h.force(), conflicted
 }
 
+// onlyInserts diz se longer é shorter com linhas a mais, em qualquer ponto.
+func onlyInserts(shorter, longer string) bool {
+	a, b := lines(shorter), lines(longer)
+	if len(a) > len(b) || len(a)*len(b) > maxDiff {
+		return false
+	}
+	return !slices.ContainsFunc(diffLinesBy(a, b, func(a, b string) bool { return a == b }), func(op diffOp) bool { return op.kind == '-' })
+}
+
 // interleave junta um trecho em que um lado só inseriu linhas e o outro trocou
 // as originais uma por uma (ex.: o projeto pôs um pacote entre dois que o
 // template subiu de versão): cada linha inserida vai para o mesmo lugar no
-// trecho trocado.
+// trecho trocado. A vírgula que o lado que inseriu pôs numa linha original (o
+// item que deixou de ser o último de uma lista) vai para a linha trocada.
 func (h hunk) interleave() (string, bool) {
 	base := lines(h.base)
 	for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
@@ -505,21 +566,28 @@ func (h hunk) interleave() (string, bool) {
 			continue
 		}
 		var result []string
-		position, ok := 0, true
-		for _, op := range diffLinesBy(base, inserted, func(a, b string) bool { return a == b }) {
+		i, j, ok := 0, 0, true // i em base e replaced, j em inserted
+		for _, op := range diffLinesBy(base, inserted, sameLine) {
 			switch op.kind {
 			case '-':
 				ok = false
+				i++
 			case ' ':
-				result = append(result, replaced[position])
-				position++
+				line := replaced[i]
+				if hasComma(inserted[j]) && !hasComma(base[i]) && !hasComma(line) {
+					line = withComma(line)
+				}
+				result = append(result, line)
+				i, j = i+1, j+1
 			default:
 				result = append(result, op.line)
+				j++
 			}
 		}
-		if ok {
-			return strings.Join(result, ""), true
+		if !ok {
+			continue
 		}
+		return strings.Join(result, ""), true
 	}
 	return "", false
 }
@@ -543,11 +611,13 @@ func (h hunk) force() string {
 		return slices.IndexFunc(list, func(item string) bool { return sameLine(item, line) })
 	}
 	ops := diffLines(base, ours)
-	var previous string // a última linha original mantida por ours
+	var previous string     // a última linha original mantida por ours
+	var previousOurs string // ela como está em ours
+	j := 0                  // a posição em ours
 	for start := 0; start < len(ops); {
 		if ops[start].kind == ' ' {
-			previous = ops[start].line
-			start++
+			previous, previousOurs = ops[start].line, ours[j]
+			start, j = start+1, j+1
 			continue
 		}
 		end, removed := start, 0
@@ -557,7 +627,12 @@ func (h hunk) force() string {
 				removed++
 			} else {
 				added = append(added, ops[end].line)
+				j++
 			}
+		}
+		before := previousOurs // a linha de ours antes das acrescentadas
+		if removed > 0 && len(added) > removed {
+			before = added[removed-1]
 		}
 		if extra := added[min(removed, len(added)):]; len(extra) > 0 {
 			at := 0
@@ -571,6 +646,7 @@ func (h hunk) force() string {
 			}
 			result = slices.Insert(result, at, slices.Clone(extra)...)
 			commaBefore(result, at+len(extra)-1)
+			commaAfter(result, at-1, hasComma(before))
 		}
 		start = end
 	}
@@ -587,8 +663,32 @@ func commaBefore(lines []string, at int) {
 	if !strings.HasSuffix(before, ",") || line == "" || strings.HasSuffix(line, ",") || next == "" || strings.ContainsRune("]})", rune(next[0])) {
 		return
 	}
-	content := strings.TrimRight(lines[at], " \t\r\n")
-	lines[at] = content + "," + lines[at][len(content):]
+	lines[at] = withComma(lines[at])
+}
+
+// commaAfter põe a vírgula do fim em lines[at], a linha antes de um trecho
+// inserido, se em ours ela tinha (comma): era o último item de uma lista e
+// deixou de ser.
+func commaAfter(lines []string, at int, comma bool) {
+	if !comma || at < 0 || at+1 >= len(lines) {
+		return
+	}
+	line, next := strings.TrimSpace(lines[at]), strings.TrimSpace(lines[at+1])
+	if line == "" || hasComma(line) || strings.ContainsRune("[({", rune(line[len(line)-1])) || next == "" || strings.ContainsRune("]})", rune(next[0])) {
+		return
+	}
+	lines[at] = withComma(lines[at])
+}
+
+// hasComma diz se line termina com vírgula.
+func hasComma(line string) bool {
+	return strings.HasSuffix(strings.TrimRight(line, " \t\r\n"), ",")
+}
+
+// withComma é line com a vírgula no fim, antes da quebra de linha.
+func withComma(line string) string {
+	content := strings.TrimRight(line, " \t\r\n")
+	return content + "," + line[len(content):]
 }
 
 // lines separa text em linhas, cada uma com o \n.
