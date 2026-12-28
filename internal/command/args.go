@@ -130,7 +130,7 @@ func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[str
 		}
 		if value == "" {
 			if arg.Required && arg.Inherit != "" {
-				return nil, fmt.Errorf("falta o argumento %s (%s): ele vem de %s, que ainda não foi executado; rode antes crudding add %s, ou informe-o aqui", arg.Name, arg.describe(), manifest.Key(arg.Inherit, r.runName(values)), manifest.Key(arg.Inherit, r.runName(values)))
+				return nil, fmt.Errorf("falta o argumento %s (%s): informe-o aqui, ou rode antes crudding add %s, de onde ele viria", arg.Name, arg.describe(), manifest.Key(arg.Inherit, r.runName(values)))
 			}
 			if arg.Required {
 				return nil, fmt.Errorf("falta o argumento %s (%s)", arg.Name, arg.describe())
