@@ -1,0 +1,8 @@
+{
+  "summary": "login nos testes, com o papel que for preciso",
+  "once": true,
+  "requires": ["auth", "test-base"],
+  "use": [{ "command": "test-base" }],
+  "files": [{ "from": "login.tmpl", "to": "{{.Layout.tests}}/login.{{.Project.Runtime}}" }],
+  "outline": ["{{.Layout.tests}}/login.{{.Project.Runtime}}"]
+}

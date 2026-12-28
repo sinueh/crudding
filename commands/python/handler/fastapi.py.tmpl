@@ -1,0 +1,67 @@
+from fastapi import APIRouter, {{if .fields.Owner}}Depends, {{end}}HTTPException, Response, status
+import {{.Layout.service.Module}} as service
+from {{.Layout.model.Module}} import {{.name.Pascal}}ConflictError, {{.name.Pascal}}In, {{.name.Pascal}}Out, {{.name.Pascal}}Patch
+
+{{- if .fields.Owner}}
+from {{.Layout.auth.Module}}.middlewares import get_current_user
+{{- end}}
+
+router = APIRouter()
+{{- if .fields.Owner}}
+
+
+def _owner(current_user: dict = Depends(get_current_user)) -> str:
+    """Os registros são do usuário autenticado."""
+    return current_user["user_id"]
+{{- end}}
+
+
+def _not_found(item_id: int) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{{.name.Pascal}} {item_id} not found")
+
+
+def _conflict(exc: {{.name.Pascal}}ConflictError) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+
+@router.get("/", response_model=list[{{.name.Pascal}}Out])
+def list_all({{if .fields.Owner}}owner: str = Depends(_owner){{end}}):
+    return service.list_all({{template "owner-only-arg" .}})
+
+
+@router.get("/{item_id}", response_model={{.name.Pascal}}Out)
+def get_by_id(item_id: int{{if .fields.Owner}}, owner: str = Depends(_owner){{end}}):
+    item = service.get({{template "owner-arg" .}}item_id)
+    if item is None:
+        raise _not_found(item_id)
+    return item
+
+
+@router.post("/", response_model={{.name.Pascal}}Out, status_code=status.HTTP_201_CREATED)
+def create(payload: {{.name.Pascal}}In{{if .fields.Owner}}, owner: str = Depends(_owner){{end}}):
+    try:
+        return service.create({{template "owner-arg" .}}payload.model_dump())
+    except {{.name.Pascal}}ConflictError as exc:
+        raise _conflict(exc) from exc
+
+
+@router.patch("/{item_id}", response_model={{.name.Pascal}}Out)
+def update(item_id: int, payload: {{.name.Pascal}}Patch{{if .fields.Owner}}, owner: str = Depends(_owner){{end}}):
+    try:
+        item = service.update({{template "owner-arg" .}}item_id, payload.model_dump(exclude_unset=True))
+    except {{.name.Pascal}}ConflictError as exc:
+        raise _conflict(exc) from exc
+    if item is None:
+        raise _not_found(item_id)
+    return item
+
+
+@router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete(item_id: int{{if .fields.Owner}}, owner: str = Depends(_owner){{end}}):
+    try:
+        deleted = service.delete({{template "owner-arg" .}}item_id)
+    except {{.name.Pascal}}ConflictError as exc:
+        raise _conflict(exc) from exc
+    if not deleted:
+        raise _not_found(item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

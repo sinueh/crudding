@@ -1,0 +1,11 @@
+{{$name := .name.Pascal -}}
+{{- $file := include "use-case" (dict "root" . "action" "create") -}}
+import type { {{$name}}, {{$name}}Create } from "{{importPath $file .Layout.model}}";
+import type { {{$name}}Repository } from "{{importPath $file (include "repository-type-path" .)}}";
+
+{{template "use-case-class" (dict "root" . "class" "Create")}}
+
+  async execute({{template "owner-param" .}}data: {{$name}}Create): Promise<{{$name}}> {
+    return this.#repository.create({{with .fields.Owner}}{ ...data, {{.Column}}: owner }{{else}}data{{end}});
+  }
+}

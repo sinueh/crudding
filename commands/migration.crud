@@ -1,0 +1,16 @@
+{
+  "summary": "migração SQL que cria a tabela de um model",
+  "languages": ["go", "node", "python"],
+  "args": [
+    { "name": "name", "type": "name", "help": "tabela" },
+    { "name": "fields", "type": "fields", "inherit": "model", "refs": "migration", "required": true, "help": "colunas" }
+  ],
+  "requires": ["db {{or .fields.Dialect \"postgres\"}}"],
+  "warnings": [
+    "{{range glob (printf \"migrations/*_create_%s.up.sql\" $.name)}}{{if ne . (printf \"migrations/%s_create_%s.up.sql\" $.Migration $.name)}}{{.}} já cria a tabela {{$.name}} (ficou de um remove): a nova, {{$.Migration}}, não muda uma tabela que já existe. Se os campos mudaram, troque o CREATE TABLE da nova por um ALTER TABLE; se não, apague a nova.{{end}}{{end}}"
+  ],
+  "files": [
+    { "from": "up.sql.tmpl", "to": "migrations/{{.Migration}}_create_{{.name}}.up.sql", "keep": true },
+    { "from": "down.sql.tmpl", "to": "migrations/{{.Migration}}_create_{{.name}}.down.sql", "keep": true }
+  ]
+}

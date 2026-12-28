@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,298 +9,242 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sinueh/crudding/internal/generator"
-	"github.com/sinueh/crudding/internal/generator/custom"
+	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/project"
+	"github.com/sinueh/crudding/internal/template"
 )
 
-// TemplateUsage gera o texto de ajuda do comando "crudding template".
-func TemplateUsage() string {
-	var b strings.Builder
-	b.WriteString("como funciona:\n")
-	b.WriteString("  Gerencia os templates salvos em ~/.crudding/templates/<nome>.\n")
-	b.WriteString("  Os templates salvos podem ser listados, usados para gerar novos projetos e exportados.\n\n")
-	b.WriteString("comandos:\n")
-	b.WriteString("  crudding add template <pasta> [<nome> | name:<nome> | n:<nome>]\n")
-	b.WriteString("    Salva o projeto de <pasta> como template. Sem o nome, solicita interativamente.\n")
-	b.WriteString("  crudding template list\n")
-	b.WriteString("    Lista todos os templates salvos em ~/.crudding/templates.\n")
-	b.WriteString("  crudding template use <template> [<nome> | name:<nome> | n:<nome>]\n")
-	b.WriteString("    Gera um novo projeto a partir de um template salvo.\n")
-	b.WriteString("  crudding template export <template> [destino]\n")
-	b.WriteString("    Empacota um template salvo em um arquivo .zip (padrão: ./<template>.zip).\n")
-	b.WriteString("  crudding template import <arquivo.zip>\n")
-	b.WriteString("    Extrai um arquivo .zip e instala o template em ~/.crudding/templates.\n")
-	b.WriteString("  crudding template pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]\n")
-	b.WriteString("    Clona um repositório git e salva o projeto dele como template, guardando a origem.\n")
-	b.WriteString("  crudding template update <template>\n")
-	b.WriteString("    Baixa de novo um template trazido por pull e troca pela versão nova.\n\n")
-	b.WriteString("exemplos:\n")
-	b.WriteString("  crudding add template ./meu-projeto\n")
-	b.WriteString("  crudding add template ./meu-projeto meu-template\n")
-	b.WriteString("  crudding template list\n")
-	b.WriteString("  crudding template use meu-template minha-api\n")
-	b.WriteString("  crudding template export meu-template\n")
-	b.WriteString("  crudding template import meu-template.zip\n")
-	b.WriteString("  crudding template pull https://github.com/acme/api-base.git\n")
-	b.WriteString("  crudding template update api-base\n")
-	return b.String()
+func templateUsage() string {
+	return `Guarda projetos seus como modelo e cria outros a partir deles, com o nome trocado.
+Ficam em ~/.crudding/templates/<nome>/. O que cada template sabe acrescentar depois
+são os comandos que ele traz em .crudding/commands/ (veja: crudding commands --help).
+
+uso:
+  crudding add template <pasta> [nome]               salva o projeto de <pasta> como template
+  crudding template list                             lista os templates
+  crudding template use <template> [nome] [-- <comando> [args]]...
+                                                     cria um projeto; sem o nome, pergunta
+  crudding template export <template> [destino]      empacota num .zip (padrão: ./<template>.zip)
+  crudding template import <arquivo.zip>             instala um .zip exportado
+  crudding template pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
+                                                     baixa um template de um repositório git
+  crudding template update <template>                atualiza um template baixado com pull; os
+                                                     projetos já criados, com crudding update
+
+Nada é sobrescrito. Não são copiados: .git, .env, node_modules, .venv, venv,
+__pycache__ e o que estiver em "ignore" no project.crud (padrões como os do .gitignore).
+
+exemplos:
+  crudding add template ./minha-api api-padrao
+  crudding template use api-padrao loja
+`
 }
 
-// TemplateExportUsage gera o texto de ajuda do comando "crudding template export".
-func TemplateExportUsage() string {
-	var b strings.Builder
-	b.WriteString("como funciona:\n")
-	b.WriteString("  Empacota um template salvo em ~/.crudding/templates num arquivo .zip, com o\n")
-	b.WriteString("  conteúdo dentro da pasta <template>/. Para usá-lo em outra máquina, rode\n")
-	b.WriteString("  \"crudding template import <arquivo.zip>\".\n")
-	b.WriteString("  - Sem o destino, grava ./<template>.zip; se o destino for uma pasta, grava <destino>/<template>.zip.\n")
-	b.WriteString("  - Nunca sobrescreve um arquivo existente.\n\n")
-	b.WriteString("uso:\n")
-	b.WriteString("  crudding template export <template> [destino]\n\n")
-	b.WriteString("exemplos:\n")
-	b.WriteString("  crudding template export meu-template\n")
-	b.WriteString("  crudding template export meu-template ~/Downloads\n")
-	b.WriteString("  crudding template export meu-template backup.zip\n")
-	return b.String()
-}
-
-// TemplateImportUsage gera o texto de ajuda do comando "crudding template import".
-func TemplateImportUsage() string {
-	var b strings.Builder
-	b.WriteString("como funciona:\n")
-	b.WriteString("  Extrai um arquivo .zip de template e instala diretamente em ~/.crudding/templates/<template>,\n")
-	b.WriteString("  sem solicitar perguntas interativas.\n")
-	b.WriteString("  - Nunca sobrescreve um template já existente.\n\n")
-	b.WriteString("uso:\n")
-	b.WriteString("  crudding template import <arquivo.zip>\n\n")
-	b.WriteString("exemplos:\n")
-	b.WriteString("  crudding template import meu-template.zip\n")
-	b.WriteString("  crudding template import ~/Downloads/meu-template.zip\n")
-	return b.String()
-}
-
-// TemplateListUsage gera o texto de ajuda do comando "crudding template list".
-func TemplateListUsage() string {
-	var b strings.Builder
-	b.WriteString("como funciona:\n")
-	b.WriteString("  Lista todos os templates salvos na pasta ~/.crudding/templates.\n\n")
-	b.WriteString("uso:\n")
-	b.WriteString("  crudding template list\n")
-	return b.String()
-}
-
-// TemplateUseUsage gera o texto de ajuda do comando "crudding template use".
-func TemplateUseUsage() string {
-	var b strings.Builder
-	b.WriteString("como funciona:\n")
-	b.WriteString("  Gera um projeto novo no diretório atual copiando a estrutura de um template\n")
-	b.WriteString("  salvo em ~/.crudding/templates. O nome do template é trocado pelo nome do novo projeto.\n")
-	b.WriteString("  - Sem o nome, solicita interativamente.\n\n")
-	b.WriteString("uso:\n")
-	b.WriteString("  crudding template use <template> [<nome> | name:<nome> | n:<nome>] [--json]\n\n")
-	b.WriteString("flags:\n")
-	b.WriteString(jsonFlagUsage)
-	b.WriteString("\n")
-	b.WriteString("exemplos:\n")
-	b.WriteString("  crudding template use meu-template\n")
-	b.WriteString("  crudding template use meu-template minha-api\n")
-	return b.String()
-}
-
-func runTemplate(args []string, stdout, stderr io.Writer) error {
-	// Cria/garante que a pasta .crudding/templates/ existe logo que o usuário digita "crudding template".
-	_, err := custom.EnsureTemplatesDir()
-	if err != nil {
-		return err
-	}
-
-	if len(args) == 0 || slices.ContainsFunc(args, func(token string) bool { return slices.Contains(helpFlags, token) }) {
-		fmt.Fprint(stdout, TemplateUsage())
+func runTemplate(args []string, stdout io.Writer) error {
+	if slices.ContainsFunc(args, isHelpFlag) {
+		fmt.Fprint(stdout, templateUsage())
 		return nil
 	}
-
-	switch args[0] {
-	case "list":
-		return runTemplateList(args[1:], stdout, stderr)
-	case "use", "new":
-		return runTemplateUse(args[1:], stdout, stderr)
-	case "export":
-		return runTemplateExport(args[1:], stdout, stderr)
-	case "import":
-		return runTemplateImport(args[1:], stdout, stderr)
-	case "pull":
-		return runTemplatePull(args[1:], stdout, stderr)
-	case "update":
-		return runTemplateUpdate(args[1:], stdout, stderr)
-	}
-
-	// Atalho: crudding template meu-template minha-api gera o projeto a partir do template salvo.
-	if _, _, err := custom.Get(strings.TrimSpace(args[0])); err == nil {
-		return runTemplateUse(args, stdout, stderr)
-	}
-	return fmt.Errorf("subcomando desconhecido: %s; para salvar um projeto como template use \"crudding add template <pasta> [nome]\"", args[0])
-}
-
-func runTemplateList(args []string, stdout, _ io.Writer) error {
-	for _, token := range args {
-		if slices.Contains(helpFlags, token) {
-			fmt.Fprint(stdout, TemplateListUsage())
-			return nil
-		}
-	}
-	templatesDir, err := custom.EnsureTemplatesDir()
-	if err != nil {
-		return err
-	}
-	list, err := custom.List()
-	if err != nil {
-		return err
-	}
-	if len(list) == 0 {
-		fmt.Fprintf(stdout, "Nenhum template salvo em %s.\n\nPara salvar um template:\n  crudding add template <pasta> [nome]\n", templatesDir)
-		return nil
-	}
-	remotes, err := custom.Remotes()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "Templates salvos em %s (%d):\n\n", templatesDir, len(list))
-	for _, item := range list {
-		fmt.Fprintf(stdout, "  - %-20s (%s) - %d pastas, %d arquivos\n", item.Name, stackOrCustom(item.Manifest.Stack()), len(item.Manifest.Directories), len(item.Manifest.Files))
-		if remote, ok := remotes[item.Name]; ok {
-			origin := remote.URL
-			if remote.Ref != "" {
-				origin += " @ " + remote.Ref
-			}
-			if remote.Path != "" {
-				origin += " (" + remote.Path + ")"
-			}
-			fmt.Fprintf(stdout, "      remoto: %s, commit %s, baixado em %s\n", origin, shortCommit(remote.Commit), remote.PulledAt.Format("2006-01-02 15:04"))
-		}
-	}
-	fmt.Fprint(stdout, "\nPara gerar um projeto a partir de um template:\n  crudding template use <template> <nome-do-projeto>\n")
-	return nil
-}
-
-func runTemplateUse(args []string, stdout, _ io.Writer) error {
 	args, asJSON, err := splitJSONFlag(args)
 	if err != nil {
 		return err
 	}
-	for _, token := range args {
-		if slices.Contains(helpFlags, token) {
-			fmt.Fprint(stdout, TemplateUseUsage())
-			return nil
-		}
-	}
 	if len(args) == 0 {
-		return fmt.Errorf("nenhum template informado; execute \"crudding template list\" para ver os templates salvos")
+		return listTemplates(stdout, asJSON)
 	}
-	if len(args) > 2 {
-		return fmt.Errorf("argumentos inesperados: %s", strings.Join(args[2:], " "))
-	}
-
-	templateName := strings.TrimSpace(args[0])
-	templatePath, m, err := custom.Get(templateName)
-	if err != nil {
-		return err
-	}
-
-	var projectName string
-	if len(args) == 2 {
-		projectName = strings.TrimSpace(args[1])
-		if key, value, ok := strings.Cut(projectName, ":"); ok && (key == "name" || key == "n") {
-			projectName = strings.TrimSpace(value)
+	rest := args[1:]
+	switch args[0] {
+	case "list":
+		if len(rest) > 0 {
+			return errors.New("uso: crudding template list")
 		}
-		if err := project.ValidateProjectName(projectName); err != nil {
-			return err
+		return listTemplates(stdout, asJSON)
+	case "use", "new":
+		return useTemplate(rest, stdout, asJSON)
+	case "export":
+		return exportTemplate(rest, stdout, asJSON)
+	case "import":
+		if len(rest) != 1 {
+			return errors.New("uso: crudding template import <arquivo.zip>")
 		}
-	} else if asJSON {
-		return errJSONNeedsArg("o nome do projeto")
-	} else {
-		projectName, err = project.ReadProjectName(os.Stdin, stdout)
+		info, result, err := template.Import(rest[0])
 		if err != nil {
 			return err
 		}
+		return writeTemplate("template import", "importado", info, result, stdout, asJSON)
+	case "pull":
+		origin, name, err := parseOrigin("crudding template", rest)
+		if err != nil {
+			return err
+		}
+		info, result, err := template.Pull(origin, name)
+		if err != nil {
+			return err
+		}
+		return writeTemplate("template pull", fmt.Sprintf("baixado (commit %.8s)", info.Remote.Commit), info, result, stdout, asJSON)
+	case "update":
+		if len(rest) != 1 {
+			return errors.New("uso: crudding template update <template>")
+		}
+		info, result, updated, err := template.Update(rest[0])
+		if err != nil {
+			return err
+		}
+		status := fmt.Sprintf("atualizado (commit %.8s)", info.Remote.Commit)
+		if !updated {
+			status = "já estava na versão mais nova"
+		}
+		return writeTemplate("template update", status, info, result, stdout, asJSON)
 	}
-
-	workingDirectory, err := os.Getwd()
+	list, err := template.List()
 	if err != nil {
 		return err
 	}
-	projectDirectory := filepath.Join(workingDirectory, projectName)
-	if err := generator.GenerateFromTemplate(projectDirectory, projectName, templatePath); err != nil {
-		return err
+	if slices.ContainsFunc(list, func(info template.Info) bool { return info.Name == args[0] }) { // template <t> <nome>
+		return useTemplate(args, stdout, asJSON)
 	}
-
-	report, err := newProjectSummary("template use", projectDirectory)
-	if err != nil {
-		return err
-	}
-	if !asJSON {
-		fmt.Fprintf(stdout, "\nProjeto gerado em: %s\n", projectDirectory)
-		fmt.Fprintf(stdout, "Template: %s (%d pastas, %d arquivos)\n", m.Name, len(m.Directories), len(m.Files))
-	}
-	return report.write(stdout, asJSON)
+	return fmt.Errorf("argumento desconhecido %q; veja: crudding template --help", args[0])
 }
 
-func runTemplateExport(args []string, stdout, _ io.Writer) error {
-	for _, token := range args {
-		if slices.Contains(helpFlags, token) {
-			fmt.Fprint(stdout, TemplateExportUsage())
-			return nil
-		}
+func saveTemplate(args []string, stdout io.Writer, asJSON bool) error {
+	if len(args) == 0 || len(args) > 2 {
+		return errors.New("uso: crudding add template <pasta> [nome]")
 	}
-	if len(args) == 0 {
-		return fmt.Errorf("nenhum template informado; execute \"crudding template list\" para ver os templates salvos")
-	}
-	if len(args) > 2 {
-		return fmt.Errorf("argumentos inesperados: %s", strings.Join(args[2:], " "))
-	}
-
-	name := strings.TrimSpace(args[0])
-	var dest string
+	name := ""
 	if len(args) == 2 {
-		dest = strings.TrimSpace(args[1])
+		name = trimNameKey(args[1])
 	}
-	archive, err := custom.Export(name, dest)
+	info, result, err := template.Save(args[0], name)
 	if err != nil {
 		return err
 	}
+	return writeTemplate("add template", "salvo", info, result, stdout, asJSON)
+}
 
-	fmt.Fprintf(stdout, "Template %s exportado para: %s\n\n", name, archive)
-	fmt.Fprintf(stdout, "Para importar em outra máquina, rode: crudding template import %s\n", filepath.Base(archive))
+// writeTemplate resume um template salvo. Os arquivos dele não são listados.
+func writeTemplate(name, status string, info template.Info, result command.Result, stdout io.Writer, asJSON bool) error {
+	next := "crudding template use " + quoteName(info.Name) + " <nome-do-projeto>"
+	if asJSON {
+		return writeJSON(stdout, map[string]any{
+			"command": name, "status": status, "template": listed(info), "next": []string{next}, "warnings": append([]string{}, result.Warnings...),
+		})
+	}
+	fmt.Fprintf(stdout, "Template %s %s em %s\n", info.Name, status, info.Dir)
+	fmt.Fprint(stdout, summary{Next: []string{next}, Warnings: result.Warnings}.text())
 	return nil
 }
 
-func runTemplateImport(args []string, stdout, _ io.Writer) error {
-	for _, token := range args {
-		if slices.Contains(helpFlags, token) {
-			fmt.Fprint(stdout, TemplateImportUsage())
-			return nil
-		}
-	}
-	if len(args) == 0 {
-		return fmt.Errorf("nenhum arquivo .zip informado; uso: crudding template import <arquivo.zip>")
-	}
-	if len(args) > 1 {
-		return fmt.Errorf("argumentos inesperados: %s", strings.Join(args[1:], " "))
-	}
+// listedTemplate é um template na saída de "crudding template list --json".
+type listedTemplate struct {
+	Name     string   `json:"name"`
+	Dir      string   `json:"dir"`
+	Stack    string   `json:"stack"`
+	Commands []string `json:"commands"`
+	URL      string   `json:"url,omitempty"`
+	Ref      string   `json:"ref,omitempty"`
+	Path     string   `json:"path,omitempty"`
+	Commit   string   `json:"commit,omitempty"`
+	Error    string   `json:"error,omitempty"`
+}
 
-	zipPath := strings.TrimSpace(args[0])
-	targetDir, savedManifest, err := custom.Import(zipPath)
+func listed(info template.Info) listedTemplate {
+	item := listedTemplate{Name: info.Name, Dir: info.Dir, Stack: info.Stack, Commands: append([]string{}, info.Commands...)}
+	if info.Remote != nil {
+		item.URL, item.Ref, item.Path, item.Commit = info.Remote.URL, info.Remote.Ref, info.Remote.Path, info.Remote.Commit
+	}
+	if info.Err != nil {
+		item.Error = info.Err.Error()
+	}
+	return item
+}
+
+func listTemplates(stdout io.Writer, asJSON bool) error {
+	list, err := template.List()
 	if err != nil {
 		return err
 	}
-
-	stack := savedManifest.Stack()
-	if stack == "" {
-		stack = "personalizado"
+	items, width := []listedTemplate{}, 0
+	for _, info := range list {
+		items = append(items, listed(info))
+		width = max(width, len([]rune(info.Name)))
 	}
-	fmt.Fprintf(stdout, "Template %s importado com sucesso em: %s\n", savedManifest.Name, targetDir)
-	fmt.Fprintf(stdout, "Estrutura: %d pastas, %d arquivos (%s)\n\n", len(savedManifest.Directories), len(savedManifest.Files), stack)
-	fmt.Fprintf(stdout, "Para listar os templates salvos: crudding template list\n")
-	fmt.Fprintf(stdout, "Para gerar um projeto a partir deste template: crudding template use %s <nome-do-projeto>\n", savedManifest.Name)
+	if asJSON {
+		return writeJSON(stdout, items)
+	}
+	if len(items) == 0 {
+		fmt.Fprintln(stdout, "nenhum template salvo; para salvar um: crudding add template <pasta> [nome]")
+		return nil
+	}
+	for _, item := range items {
+		details := item.Stack
+		if details == "" {
+			details = "sem stack definida"
+		}
+		if len(item.Commands) > 0 {
+			details += "; comandos: " + strings.Join(item.Commands, ", ")
+		}
+		if item.URL != "" {
+			details += fmt.Sprintf(" [%s, commit %.8s]", item.URL, item.Commit)
+		}
+		if item.Error != "" {
+			details = "ERRO: " + item.Error
+		}
+		fmt.Fprintf(stdout, "  %-*s  %s\n", width, item.Name, details)
+	}
+	fmt.Fprintln(stdout, "\npara criar um projeto: crudding template use <template> <nome-do-projeto>")
+	return nil
+}
+
+func useTemplate(args []string, stdout io.Writer, asJSON bool) error {
+	var steps []command.Step
+	var err error
+	if index := slices.Index(args, "--"); index >= 0 {
+		if index == len(args)-1 {
+			return errors.New(`falta o comando depois de "--"`)
+		}
+		if steps, err = ParseSteps(args[index+1:]); err != nil {
+			return err
+		}
+		args = args[:index]
+	}
+	if len(args) == 0 || len(args) > 2 || asJSON && len(args) == 1 {
+		return errors.New("uso: crudding template use <template> <nome-do-projeto> [-- <comando> [args]]...; os templates aparecem em crudding template list")
+	}
+	var name string
+	if len(args) == 2 {
+		name = trimNameKey(args[1])
+	} else if name, err = project.ReadName(os.Stdin, stdout); err != nil {
+		return err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root := filepath.Join(dir, name)
+	result, err := template.Use(args[0], root, name, steps)
+	if err != nil {
+		return err
+	}
+	result.Next = append([]string{"cd " + quoteName(name), "crudding commands"}, result.Next...)
+	return writeProject("template use", root, result, stdout, asJSON)
+}
+
+func exportTemplate(args []string, stdout io.Writer, asJSON bool) error {
+	if len(args) == 0 || len(args) > 2 {
+		return errors.New("uso: crudding template export <template> [destino]")
+	}
+	dest := ""
+	if len(args) == 2 {
+		dest = args[1]
+	}
+	archive, err := template.Export(args[0], dest)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return writeJSON(stdout, map[string]string{"command": "template export", "template": args[0], "file": archive})
+	}
+	fmt.Fprintf(stdout, "Template %s exportado para %s\n%-*scrudding template import %s (na outra máquina)\n",
+		args[0], archive, summaryLabelWidth, "próximo:", quoteName(filepath.Base(archive)))
 	return nil
 }

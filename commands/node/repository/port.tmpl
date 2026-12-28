@@ -1,0 +1,12 @@
+{{$name := .name.Pascal -}}
+// O que as regras de {{.name}} precisam do armazenamento. Quem implementa é
+// {{template "repository-class" .}}, em {{.Layout.repository.Dir}}.
+import type { {{$name}} } from "{{importPath .Layout.repository_port .Layout.model}}";
+
+export interface {{$name}}Repository {
+  findAll({{template "owner-only-param" .}}): Promise<{{$name}}[]>;
+  findById({{template "owner-param" .}}id: number): Promise<{{$name}} | null>;
+  create(data: Omit<{{$name}}, "id">): Promise<{{$name}}>;
+  update(item: {{$name}}): Promise<{{$name}}>;
+  delete({{template "owner-param" .}}id: number): Promise<boolean>;
+}

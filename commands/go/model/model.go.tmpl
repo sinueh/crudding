@@ -1,0 +1,19 @@
+package {{.Layout.model.Package}}
+
+import (
+{{- range .fields.ModelImports}}
+	"{{.}}"
+{{- end}}
+)
+
+var (
+	Err{{.name.Pascal}}NotFound = errors.New("{{.name}} não encontrado")
+	Err{{.name.Pascal}}Conflict = errors.New("{{.name}}: operação recusada pelo banco (referência inexistente, registro em uso ou valor repetido)")
+)
+
+type {{.name.Pascal}} struct {
+	ID uint `json:"id"`
+{{- range .fields.List}}
+	{{.Decl}}
+{{- end}}
+}

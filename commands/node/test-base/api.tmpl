@@ -1,0 +1,37 @@
+{{$here := printf "%s/api" .Layout.tests -}}
+import assert from "node:assert/strict";
+import { after } from "node:test";
+// Estes preparam o ambiente: vêm antes de qualquer import da aplicação.
+import "./setup.js";
+// crudding:test-database
+import { routes } from "{{importPath $here .Layout.routes}}";
+import { startServer } from "{{importPath $here .Layout.server}}";
+
+// A API inteira, com os dados só deste arquivo de teste.
+const server = await startServer(routes, 0);
+after(() => server.close());
+
+export interface RequestOptions {
+  token?: string; // sem ele, vai sem login
+  body?: unknown;
+}
+
+// Devolve o status e o corpo da resposta.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function request(method: string, path: string, { token, body }: RequestOptions = {}): Promise<{ status: number; body: any }> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  }
+  const response = await fetch(`http://localhost:${server.port}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
+}
+
+// O request que falha o teste se o status não for o esperado; devolve só o corpo.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function expect(status: number, method: string, path: string, options?: RequestOptions): Promise<any> {
+  const response = await request(method, path, options);
+  assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(response.body)}`);
+  return response.body;
+}

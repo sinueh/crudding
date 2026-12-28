@@ -1,0 +1,36 @@
+# {{.Project.Name}}
+
+API em Go ({{if eq .Project.Framework "raw"}}net/http{{else}}{{.Project.Framework}}{{end}}), arquitetura {{.Project.Architecture}}.
+
+{{if eq .Project.Architecture "flat" -}}
+Tudo fica no pacote `main`, um arquivo por responsabilidade (`product_model.go`, `product_service.go`...).
+{{- else if eq .Project.Architecture "layered" -}}
+Uma pasta por camada em `internal/`: `handlers` (HTTP) → `service` (regras) → `repository` (dados), com as entidades em `models` e os corpos de requisição e resposta em `types`.
+{{- else if eq .Project.Architecture "modular" -}}
+Uma pasta por funcionalidade em `internal/` (ex.: `internal/product`), cada uma com model, types, repository, service e handler.
+{{- else if eq .Project.Architecture "hexagonal" -}}
+Ports & Adapters: `internal/domain` e `internal/application` não conhecem HTTP nem banco; falam com eles pelas interfaces de `internal/ports`, implementadas em `internal/adapters/postgres` e usadas por `internal/handlers`.
+{{- else -}}
+Clean Architecture: as dependências apontam para dentro, de `internal/handlers` e `internal/infrastructure/persistence` para `internal/application` (casos de uso) e `internal/domain`, pelas interfaces de `internal/ports`.
+{{- end}}
+
+## Rodar
+
+```sh
+go mod tidy
+go run ./{{if ne .Layout.main.Dir "."}}{{.Layout.main.Dir}}{{end}}
+go test ./...
+```
+
+## Crescer por peças
+
+Cada comando acrescenta só o código dele e pode ser desfeito com `crudding remove`:
+
+```sh
+crudding add db postgres
+crudding add auth --refresh
+crudding add crud product name:str price:decimal
+crudding commands          # tudo o que dá para adicionar
+```
+
+As linhas `// crudding:...` marcam onde esse código entra; não as apague.

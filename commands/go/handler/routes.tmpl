@@ -1,0 +1,47 @@
+{{$fw := .Project.Framework -}}
+{{- $path := printf "/%s" .name -}}
+{{- $handler := printf "%sHandler" .name.Camel -}}
+{{- $protected := include "protected" . -}}
+{{.name.Camel}}Repo := {{pkg "routes" "repository"}}New{{.name.Pascal}}Repository(dbs...)
+{{.name.Camel}}Svc := {{pkg "routes" "service"}}New{{.name.Pascal}}Service({{.name.Camel}}Repo)
+{{$handler}} := {{pkg "routes" "handler"}}New{{.name.Pascal}}Handler({{.name.Camel}}Svc)
+{{- if or (eq $fw "gin") (eq $fw "fiber")}}
+{{- $guard := ""}}
+{{- if $protected}}{{$guard = "authMiddleware.RequireAuth(), "}}{{end}}
+{{- if .roles}}{{$guard = printf "%sauthMiddleware.RequireRoles(%s), " $guard (quoted .roles)}}{{end}}
+{{- $read := $guard}}{{if .read}}{{$read = ""}}{{end}}
+{{- if eq $fw "gin"}}
+api.POST("{{$path}}", {{$guard}}{{$handler}}.Create)
+api.GET("{{$path}}", {{$read}}{{$handler}}.List)
+api.GET("{{$path}}/:id", {{$read}}{{$handler}}.GetByID)
+api.PATCH("{{$path}}/:id", {{$guard}}{{$handler}}.Update)
+api.DELETE("{{$path}}/:id", {{$guard}}{{$handler}}.Delete)
+{{- else}}
+api.Post("{{$path}}", {{$guard}}{{$handler}}.Create)
+api.Get("{{$path}}", {{$read}}{{$handler}}.List)
+api.Get("{{$path}}/:id", {{$read}}{{$handler}}.GetByID)
+api.Patch("{{$path}}/:id", {{$guard}}{{$handler}}.Update)
+api.Delete("{{$path}}/:id", {{$guard}}{{$handler}}.Delete)
+{{- end}}
+{{- else if eq $fw "chi"}}
+{{- $router := "api"}}
+{{- if $protected}}{{$router = printf "%sRoutes" .name.Camel}}
+{{$router}} := api.With(authMiddleware.RequireAuth{{if .roles}}, authMiddleware.RequireRoles({{quoted .roles}}){{end}})
+{{- end}}
+{{$router}}.Post("{{$path}}", {{$handler}}.Create)
+{{if .read}}api{{else}}{{$router}}{{end}}.Get("{{$path}}", {{$handler}}.List)
+{{if .read}}api{{else}}{{$router}}{{end}}.Get("{{$path}}/{id}", {{$handler}}.GetByID)
+{{$router}}.Patch("{{$path}}/{id}", {{$handler}}.Update)
+{{$router}}.Delete("{{$path}}/{id}", {{$handler}}.Delete)
+{{- else}}
+{{- $open := "mux.HandleFunc(\""}}{{$mid := ""}}{{$close := ")"}}
+{{- if $protected}}{{$open = "mux.Handle(\""}}{{$mid = "authMiddleware.RequireAuth(http.HandlerFunc("}}{{$close = ")))"}}{{end}}
+{{- if .roles}}{{$mid = printf "authMiddleware.RequireAuth(authMiddleware.RequireRoles(%s)(http.HandlerFunc(" (quoted .roles)}}{{$close = "))))"}}{{end}}
+{{- $readOpen := $open}}{{$readMid := $mid}}{{$readClose := $close}}
+{{- if .read}}{{$readOpen = "mux.HandleFunc(\""}}{{$readMid = ""}}{{$readClose = ")"}}{{end}}
+{{$open}}POST /api/v1{{$path}}", {{$mid}}{{$handler}}.Create{{$close}}
+{{$readOpen}}GET /api/v1{{$path}}", {{$readMid}}{{$handler}}.List{{$readClose}}
+{{$readOpen}}GET /api/v1{{$path}}/{id}", {{$readMid}}{{$handler}}.GetByID{{$readClose}}
+{{$open}}PATCH /api/v1{{$path}}/{id}", {{$mid}}{{$handler}}.Update{{$close}}
+{{$open}}DELETE /api/v1{{$path}}/{id}", {{$mid}}{{$handler}}.Delete{{$close}}
+{{- end}}

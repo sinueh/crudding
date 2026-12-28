@@ -1,0 +1,10 @@
+{
+  "summary": "entidade e corpos de requisição, com validação do zod",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model em snake_case" },
+    { "name": "fields", "type": "fields", "required": true, "help": "campos do model" }
+  ],
+  "files": [{ "from": "model.tmpl", "to": "{{.Layout.model}}" }],
+  "merge": [{ "when": "{{not (installed \"base\")}}", "into": "package.json", "value": { "dependencies": { "zod": "^4.1.0" } } }],
+  "outline": ["{{.Layout.model}}"]
+}

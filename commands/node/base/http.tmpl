@@ -1,0 +1,65 @@
+// O HTTP sem framework: um handler recebe { params, query, headers, body, user } e
+// devolve { status, body }. Só o server.{{.Project.Runtime}} conhece o framework.
+import type { IncomingHttpHeaders } from "node:http";
+import type { z } from "zod";
+
+export interface RequestUser {
+  id: string;
+  email: string;
+  role: string;
+}
+
+export interface HttpRequest {
+  params: Record<string, string>;
+  query: Record<string, unknown>;
+  headers: IncomingHttpHeaders;
+  body: unknown;
+  user?: RequestUser; // quem fez login, nas rotas protegidas
+}
+
+export interface HttpResponse {
+  status: number;
+  body?: unknown;
+}
+
+export interface Route {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string; // com parâmetros: /product/:id
+  handler: (request: HttpRequest) => HttpResponse | Promise<HttpResponse>;
+}
+
+export interface RunningServer {
+  port: number;
+  close: () => Promise<void>;
+}
+
+// Lançado em qualquer ponto de um handler, vira a resposta { error, details }.
+export class HttpError extends Error {
+  readonly status: number;
+  readonly details?: unknown;
+
+  constructor(status: number, message: string, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+// Valida o corpo com um schema do zod; se não servir, responde 400 com os campos.
+export function parseBody<S extends z.ZodType>(schema: S, body: unknown): z.output<S> {
+  const result = schema.safeParse(body ?? {});
+  if (!result.success) {
+    const details = result.error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message }));
+    throw new HttpError(400, "dados inválidos", details);
+  }
+  return result.data;
+}
+
+// A resposta de um erro: o que não é HttpError vai para o log e vira 500.
+export function errorResponse(error: unknown): HttpResponse {
+  if (error instanceof HttpError) {
+    return { status: error.status, body: { error: error.message, details: error.details } };
+  }
+  console.error(error);
+  return { status: 500, body: { error: "erro interno" } };
+}

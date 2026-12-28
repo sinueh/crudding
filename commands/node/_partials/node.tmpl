@@ -1,0 +1,32 @@
+{{- /* Trechos comuns a vários comandos Node. Todos recebem os dados do comando (.). */ -}}
+
+{{- /* Com port, <X>Repository é a interface e a implementação ganha outro nome. */ -}}
+{{- define "repository-class"}}{{.name.Pascal}}Repository{{if .Layout.Has "repository_port"}}Adapter{{end}}{{end -}}
+
+{{- /* O que o handler chama: o service ou, com casos de uso, o controller. */ -}}
+{{- define "service-class"}}{{.name.Pascal}}{{if .Layout.Has "use_cases"}}Controller{{else}}Service{{end}}{{end -}}
+
+{{- /* Dono dos registros (campo owner) nas assinaturas e chamadas. */ -}}
+{{- define "owner-param"}}{{if .fields.Owner}}owner: string, {{end}}{{end -}}
+{{- define "owner-only-param"}}{{if .fields.Owner}}owner: string{{end}}{{end -}}
+{{- define "owner-arg"}}{{if .fields.Owner}}owner, {{end}}{{end -}}
+{{- define "owner-only-arg"}}{{if .fields.Owner}}owner{{end}}{{end -}}
+
+{{- /* "true" se as rotas exigem autenticação. */ -}}
+{{- define "protected"}}{{if or .protected .roles .fields.Owner}}true{{end}}{{end -}}
+
+{{- /* Onde fica a interface do repository, para quem o recebe. */ -}}
+{{- define "repository-type-path"}}{{if .Layout.Has "repository_port"}}{{.Layout.repository_port}}{{else}}{{.Layout.repository}}{{end}}{{end -}}
+
+{{- /* Arquivo de um caso de uso: src/use-cases/create-product.ts. */ -}}
+{{- define "use-case"}}{{with .root}}{{if .Layout.Has "use_cases"}}{{.Layout.use_cases}}/{{$.action}}-{{.name.Kebab}}.{{.Project.Runtime}}{{end}}{{end}}{{end -}}
+
+{{- /* Começo da classe de um caso de uso, que só tem o repository. */ -}}
+{{- define "use-case-class"}}{{with .root -}}
+export class {{$.class}}{{.name.Pascal}} {
+  #repository: {{.name.Pascal}}Repository;
+
+  constructor(repository: {{.name.Pascal}}Repository) {
+    this.#repository = repository;
+  }
+{{- end}}{{end -}}

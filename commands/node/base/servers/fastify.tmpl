@@ -1,0 +1,45 @@
+import Fastify, { type FastifyError } from "fastify";
+import { errorResponse, HttpError, type Route, type RunningServer } from "{{importPath .Layout.server .Layout.http}}";
+
+export async function startServer(routes: Route[], port = Number(process.env.PORT ?? 3000)): Promise<RunningServer> {
+  const app = Fastify({ routerOptions: { ignoreTrailingSlash: true } });
+
+  // Aceita um corpo vazio mesmo com content-type JSON.
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (_request, body, done) => {
+    try {
+      done(null, body === "" ? undefined : JSON.parse(body as string));
+    } catch {
+      done(new HttpError(400, "corpo JSON inválido"));
+    }
+  });
+
+  for (const route of routes) {
+    app.route({
+      method: route.method,
+      url: route.path,
+      handler: async (request, reply) => {
+        const result = await route.handler({
+          params: request.params as Record<string, string>,
+          query: request.query as Record<string, unknown>,
+          headers: request.headers,
+          body: request.body,
+        });
+        return reply.status(result.status).send(result.body);
+      },
+    });
+  }
+
+  app.setNotFoundHandler((_request, reply) => reply.status(404).send({ error: "rota não encontrada" }));
+  app.setErrorHandler((error: FastifyError | HttpError, _request, reply) => {
+    // Erros do próprio fastify (ex.: corpo grande demais) têm statusCode 4xx.
+    const status = "statusCode" in error ? error.statusCode : undefined;
+    const result = errorResponse(status !== undefined && status < 500 ? new HttpError(status, error.message) : error);
+    return reply.status(result.status).send(result.body);
+  });
+
+  await app.listen({ host: "0.0.0.0", port });
+  const address = app.server.address() as { port: number };
+  console.log(`API em http://localhost:${address.port}`);
+  return { port: address.port, close: () => app.close() };
+}

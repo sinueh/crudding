@@ -1,0 +1,7 @@
+{{- /* Recusa o read:public que não faz sentido. */ -}}
+{{- define "check-read"}}
+{{- if .read}}
+{{- if .fields.Owner}}{{fail "read:public não combina com um campo owner: cada usuário só lê os próprios registros"}}{{end}}
+{{- if not (or .protected .roles)}}{{fail "read:public precisa de --protected ou roles: sem eles a escrita também é pública"}}{{end}}
+{{- end}}
+{{- end}}

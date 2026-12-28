@@ -1,0 +1,24 @@
+package config
+
+import "os"
+
+type Config struct {
+	Port string
+	Env  string
+	// crudding:db-struct
+}
+
+func Load() *Config {
+	return &Config{
+		Port: getEnv("PORT", "8080"),
+		Env:  getEnv("APP_ENV", "development"),
+		// crudding:db-load
+	}
+}
+
+func getEnv(key, fallback string) string {
+	if val := os.Getenv(key); val != "" {
+		return val
+	}
+	return fallback
+}

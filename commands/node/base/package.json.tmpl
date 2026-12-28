@@ -1,0 +1,38 @@
+{{$fw := .Project.Framework -}}
+{
+  "name": "{{.Project.Slug}}",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.1"
+  },
+  "scripts": {
+    "start": "tsx {{.Layout.main}}",
+    "dev": "tsx watch {{.Layout.main}}",
+    "test": "tsx --test \"{{.Layout.tests}}/**/*.test.{{.Project.Runtime}}\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+{{- if eq $fw "express"}}
+    "express": "^5.3.0",
+{{- else if eq $fw "fastify"}}
+    "fastify": "^5.12.7",
+{{- else if eq $fw "nest"}}
+    "@nestjs/common": "^12.1.3",
+    "@nestjs/core": "^12.1.3",
+    "@nestjs/platform-express": "^12.1.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+{{- end}}
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+{{- if or (eq $fw "express") (eq $fw "nest")}}
+    "@types/express": "^5.0.6",
+{{- end}}
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

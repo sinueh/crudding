@@ -1,0 +1,23 @@
+{
+  "summary": "rotas HTTP de um model e a ligação delas com o service",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "protected", "type": "flag", "help": "exige login" },
+    { "name": "roles", "type": "list", "help": "papéis aceitos, separados por vírgula (exige login)" },
+    { "name": "read", "choices": ["public"], "help": "public libera a leitura (GET) sem login; protected e roles valem só para a escrita" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["{{template \"check-read\" .}}", "service {{.name}}", "{{if include \"protected\" .}}auth{{end}}", "{{if installed \"base\"}}base{{end}}"],
+  "files": [{ "from": "handler.tmpl", "to": "{{.Layout.handler}}" }],
+  "inserts": [
+    { "into": "{{.Layout.routes}}", "marker": "// crudding:imports", "unique": true, "from": "imports.tmpl" },
+    { "into": "{{.Layout.routes}}", "marker": "// crudding:routes", "from": "routes.tmpl" }
+  ],
+  "routes": [
+    "POST /{{.name}}",
+    "GET /{{.name}}",
+    "GET /{{.name}}/{id}",
+    "PATCH /{{.name}}/{id}",
+    "DELETE /{{.name}}/{id}"
+  ]
+}

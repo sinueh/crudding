@@ -1,0 +1,11 @@
+import type { {{.name.Pascal}} } from "{{importPath .Layout.presenter .Layout.model}}";
+
+// O que a API mostra de {{.name}}.
+export function present{{.name.Pascal}}(item: {{.name.Pascal}}) {
+  return {
+    id: item.id,
+{{- range .fields.List}}
+    {{.Column}}: item.{{.Name}},
+{{- end}}
+  };
+}

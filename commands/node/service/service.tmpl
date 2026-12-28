@@ -1,0 +1,33 @@
+{{$name := .name.Pascal -}}
+import type { {{$name}}, {{$name}}Create, {{$name}}Patch } from "{{importPath .Layout.service .Layout.model}}";
+import type { {{$name}}Repository } from "{{importPath .Layout.service (include "repository-type-path" .)}}";
+
+// Regras de negócio de {{.name}}.
+export class {{$name}}Service {
+  #repository: {{$name}}Repository;
+
+  constructor(repository: {{$name}}Repository) {
+    this.#repository = repository;
+  }
+
+  async list({{template "owner-only-param" .}}): Promise<{{$name}}[]> {
+    return this.#repository.findAll({{template "owner-only-arg" .}});
+  }
+
+  async get({{template "owner-param" .}}id: number): Promise<{{$name}} | null> {
+    return this.#repository.findById({{template "owner-arg" .}}id);
+  }
+
+  async create({{template "owner-param" .}}data: {{$name}}Create): Promise<{{$name}}> {
+    return this.#repository.create({{with .fields.Owner}}{ ...data, {{.Column}}: owner }{{else}}data{{end}});
+  }
+
+  async update({{template "owner-param" .}}id: number, changes: {{$name}}Patch): Promise<{{$name}} | null> {
+    const item = await this.#repository.findById({{template "owner-arg" .}}id);
+    return item && this.#repository.update({ ...item, ...changes });
+  }
+
+  async delete({{template "owner-param" .}}id: number): Promise<boolean> {
+    return this.#repository.delete({{template "owner-arg" .}}id);
+  }
+}

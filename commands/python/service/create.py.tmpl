@@ -1,0 +1,13 @@
+from {{.Layout.model.Module}} import {{.name.Pascal}}, {{.name.Pascal}}In
+
+
+class Create{{.name.Pascal}}:
+    def __init__(self, repository):
+        self.repository = repository
+
+    def execute(self, {{template "owner-param" .}}data: dict) -> {{.name.Pascal}}:
+        valid = {{.name.Pascal}}In.model_validate(data).model_dump()
+{{- if .fields.Owner}}
+        valid["{{.fields.Owner.Column}}"] = owner
+{{- end}}
+        return self.repository.save({{.name.Pascal}}(**valid))

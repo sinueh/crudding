@@ -1,0 +1,490 @@
+package handlers
+
+import (
+{{- if .refresh }}
+	"crypto/sha256"
+	"encoding/hex"
+{{- end }}
+	"database/sql"
+{{- if or (eq .Project.Framework "chi") (eq .Project.Framework "raw") }}
+	"encoding/json"
+{{- end }}
+{{- if not (eq .Project.Framework "fiber") }}
+	"net/http"
+{{- end }}
+	"strings"
+	"sync"
+	"time"
+
+	"{{.Project.GoModule}}/{{.Layout.auth.Path}}/middlewares"
+	"{{.Project.GoModule}}/{{.Layout.auth.Path}}/models"
+	"{{.Project.GoModule}}/{{.Layout.auth.Path}}/schemas"
+	"{{.Project.GoModule}}/{{.Layout.auth.Path}}/security"
+	"github.com/google/uuid"
+
+{{if eq .Project.Framework "gin"}}	"github.com/gin-gonic/gin"
+{{else if eq .Project.Framework "fiber"}}	"github.com/gofiber/fiber/v2"
+{{else if eq .Project.Framework "chi"}}	"github.com/go-chi/chi/v5"
+{{end}})
+
+type AuthHandler struct {
+	tokens     *security.TokenService
+	middleware *middlewares.AuthMiddleware
+	db         *sql.DB
+	usersMu    sync.RWMutex
+	users      map[string]*models.User // sem banco: usuários em memória
+{{- if .refresh }}
+	refresh    map[string]refreshEntry // sem banco: hash do refresh token -> dono e validade
+{{- end }}
+}
+{{- if .refresh }}
+
+type refreshEntry struct {
+	userID    string
+	expiresAt time.Time
+}
+{{- end }}
+
+// defaultRole é o papel de quem se cadastra pelo /auth/register. Outros papéis
+// (ex.: admin) são atribuídos direto no banco, nunca pelo próprio usuário.
+const defaultRole = "user"
+
+func NewAuthHandler(tokens *security.TokenService, middleware *middlewares.AuthMiddleware, dbs ...*sql.DB) *AuthHandler {
+	var db *sql.DB
+	if len(dbs) > 0 {
+		db = dbs[0]
+	}
+	return &AuthHandler{
+		tokens:     tokens,
+		middleware: middleware,
+		db:         db,
+		users:      make(map[string]*models.User),
+{{- if .refresh }}
+		refresh:    make(map[string]refreshEntry),
+{{- end }}
+	}
+}
+
+func (h *AuthHandler) saveUser(u *models.User) error {
+	if h.db != nil {
+		_, err := h.db.Exec(
+			"INSERT INTO users (id, email, password_hash, role, created_at, updated_at) VALUES ({{if eq .Project.Database "mysql"}}?, ?, ?, ?, ?, ?{{else}}$1, $2, $3, $4, $5, $6{{end}})",
+			u.ID, u.Email, u.PasswordHash, u.Role, u.CreatedAt, u.UpdatedAt,
+		)
+		return err
+	}
+	h.usersMu.Lock()
+	defer h.usersMu.Unlock()
+	h.users[u.Email] = u
+	return nil
+}
+
+// issueTokens gera o access token{{if .refresh}} e um refresh token novo, guardado só como hash{{end}}.
+func (h *AuthHandler) issueTokens(user *models.User) (schemas.AuthResponse, error) {
+	token, exp, err := h.tokens.GenerateAccessToken(user.ID, user.Email, user.Role)
+	if err != nil {
+		return schemas.AuthResponse{}, err
+	}
+	res := schemas.AuthResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: exp}
+{{- if .refresh }}
+	refreshToken, err := h.tokens.GenerateRefreshToken()
+	if err != nil {
+		return schemas.AuthResponse{}, err
+	}
+	expiresAt := time.Now().UTC().Add(h.tokens.RefreshExpiry())
+	if h.db != nil {
+		if _, err := h.db.Exec(
+			"INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES ({{if eq .Project.Database "mysql"}}?{{else}}$1{{end}}, {{if eq .Project.Database "mysql"}}?{{else}}$2{{end}}, {{if eq .Project.Database "mysql"}}?{{else}}$3{{end}}, {{if eq .Project.Database "mysql"}}?{{else}}$4{{end}}, {{if eq .Project.Database "mysql"}}?{{else}}$5{{end}})",
+			uuid.New().String(), user.ID, hashToken(refreshToken), expiresAt, time.Now().UTC(),
+		); err != nil {
+			return schemas.AuthResponse{}, err
+		}
+	} else {
+		h.usersMu.Lock()
+		h.refresh[hashToken(refreshToken)] = refreshEntry{userID: user.ID, expiresAt: expiresAt}
+		h.usersMu.Unlock()
+	}
+	res.RefreshToken = refreshToken
+{{- end }}
+	return res, nil
+}
+{{- if .refresh }}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// rotateRefresh revoga o refresh token e devolve o dono, se o token for válido.
+func (h *AuthHandler) rotateRefresh(token string) (*models.User, bool) {
+	hash := hashToken(token)
+	var userID string
+	var expiresAt time.Time
+	if h.db != nil {
+		err := h.db.QueryRow("SELECT user_id, expires_at FROM refresh_tokens WHERE token_hash = {{if eq .Project.Database "mysql"}}?{{else}}$1{{end}} AND revoked_at IS NULL", hash).Scan(&userID, &expiresAt)
+		if err != nil {
+			return nil, false
+		}
+		if _, err := h.db.Exec("UPDATE refresh_tokens SET revoked_at = {{if eq .Project.Database "mysql"}}?{{else}}$1{{end}} WHERE token_hash = {{if eq .Project.Database "mysql"}}?{{else}}$2{{end}}", time.Now().UTC(), hash); err != nil {
+			return nil, false
+		}
+	} else {
+		h.usersMu.Lock()
+		entry, ok := h.refresh[hash]
+		delete(h.refresh, hash)
+		h.usersMu.Unlock()
+		if !ok {
+			return nil, false
+		}
+		userID, expiresAt = entry.userID, entry.expiresAt
+	}
+	if !time.Now().Before(expiresAt) {
+		return nil, false
+	}
+	return h.findUserByID(userID)
+}
+{{- end }}
+
+func (h *AuthHandler) findUserByEmail(email string) (*models.User, bool) {
+	if h.db != nil {
+		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE email = {{if eq .Project.Database "mysql"}}?{{else}}$1{{end}}", email)
+		var u models.User
+		if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt); err == nil {
+			return &u, true
+		}
+	}
+	h.usersMu.RLock()
+	defer h.usersMu.RUnlock()
+	u, ok := h.users[email]
+	return u, ok
+}
+
+func (h *AuthHandler) findUserByID(id string) (*models.User, bool) {
+	if h.db != nil {
+		row := h.db.QueryRow("SELECT id, email, password_hash, role, created_at, updated_at FROM users WHERE id = {{if eq .Project.Database "mysql"}}?{{else}}$1{{end}}", id)
+		var u models.User
+		if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt); err == nil {
+			return &u, true
+		}
+	}
+	h.usersMu.RLock()
+	defer h.usersMu.RUnlock()
+	for _, u := range h.users {
+		if u.ID == id {
+			return u, true
+		}
+	}
+	return nil, false
+}
+
+{{if eq .Project.Framework "gin"}}
+func (h *AuthHandler) RegisterRoutes(r *gin.RouterGroup) {
+	auth := r.Group("/auth")
+	{
+		auth.POST("/register", h.Register)
+		auth.POST("/login", h.Login)
+{{if .refresh}}		auth.POST("/refresh", h.Refresh)
+{{end}}		auth.GET("/me", h.middleware.RequireAuth(), h.Me)
+	}
+}
+
+func (h *AuthHandler) Register(c *gin.Context) {
+	var req schemas.RegisterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "dados de cadastro inválidos"})
+		return
+	}
+	if req.Email == "" || !strings.Contains(req.Email, "@") || len(req.Password) < 8 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "email inválido ou senha com menos de 8 caracteres"})
+		return
+	}
+	if _, exists := h.findUserByEmail(req.Email); exists {
+		c.JSON(http.StatusConflict, gin.H{"error": "email já cadastrado"})
+		return
+	}
+	hash, err := security.HashPassword(req.Password)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao processar senha"})
+		return
+	}
+	now := time.Now().UTC()
+	user := &models.User{
+		ID:           uuid.New().String(),
+		Email:        req.Email,
+		PasswordHash: hash,
+		Role:         defaultRole,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := h.saveUser(user); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao salvar usuário"})
+		return
+	}
+	c.JSON(http.StatusCreated, schemas.UserResponse{
+		ID:        user.ID,
+		Email:     user.Email,
+		Role:      user.Role,
+		CreatedAt: user.CreatedAt,
+	})
+}
+
+func (h *AuthHandler) Login(c *gin.Context) {
+	var req schemas.LoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "dados de login inválidos"})
+		return
+	}
+	user, exists := h.findUserByEmail(req.Email)
+	if !exists || !security.CheckPasswordHash(req.Password, user.PasswordHash) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "credenciais inválidas"})
+		return
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao gerar token"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+{{if .refresh}}
+func (h *AuthHandler) Refresh(c *gin.Context) {
+	var req schemas.RefreshRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.RefreshToken == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "refresh_token obrigatório"})
+		return
+	}
+	user, ok := h.rotateRefresh(req.RefreshToken)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token inválido ou expirado"})
+		return
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao gerar token"})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+{{end}}
+
+func (h *AuthHandler) Me(c *gin.Context) {
+	userID, _ := c.Get("userID")
+	idStr, _ := userID.(string)
+	user, exists := h.findUserByID(idStr)
+	if !exists {
+		c.JSON(http.StatusNotFound, gin.H{"error": "usuário não encontrado"})
+		return
+	}
+	c.JSON(http.StatusOK, schemas.UserResponse{
+		ID:        user.ID,
+		Email:     user.Email,
+		Role:      user.Role,
+		CreatedAt: user.CreatedAt,
+	})
+}
+{{else if eq .Project.Framework "fiber"}}
+func (h *AuthHandler) RegisterRoutes(app fiber.Router) {
+	auth := app.Group("/auth")
+	auth.Post("/register", h.Register)
+	auth.Post("/login", h.Login)
+{{if .refresh}}	auth.Post("/refresh", h.Refresh)
+{{end}}	auth.Get("/me", h.middleware.RequireAuth(), h.Me)
+}
+
+func (h *AuthHandler) Register(c *fiber.Ctx) error {
+	var req schemas.RegisterRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "dados de cadastro inválidos"})
+	}
+	if req.Email == "" || !strings.Contains(req.Email, "@") || len(req.Password) < 8 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "email inválido ou senha com menos de 8 caracteres"})
+	}
+	if _, exists := h.findUserByEmail(req.Email); exists {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "email já cadastrado"})
+	}
+	hash, err := security.HashPassword(req.Password)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "falha ao processar senha"})
+	}
+	now := time.Now().UTC()
+	user := &models.User{
+		ID:           uuid.New().String(),
+		Email:        req.Email,
+		PasswordHash: hash,
+		Role:         defaultRole,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := h.saveUser(user); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "falha ao salvar usuário"})
+	}
+	return c.Status(fiber.StatusCreated).JSON(schemas.UserResponse{
+		ID:        user.ID,
+		Email:     user.Email,
+		Role:      user.Role,
+		CreatedAt: user.CreatedAt,
+	})
+}
+
+func (h *AuthHandler) Login(c *fiber.Ctx) error {
+	var req schemas.LoginRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "dados de login inválidos"})
+	}
+	user, exists := h.findUserByEmail(req.Email)
+	if !exists || !security.CheckPasswordHash(req.Password, user.PasswordHash) {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "credenciais inválidas"})
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "falha ao gerar token"})
+	}
+	return c.Status(fiber.StatusOK).JSON(res)
+}
+
+{{if .refresh}}
+func (h *AuthHandler) Refresh(c *fiber.Ctx) error {
+	var req schemas.RefreshRequest
+	if err := c.BodyParser(&req); err != nil || req.RefreshToken == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "refresh_token obrigatório"})
+	}
+	user, ok := h.rotateRefresh(req.RefreshToken)
+	if !ok {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "refresh token inválido ou expirado"})
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "falha ao gerar token"})
+	}
+	return c.Status(fiber.StatusOK).JSON(res)
+}
+{{end}}
+
+func (h *AuthHandler) Me(c *fiber.Ctx) error {
+	userID, _ := c.Locals("userID").(string)
+	user, exists := h.findUserByID(userID)
+	if !exists {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "usuário não encontrado"})
+	}
+	return c.Status(fiber.StatusOK).JSON(schemas.UserResponse{
+		ID:        user.ID,
+		Email:     user.Email,
+		Role:      user.Role,
+		CreatedAt: user.CreatedAt,
+	})
+}
+{{else}}
+{{if eq .Project.Framework "chi"}}func (h *AuthHandler) RegisterRoutes(r chi.Router) {
+	r.Post("/auth/register", h.Register)
+	r.Post("/auth/login", h.Login)
+{{if .refresh}}	r.Post("/auth/refresh", h.Refresh)
+{{end}}	r.With(h.middleware.RequireAuth).Get("/auth/me", h.Me)
+}
+{{else}}func (h *AuthHandler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/auth/register", h.Register)
+	mux.HandleFunc("POST /api/v1/auth/login", h.Login)
+{{if .refresh}}	mux.HandleFunc("POST /api/v1/auth/refresh", h.Refresh)
+{{end}}	mux.Handle("GET /api/v1/auth/me", h.middleware.RequireAuth(http.HandlerFunc(h.Me)))
+}
+{{end}}
+func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
+	var req schemas.RegisterRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `{"error": "dados inválidos"}`, http.StatusBadRequest)
+		return
+	}
+	if req.Email == "" || !strings.Contains(req.Email, "@") || len(req.Password) < 8 {
+		http.Error(w, `{"error": "email inválido ou senha fraca"}`, http.StatusBadRequest)
+		return
+	}
+	if _, exists := h.findUserByEmail(req.Email); exists {
+		http.Error(w, `{"error": "email já cadastrado"}`, http.StatusConflict)
+		return
+	}
+	hash, err := security.HashPassword(req.Password)
+	if err != nil {
+		http.Error(w, `{"error": "falha ao processar senha"}`, http.StatusInternalServerError)
+		return
+	}
+	now := time.Now().UTC()
+	user := &models.User{
+		ID:           uuid.New().String(),
+		Email:        req.Email,
+		PasswordHash: hash,
+		Role:         defaultRole,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := h.saveUser(user); err != nil {
+		http.Error(w, `{"error": "falha ao salvar usuário"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(schemas.UserResponse{
+		ID:        user.ID,
+		Email:     user.Email,
+		Role:      user.Role,
+		CreatedAt: user.CreatedAt,
+	})
+}
+
+func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	var req schemas.LoginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `{"error": "dados inválidos"}`, http.StatusBadRequest)
+		return
+	}
+	user, exists := h.findUserByEmail(req.Email)
+	if !exists || !security.CheckPasswordHash(req.Password, user.PasswordHash) {
+		http.Error(w, `{"error": "credenciais inválidas"}`, http.StatusUnauthorized)
+		return
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		http.Error(w, `{"error": "falha ao gerar token"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+{{if .refresh}}
+func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
+	var req schemas.RefreshRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+		http.Error(w, `{"error": "refresh_token obrigatório"}`, http.StatusBadRequest)
+		return
+	}
+	user, ok := h.rotateRefresh(req.RefreshToken)
+	if !ok {
+		http.Error(w, `{"error": "refresh token inválido ou expirado"}`, http.StatusUnauthorized)
+		return
+	}
+	res, err := h.issueTokens(user)
+	if err != nil {
+		http.Error(w, `{"error": "falha ao gerar token"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(res)
+}
+{{end}}
+
+func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
+	userID, _ := r.Context().Value(middlewares.UserIDKey).(string)
+	user, exists := h.findUserByID(userID)
+	if !exists {
+		http.Error(w, `{"error": "usuário não encontrado"}`, http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(schemas.UserResponse{
+		ID:        user.ID,
+		Email:     user.Email,
+		Role:      user.Role,
+		CreatedAt: user.CreatedAt,
+	})
+}
+{{end}}

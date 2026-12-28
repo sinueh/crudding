@@ -1,0 +1,69 @@
+{
+  "label": "Python",
+  "frameworks": [
+    "raw",
+    "fastapi",
+    "django",
+    "flask"
+  ],
+  "runtimes": [],
+  "orms": [
+    "sqlalchemy"
+  ],
+  "layouts": {
+    "flat": {
+      "main": "src/main.py",
+      "config": "src/config/config.py",
+      "auth": "src/auth",
+      "model": "src/{{.name}}_model.py",
+      "repository": "src/{{.name}}_repository.py",
+      "service": "src/{{.name}}_service.py",
+      "handler": "src/{{.name}}_controller.py",
+      "test": "tests/test_{{.name}}.py"
+    },
+    "layered": {
+      "main": "src/app/main.py",
+      "config": "src/app/config/config.py",
+      "auth": "src/app/auth",
+      "test": "tests/test_{{.name}}.py",
+      "model": "src/app/models/{{.name}}.py",
+      "repository": "src/app/repositories/{{.name}}_repository.py",
+      "service": "src/app/services/{{.name}}_service.py",
+      "handler": "src/app/controllers/{{.name}}_controller.py"
+    },
+    "modular": {
+      "main": "src/app/main.py",
+      "config": "src/app/config/config.py",
+      "auth": "src/app/auth",
+      "test": "tests/test_{{.name}}.py",
+      "model": "src/app/{{.name}}/models.py",
+      "repository": "src/app/{{.name}}/repository.py",
+      "service": "src/app/{{.name}}/service.py",
+      "handler": "src/app/{{.name}}/controller.py"
+    },
+    "hexagonal": {
+      "main": "src/app/main.py",
+      "config": "src/app/config/config.py",
+      "auth": "src/app/auth",
+      "test": "tests/test_{{.name}}.py",
+      "model": "src/app/domain/{{.name}}.py",
+      "repository_port": "src/app/ports/{{.name}}_repository.py",
+      "repository": "src/app/infrastructure/{{.name}}_repository.py",
+      "service": "src/app/application/{{.name}}_service.py",
+      "handler": "src/app/routers/{{.name}}_controller.py"
+    },
+    "clean_arch": {
+      "main": "src/app/main.py",
+      "config": "src/app/config/config.py",
+      "auth": "src/app/auth",
+      "test": "tests/test_{{.name}}.py",
+      "model": "src/app/domain/model/{{.name}}.py",
+      "repository_port": "src/app/application/port/outbound/{{.name}}_repository.py",
+      "repository": "src/app/interface_adapters/persistence/{{.name}}_repository.py",
+      "service": "src/app/interface_adapters/controllers/{{.name}}_controller.py",
+      "presenter": "src/app/interface_adapters/presenters/{{.name}}_presenter.py",
+      "use_cases": "src/app/application/use_cases",
+      "handler": "src/app/frameworks_and_drivers/web/{{.name}}_controller.py"
+    }
+  }
+}

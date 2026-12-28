@@ -1,0 +1,16 @@
+{{$types := pkg "service_port" "types" -}}
+package {{.Layout.service_port.Package}}
+
+import (
+{{- range imports "service_port" "types"}}
+	"{{.}}"
+{{- end}}
+)
+
+type {{.name.Pascal}}Service interface {
+	Create({{template "owner-param" .}}req {{$types}}Create{{.name.Pascal}}Request) ({{$types}}{{.name.Pascal}}Response, error)
+	List({{template "owner-only-param" .}}) ([]{{$types}}{{.name.Pascal}}Response, error)
+	GetByID({{template "owner-param" .}}id uint) ({{$types}}{{.name.Pascal}}Response, error)
+	Update({{template "owner-param" .}}id uint, req {{$types}}Update{{.name.Pascal}}Request) ({{$types}}{{.name.Pascal}}Response, error)
+	Delete({{template "owner-param" .}}id uint) error
+}

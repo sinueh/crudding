@@ -1,0 +1,20 @@
+{{- /* Trechos comuns a vários comandos Python. Todos recebem os dados do comando (.). */ -}}
+
+{{- /* Com port, <X>Repository é a interface e a implementação ganha outro nome. */ -}}
+{{- define "repository-class"}}{{.name.Pascal}}Repository{{if .Layout.Has "repository_port"}}Adapter{{end}}{{end -}}
+
+{{- /* Dono dos registros (campo owner) nas assinaturas e chamadas. */ -}}
+{{- define "owner-param"}}{{if .fields.Owner}}owner: str, {{end}}{{end -}}
+{{- define "owner-only-param"}}{{if .fields.Owner}}owner: str{{end}}{{end -}}
+{{- define "owner-extra-param"}}{{if .fields.Owner}}, owner: str{{end}}{{end -}}
+{{- define "owner-arg"}}{{if .fields.Owner}}owner, {{end}}{{end -}}
+{{- define "owner-only-arg"}}{{if .fields.Owner}}owner{{end}}{{end -}}
+
+{{- /* "true" se as rotas exigem autenticação. */ -}}
+{{- define "protected"}}{{if or .protected .roles .fields.Owner}}true{{end}}{{end -}}
+
+{{- /* Módulo com a conexão. Num projeto antigo, o db pôs tudo no config. */ -}}
+{{- define "database-module"}}{{or (index .Project "DatabaseModule") .Layout.config.Module}}{{end -}}
+
+{{- /* Comando que inicia a aplicação. */ -}}
+{{- define "run"}}{{if eq .Project.Framework "fastapi"}}uvicorn {{.Layout.main.Module}}:app --reload{{else}}python -m {{.Layout.main.Module}}{{if eq .Project.Framework "django"}} runserver{{end}}{{end}}{{end -}}

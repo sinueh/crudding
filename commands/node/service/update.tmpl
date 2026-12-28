@@ -1,0 +1,12 @@
+{{$name := .name.Pascal -}}
+{{- $file := include "use-case" (dict "root" . "action" "update") -}}
+import type { {{$name}}, {{$name}}Patch } from "{{importPath $file .Layout.model}}";
+import type { {{$name}}Repository } from "{{importPath $file (include "repository-type-path" .)}}";
+
+{{template "use-case-class" (dict "root" . "class" "Update")}}
+
+  async execute({{template "owner-param" .}}id: number, changes: {{$name}}Patch): Promise<{{$name}} | null> {
+    const item = await this.#repository.findById({{template "owner-arg" .}}id);
+    return item && this.#repository.update({ ...item, ...changes });
+  }
+}

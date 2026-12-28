@@ -1,0 +1,31 @@
+{{$here := printf "%s/middleware" .Layout.auth -}}
+import { HttpError, type HttpRequest, type RequestUser, type Route } from "{{importPath $here .Layout.http}}";
+import { readAccessToken } from "./security.js";
+
+// O usuário do cabeçalho "Authorization: Bearer <token>". Responde 401 sem um token
+// válido e 403 se ele não tem um dos papéis em roles.
+export async function authenticate(request: HttpRequest, roles: string[] = []): Promise<RequestUser> {
+  const [scheme, token] = (request.headers.authorization ?? "").split(" ");
+  if (scheme?.toLowerCase() !== "bearer" || !token) {
+    throw new HttpError(401, "cabeçalho de autorização ausente ou inválido");
+  }
+  const user = await readAccessToken(token);
+  if (!user) {
+    throw new HttpError(401, "token inválido ou expirado");
+  }
+  if (roles.length > 0 && !roles.includes(user.role)) {
+    throw new HttpError(403, "acesso negado: permissões insuficientes");
+  }
+  return user;
+}
+
+// Exige login (e um dos papéis em roles) nas rotas; o usuário fica em request.user.
+// Com publicRead, a leitura (GET) fica livre.
+export function protect(routes: Route[], { roles = [], publicRead = false }: { roles?: string[]; publicRead?: boolean } = {}): Route[] {
+  return routes.map((route) => {
+    if (publicRead && route.method === "GET") {
+      return route;
+    }
+    return { ...route, handler: async (request) => route.handler({ ...request, user: await authenticate(request, roles) }) };
+  });
+}

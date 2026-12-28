@@ -1,0 +1,48 @@
+{{$name := .name.Pascal -}}
+import type { {{$name}}Create, {{$name}}Patch } from "{{importPath .Layout.service .Layout.model}}";
+import { Create{{$name}} } from "{{importPath .Layout.service (include "use-case" (dict "root" . "action" "create"))}}";
+import { Delete{{$name}} } from "{{importPath .Layout.service (include "use-case" (dict "root" . "action" "delete"))}}";
+import { Get{{$name}} } from "{{importPath .Layout.service (include "use-case" (dict "root" . "action" "get"))}}";
+import { List{{$name}} } from "{{importPath .Layout.service (include "use-case" (dict "root" . "action" "list"))}}";
+import type { {{$name}}Repository } from "{{importPath .Layout.service (include "repository-type-path" .)}}";
+import { Update{{$name}} } from "{{importPath .Layout.service (include "use-case" (dict "root" . "action" "update"))}}";
+import { present{{$name}} } from "{{importPath .Layout.service .Layout.presenter}}";
+
+// Liga as rotas aos casos de uso e apresenta o que eles devolvem.
+export class {{$name}}Controller {
+  #list;
+  #get;
+  #create;
+  #update;
+  #delete;
+
+  constructor(repository: {{$name}}Repository) {
+    this.#list = new List{{$name}}(repository);
+    this.#get = new Get{{$name}}(repository);
+    this.#create = new Create{{$name}}(repository);
+    this.#update = new Update{{$name}}(repository);
+    this.#delete = new Delete{{$name}}(repository);
+  }
+
+  async list({{template "owner-only-param" .}}) {
+    return (await this.#list.execute({{template "owner-only-arg" .}})).map(present{{$name}});
+  }
+
+  async get({{template "owner-param" .}}id: number) {
+    const item = await this.#get.execute({{template "owner-arg" .}}id);
+    return item && present{{$name}}(item);
+  }
+
+  async create({{template "owner-param" .}}data: {{$name}}Create) {
+    return present{{$name}}(await this.#create.execute({{template "owner-arg" .}}data));
+  }
+
+  async update({{template "owner-param" .}}id: number, changes: {{$name}}Patch) {
+    const item = await this.#update.execute({{template "owner-arg" .}}id, changes);
+    return item && present{{$name}}(item);
+  }
+
+  async delete({{template "owner-param" .}}id: number) {
+    return this.#delete.execute({{template "owner-arg" .}}id);
+  }
+}

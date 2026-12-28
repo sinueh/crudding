@@ -1,165 +1,207 @@
 package test
 
 import (
+	"archive/zip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/sinueh/crudding/internal/generator"
-	"github.com/sinueh/crudding/internal/generator/common"
-	"github.com/sinueh/crudding/internal/generator/custom"
+	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
-	"github.com/sinueh/crudding/internal/project"
+	"github.com/sinueh/crudding/internal/remote"
+	"github.com/sinueh/crudding/internal/template"
 )
 
-func copyExampleTemplate(t *testing.T) string {
+func templatesDir(t *testing.T) string {
 	t.Helper()
-	files := map[string]string{
-		".gitignore":                 "bin/\n",
-		"README.md":                  "# go-template\n",
-		"cmd/api/main.go":            "package main\n\nimport (\n\t\"log\"\n\t\"net/http\"\n\n\t\"go-template/internal/health\"\n\t\"go-template/internal/item\"\n)\n\nfunc main() {\n\tmux := http.NewServeMux()\n\thealth.Register(mux)\n\titem.Register(mux)\n\n\tlog.Println(\"go-template ouvindo em http://127.0.0.1:8080\")\n\tlog.Fatal(http.ListenAndServe(\"127.0.0.1:8080\", mux))\n}\n",
-		"go.mod":                     "module go-template\n\ngo 1.27\n",
-		"internal/health/handler.go": "package health\n\nimport \"net/http\"\n\nfunc Register(mux *http.ServeMux) {\n\tmux.HandleFunc(\"GET /health\", func(w http.ResponseWriter, r *http.Request) {\n\t\tw.Write([]byte(\"ok\"))\n\t})\n}\n",
-		"internal/item/handler.go":   "package item\n\nimport (\n\t\"encoding/json\"\n\t\"net/http\"\n\t\"sync\"\n)\n\ntype Item struct {\n\tID   int    `json:\"id\"`\n\tName string `json:\"name\"`\n}\n\nvar (\n\tmu    sync.Mutex\n\titems []Item\n)\n\nfunc Register(mux *http.ServeMux) {\n\tmux.HandleFunc(\"GET /items\", list)\n\tmux.HandleFunc(\"POST /items\", create)\n}\n\nfunc list(w http.ResponseWriter, r *http.Request) {\n\tmu.Lock()\n\tdefer mu.Unlock()\n\twriteJSON(w, http.StatusOK, items)\n}\n\nfunc create(w http.ResponseWriter, r *http.Request) {\n\tvar item Item\n\tif err := json.NewDecoder(r.Body).Decode(&item); err != nil {\n\t\thttp.Error(w, \"invalid body\", http.StatusBadRequest)\n\t\treturn\n\t}\n\tmu.Lock()\n\titem.ID = len(items) + 1\n\titems = append(items, item)\n\tmu.Unlock()\n\twriteJSON(w, http.StatusCreated, item)\n}\n\nfunc writeJSON(w http.ResponseWriter, status int, body any) {\n\tw.Header().Set(\"Content-Type\", \"application/json\")\n\tw.WriteHeader(status)\n\tjson.NewEncoder(w).Encode(body)\n}\n",
-	}
-	root := newTemplateDir(t, "go-template", files)
-	m, err := custom.Init(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.Language = "go"
-	m.Endpoints = []string{"item"}
-	m.TemplateEndpoint = manifest.EndpointSpec{
-		Name:     "item",
-		Files:    []string{"internal/item/handler.go"},
-		Register: []string{"cmd/api/main.go"},
-	}
-	if err := manifest.Write(root, m); err != nil {
-		t.Fatal(err)
-	}
-	return root
+	dir := filepath.Join(t.TempDir(), "templates")
+	t.Setenv(template.DirEnv, dir)
+	return dir
 }
 
-func TestTemplateFromGoExample(t *testing.T) {
-	templateDir := copyExampleTemplate(t)
-	destination := filepath.Join(t.TempDir(), "minha-api")
-	if err := generator.GenerateFromTemplate(destination, "minha-api", templateDir); err != nil {
-		t.Fatalf("GenerateFromTemplate() error = %v", err)
-	}
-
-	assertFileContains(t, destination, "go.mod", "module minha-api")
-	assertFileContains(t, destination, "cmd/api/main.go", `"minha-api/internal/health"`)
-	assertFileContains(t, destination, "README.md", "# minha-api")
-	_, m, err := manifest.Find(destination)
-	if err != nil {
+func TestTemplateLifecycle(t *testing.T) {
+	dir := templatesDir(t)
+	// Um template guardado por uma versão antiga é usado como está.
+	source := oldProject(t)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if m.Name != "minha-api" || m.Template != "go-template" || m.Architecture != manifest.CustomArchitecture {
-		t.Errorf("manifesto = %+v", m)
+	if err := os.CopyFS(filepath.Join(dir, "meu-modelo"), os.DirFS(source)); err != nil {
+		t.Fatal(err)
 	}
-	for _, content := range []string{readFile(t, destination, "go.mod"), readFile(t, destination, "cmd/api/main.go")} {
-		if strings.Contains(content, "go-template") {
-			t.Errorf("nome do template não foi trocado:\n%s", content)
+	before := readTree(t, dir)
+	work := t.TempDir()
+	t.Chdir(work)
+	if got := runOK(t, "template", "list"); !strings.Contains(got, "meu-modelo  python + lambda + custom; comandos: ola") {
+		t.Errorf("list = %s", got)
+	}
+	runJSON(t, "template", "use", "meu-modelo", "Loja Nova", "--", "item", "nota", "--", "ola")
+	assertSameTree(t, before, readTree(t, dir))
+
+	root := filepath.Join(work, "Loja Nova")
+	for _, rel := range []string{"node_modules", ".env", "out/app.log", "src/meu_modelo"} {
+		if exists(root, rel) {
+			t.Errorf("%s não deveria ter sido copiado", rel)
 		}
 	}
-
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("go is not installed")
-	}
-	command := exec.Command(goBin, "build", "./...")
-	command.Dir = destination
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("projeto gerado não compila: %v\n%s", err, output)
-	}
-}
-
-// O project.crud de um projeto gerado pelo crudding já lista a estrutura,
-// igual ao do "crudding init".
-func TestGeneratedManifestListsStructure(t *testing.T) {
-	root, m := generateProject(t, project.Config{ProjectName: "Sample", Language: "go", Framework: "gin", Architecture: "layered"})
-	if len(m.Ignore) != 0 || !slices.Contains(m.Files, "go.mod") || !slices.Contains(m.Directories, "cmd") {
-		t.Fatalf("manifesto = %+v", m)
-	}
-	directories, files, err := common.ListStructure(os.DirFS(root), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(m.Directories, directories) || !slices.Equal(m.Files, files) {
-		t.Errorf("estrutura do manifesto difere da gerada:\n%v\n%v\nwant\n%v\n%v", m.Directories, m.Files, directories, files)
-	}
-}
-
-// Um projeto gerado pelo crudding já serve de template, sem "crudding init": o
-// manifesto mantém a stack, então o add endpoint funciona no projeto novo.
-func TestTemplateFromBuiltinProject(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "Sample")
-	if err := generator.Generate(base, project.Config{ProjectName: "Sample", Language: "python", Framework: "fastapi", Architecture: "flat"}, templates); err != nil {
-		t.Fatal(err)
-	}
-
-	destination := filepath.Join(t.TempDir(), "nova-api")
-	if err := generator.GenerateFromTemplate(destination, "nova-api", base); err != nil {
-		t.Fatalf("GenerateFromTemplate() error = %v", err)
-	}
-	root, generated, err := manifest.Find(destination)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if generated.Name != "nova-api" || generated.Template != "Sample" || generated.Framework != "fastapi" {
-		t.Errorf("manifesto = %+v", generated)
-	}
-	result, err := generator.AddEndpoint(root, generated, "invoice")
-	if err != nil {
-		t.Fatalf("AddEndpoint() no projeto gerado do template: %v", err)
-	}
-	if len(result.Created) == 0 {
-		t.Errorf("AddEndpoint() = %+v", result)
-	}
-}
-
-func TestTemplateRejectsInvalidTemplates(t *testing.T) {
-	templateDir := copyExampleTemplate(t)
-	inside := filepath.Join(templateDir, "novo")
-	if err := generator.GenerateFromTemplate(inside, "novo", templateDir); err == nil || !strings.Contains(err.Error(), "dentro da pasta do template") {
-		t.Errorf("destino dentro do template: err = %v", err)
-	}
-	assertFilesAbsent(t, templateDir, "novo")
-
-	withoutFiles := newTemplateDir(t, "vazio", map[string]string{manifest.FileName: `{"version": 1, "name": "vazio", "architecture": "custom"}`})
-	withoutManifest := newTemplateDir(t, "sem-manifesto", map[string]string{"a.go": "package a\n"})
-	for dir, want := range map[string]string{withoutFiles: "crudding init", withoutManifest: manifest.FileName} {
-		destination := filepath.Join(t.TempDir(), "app")
-		if err := generator.GenerateFromTemplate(destination, "app", dir); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("GenerateFromTemplate(%s) err = %v, want contendo %q", filepath.Base(dir), err, want)
-		}
-		if _, err := os.Stat(destination); !os.IsNotExist(err) {
-			t.Errorf("pasta do projeto criada apesar do erro: %v", err)
+	for rel, want := range map[string]string{
+		"scripts/run.sh": "echo loja-nova", "src/loja_nova/main.py": "import loja_nova", "src/nota/view.tsx": "export const Nota",
+		"ola.txt": "oi Loja Nova", "src/logo.png": "\x00meu-modelo", "src/loja_nova/sub/vazio/.gitkeep": "", "README.md": "loja_nova: rode",
+	} {
+		if got := readFile(t, root, rel); !strings.Contains(got, want) {
+			t.Errorf("%s = %q, esperado %q", rel, got, want)
 		}
 	}
-}
+	if info, err := os.Stat(filepath.Join(root, "scripts/run.sh")); err != nil || info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("run.sh perdeu o bit de execução (%v)", err)
+	}
+	if m, err := manifest.Read(root); err != nil || m.Name != "Loja Nova" || m.Framework != "lambda" || !slices.Equal(m.Ignore, []string{"*.log"}) {
+		t.Errorf("project.crud = %+v, %v", m, err)
+	}
 
-// Sem o campo template_endpoint preenchido não há como criar endpoints; add db não
-// depende do campo e recusa a arquitetura custom.
-func TestCustomArchitectureCommandsUnsupported(t *testing.T) {
-	root := newTemplateDir(t, "app", map[string]string{"main.go": "package main\n"})
-	m, err := custom.Init(root)
-	if err != nil {
+	// Salvar o projeto, exportar, importar e usar de novo.
+	runOK(t, "add", "template", "Loja Nova", "base")
+	runFail(t, "já existe", "add", "template", "Loja Nova", "base")
+	runOK(t, "template", "export", "base")
+	runFail(t, "já existe", "template", "export", "base")
+	saved := readTree(t, filepath.Join(dir, "base"))
+	if err := os.RemoveAll(filepath.Join(dir, "base")); err != nil {
 		t.Fatal(err)
 	}
-	if err := generator.CheckEndpointSupport(m); err == nil || !strings.Contains(err.Error(), `campo "template_endpoint"`) {
-		t.Errorf("CheckEndpointSupport() err = %v", err)
+	runOK(t, "template", "import", "base.zip")
+	assertSameTree(t, saved, readTree(t, filepath.Join(dir, "base")))
+	runOK(t, "template", "base", "n:outra")
+	copied := filepath.Join(work, "outra")
+	mustRemove(t, copied, "item nota")
+	mustRemove(t, copied, "ola")
+	mustAdd(t, copied, "item compra")
+
+	// Um comando que falha não deixa projeto pela metade.
+	runFail(t, "nada", "template", "use", "base", "quebrada", "--", "item", "x", "--", "nada")
+	if exists(work, "quebrada") {
+		t.Error("o projeto que falhou ficou no disco")
 	}
-	if _, err := generator.AddEndpoint(root, m, "invoice"); err == nil || !strings.Contains(err.Error(), `campo "template_endpoint"`) {
-		t.Errorf("AddEndpoint() err = %v", err)
+	runFail(t, "já existe", "template", "use", "base", "outra")
+}
+
+// Um projeto do "crudding new" vira template com o que foi executado nele.
+func TestTemplateFromGeneratedProject(t *testing.T) {
+	templatesDir(t)
+	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "layered"}, "crud category name:str")
+	if _, _, err := template.Save(root, "api"); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := generator.RemoveEndpoint(root, m, "invoice"); err == nil || !strings.Contains(err.Error(), `campo "template_endpoint"`) {
-		t.Errorf("RemoveEndpoint() err = %v", err)
+	target := filepath.Join(t.TempDir(), "loja")
+	if _, err := template.Use("api", target, "loja", nil); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := generator.AddDatabase(root, m, "postgres", templates); err == nil || !strings.Contains(err.Error(), "não é suportado para a linguagem") {
-		t.Errorf("AddDatabase() err = %v", err)
+	if got := readFile(t, target, "go.mod"); !strings.Contains(got, "loja") || strings.Contains(got, "demo") {
+		t.Errorf("go.mod = %s", got)
+	}
+	mustAdd(t, target, "crud product name:str category:ref")
+	mustRemove(t, target, "crud product")
+	mustRemove(t, target, "crud category")
+}
+
+func TestTemplatePullAndUpdate(t *testing.T) {
+	dir := templatesDir(t)
+	repo, commit := gitRepo(t, map[string]string{"api/README.md": "# api\n"}) // sem project.crud
+	origin := remote.Remote{URL: "file://" + repo, Path: "api"}
+	if info, _, err := template.Pull(origin, "base"); err != nil || info.Name != "base" || info.Remote.URL != origin.URL {
+		t.Fatalf("Pull = %+v, %v", info, err)
+	}
+	if got := readFile(t, dir, "base/README.md"); got != "# base\n" {
+		t.Errorf("README.md = %q", got)
+	}
+	if _, _, updated, err := template.Update("base"); err != nil || updated {
+		t.Errorf("Update sem mudanças = %v, %v", updated, err)
+	}
+	writeFile(t, repo, "api/novo.txt", "x")
+	commit()
+	if _, _, updated, err := template.Update("base"); err != nil || !updated || !exists(dir, "base/novo.txt") {
+		t.Errorf("Update = %v, %v", updated, err)
+	}
+	if list, err := template.List(); err != nil || len(list) != 1 || list[0].Remote == nil {
+		t.Errorf("List = %+v, %v", list, err)
+	}
+	before := readTree(t, dir)
+	if err := os.Symlink("/etc/passwd", filepath.Join(repo, "api/link")); err != nil {
+		t.Skipf("symlink indisponível: %v", err)
+	}
+	commit()
+	if _, _, _, err := template.Update("base"); err == nil || !strings.Contains(err.Error(), "link") {
+		t.Errorf("Update com symlink = %v", err)
+	}
+	assertSameTree(t, before, readTree(t, dir))
+}
+
+func TestTemplateRejections(t *testing.T) {
+	dir := templatesDir(t)
+	source := t.TempDir()
+	writeFile(t, source, "a.txt", "a")
+	for _, name := range []string{"../x", ".oculto", "a/b"} {
+		if _, _, err := template.Save(source, name); err == nil {
+			t.Errorf("Save aceitou o nome %q", name)
+		}
+		if _, err := template.Use(name, filepath.Join(t.TempDir(), "x"), "x", nil); err == nil {
+			t.Errorf("Use aceitou o nome %q", name)
+		}
+	}
+	if _, _, err := template.Save(filepath.Dir(dir), "x"); err == nil || !strings.Contains(err.Error(), "dentro de") {
+		t.Errorf("Save de uma pasta que contém os templates = %v", err)
+	}
+	for _, entry := range []string{"../fora.txt", "/fora.txt", "x/../../fora.txt"} {
+		target := filepath.Join(t.TempDir(), "mau.zip")
+		file, err := os.Create(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive := zip.NewWriter(file)
+		if _, err := archive.Create(entry); err != nil {
+			t.Fatal(err)
+		}
+		if archive.Close() != nil || file.Close() != nil {
+			t.Fatal("gravar o zip")
+		}
+		if _, _, err := template.Import(target); err == nil || !strings.Contains(err.Error(), "inválido") {
+			t.Errorf("Import de %s = %v", entry, err)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("sobrou %v", entries)
+	}
+}
+
+// Os caminhos "from" e os nomes de comandos em .crudding/commands/ não mudam
+// quando coincidem com o nome do template, mas os destinos do projeto mudam.
+func TestTemplatePreservesRecipeFromPaths(t *testing.T) {
+	templatesDir(t)
+	source := filepath.Join(t.TempDir(), "clinic")
+	writeFile(t, source, manifest.FileName, `{"version": 3, "name": "clinic", "language": "python", "framework": "raw", "architecture": "flat", "layout": {}, "commands": []}`)
+	writeFile(t, source, ".crudding/commands/clinic-base.crud", `{"summary": "base clinic", "files": [{"from": "clinic_init.py.tmpl", "to": "src/clinic/init.py"}]}`)
+	writeFile(t, source, ".crudding/commands/clinic-base/clinic_init.py.tmpl", "APP = 'clinic'\n")
+	writeFile(t, source, ".crudding/commands/job.crud", `{
+  "summary": "clinic job",
+  "args": [{"name": "name", "type": "name"}],
+  "use": [{"command": "clinic-base"}],
+  "requires": ["clinic-base"],
+  "files": [{"from": "clinic_job.py.tmpl", "to": "src/clinic/{{.name}}_job.py"}]
+}`)
+	writeFile(t, source, ".crudding/commands/job/clinic_job.py.tmpl", "from clinic import init\nJOB = '{{.name}}'\n")
+
+	if _, _, err := template.Save(source, "clinic"); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "medflow")
+	if _, err := template.Use("clinic", target, "medflow", []command.Step{{Command: "job", Args: []string{"sync"}}}); err != nil {
+		t.Fatalf("Use falhou: %v", err)
+	}
+	if got := readFile(t, target, "src/medflow/sync_job.py"); !strings.Contains(got, "from medflow import init") {
+		t.Errorf("sync_job.py = %q", got)
+	}
+	if !exists(target, "src/medflow/init.py") {
+		t.Error("faltou src/medflow/init.py")
 	}
 }

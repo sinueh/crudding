@@ -1,0 +1,171 @@
+{{$handler := printf "%sHandler" .name.Pascal -}}
+{{- $models := pkg "handler" "model" -}}
+{{- $types := pkg "handler" "types" -}}
+{{- $svcKey := "service" -}}
+{{- if .Layout.Has "service_port"}}{{$svcKey = "service_port"}}{{end -}}
+package {{.Layout.handler.Package}}
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+{{range imports "handler" "model" "types" $svcKey}}
+	"{{.}}"
+{{- end}}
+{{- if .fields.Owner}}
+	authmiddlewares "{{.Project.GoModule}}/{{.Layout.auth}}/middlewares"
+{{- end}}
+)
+
+type {{$handler}} struct {
+	svc {{template "service-type" .}}
+}
+
+func New{{$handler}}(svc {{template "service-type" .}}) *{{$handler}} {
+	return &{{$handler}}{svc: svc}
+}
+
+func (h *{{$handler}}) write(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// fail responde 404, 409 ou 500 conforme o erro do service.
+func (h *{{$handler}}) fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, {{$models}}Err{{.name.Pascal}}NotFound):
+		h.write(w, http.StatusNotFound, map[string]string{"error": "{{.name}} não encontrado"})
+	case errors.Is(err, {{$models}}Err{{.name.Pascal}}Conflict):
+		// Sem o texto do banco, que traz nomes de tabelas e constraints.
+		h.write(w, http.StatusConflict, map[string]string{"error": {{$models}}Err{{.name.Pascal}}Conflict.Error()})
+	default:
+		h.write(w, http.StatusInternalServerError, map[string]string{"error": "erro interno"})
+	}
+}
+
+func (h *{{$handler}}) id(w http.ResponseWriter, r *http.Request) (uint, bool) {
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	if err != nil {
+		h.write(w, http.StatusBadRequest, map[string]string{"error": "id inválido"})
+		return 0, false
+	}
+	return uint(id), true
+}
+
+{{if .fields.Owner -}}
+// owner é o usuário autenticado (RequireAuth): os registros são só dele.
+func (h *{{$handler}}) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
+	owner, _ := r.Context().Value(authmiddlewares.UserIDKey).(string)
+	if owner == "" {
+		h.write(w, http.StatusUnauthorized, map[string]string{"error": "não autenticado"})
+		return "", false
+	}
+	return owner, true
+}
+
+{{end -}}
+func (h *{{$handler}}) Create(w http.ResponseWriter, r *http.Request) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end}}
+	var req {{$types}}Create{{.name.Pascal}}Request
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.write(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := req.Validate(); err != nil {
+		h.write(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	res, err := h.svc.Create({{template "owner-arg" .}}req)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	h.write(w, http.StatusCreated, res)
+}
+
+func (h *{{$handler}}) List(w http.ResponseWriter, r *http.Request) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end}}
+	res, err := h.svc.List({{template "owner-only-arg" .}})
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	h.write(w, http.StatusOK, res)
+}
+
+func (h *{{$handler}}) GetByID(w http.ResponseWriter, r *http.Request) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end}}
+	id, ok := h.id(w, r)
+	if !ok {
+		return
+	}
+	res, err := h.svc.GetByID({{template "owner-arg" .}}id)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	h.write(w, http.StatusOK, res)
+}
+
+func (h *{{$handler}}) Update(w http.ResponseWriter, r *http.Request) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end}}
+	id, ok := h.id(w, r)
+	if !ok {
+		return
+	}
+	var req {{$types}}Update{{.name.Pascal}}Request
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.write(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := req.Validate(); err != nil {
+		h.write(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	res, err := h.svc.Update({{template "owner-arg" .}}id, req)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	h.write(w, http.StatusOK, res)
+}
+
+func (h *{{$handler}}) Delete(w http.ResponseWriter, r *http.Request) {
+{{- if .fields.Owner}}
+	owner, ok := h.owner(w, r)
+	if !ok {
+		return
+	}
+{{- end}}
+	id, ok := h.id(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.Delete({{template "owner-arg" .}}id); err != nil {
+		h.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

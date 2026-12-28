@@ -1,0 +1,449 @@
+package command
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/patch"
+	"github.com/sinueh/crudding/internal/project"
+)
+
+// Example é algo que já existe no projeto e serve de molde para um comando novo:
+// o comando cria cópias dele com outro nome.
+type Example struct {
+	Command string   // nome do comando a criar
+	Name    string   // nome do exemplo, em snake_case
+	Files   []string // arquivos do exemplo; precisam ter o nome dele no caminho
+	// Register são os arquivos compartilhados (rotas, imports) com linhas que citam
+	// o exemplo. O comando repete essas linhas com o nome novo.
+	Register []string
+}
+
+// CreateFromExample grava em .crudding/commands a receita de example, põe os
+// markers nos arquivos de Register e registra o exemplo como uma execução do
+// comando, para "crudding remove" também tirá-lo.
+func CreateFromExample(root string, example Example) (Result, error) {
+	m, err := Load(root)
+	if err != nil {
+		return Result{}, err
+	}
+	s := &session{root: root, m: m}
+	return s.commit(func() error { return s.createFromExample(example, nil) })
+}
+
+// createFromExample faz o trabalho de CreateFromExample. others são cópias do
+// exemplo que já estão no projeto e também viram execuções.
+func (s *session) createFromExample(example Example, others []string) error {
+	if !namePattern.MatchString(example.Command) {
+		return fmt.Errorf("nome de comando inválido %q: use letras minúsculas, números e hífens", example.Command)
+	}
+	if !snakePattern.MatchString(example.Name) {
+		return fmt.Errorf("nome do exemplo inválido %q: use snake_case (ex.: item_exemplo)", example.Name)
+	}
+	if len(example.Files) == 0 {
+		return errors.New("informe os arquivos do exemplo")
+	}
+	for _, rel := range slices.Concat(example.Files, example.Register) {
+		if err := checkPath(rel); err != nil {
+			return err
+		}
+	}
+	dir := path.Join(manifest.CommandsDir, example.Command)
+	if s.exists(dir+Ext) || s.exists(dir) {
+		return fmt.Errorf("o comando %s já existe em %s", example.Command, manifest.CommandsDir)
+	}
+
+	name := newNameValue(example.Name)
+	names := []string{example.Name}
+	for _, other := range others {
+		appendNew(&names, other)
+	}
+	recipe := exampleRecipe{
+		Summary: "cria uma cópia de " + example.Name + " com outro nome",
+		Args:    []Arg{{Name: "name", Type: TypeName, Help: "nome em snake_case"}},
+	}
+	runs := make([]manifest.Run, len(names))
+	for index := range names {
+		runs[index] = manifest.Run{Command: example.Command, Name: names[index]}
+	}
+
+	var p patch.Patch
+	molds := fmt.Sprintf(".crudding/%s/", example.Name)
+	used := map[string]bool{}
+	mod := goModule(s.root)
+	modTemplate := toTemplate(mod, name)
+	withGoMod := func(rel, text string) string {
+		if modTemplate != "" && strings.HasSuffix(rel, ".go") {
+			return strings.ReplaceAll(text, "\""+modTemplate+"/", "\"{{.Project.GoModule}}/")
+		}
+		return text
+	}
+	var goDirs []string
+	for _, source := range example.Files {
+		content, err := s.readRegular(source)
+		if err != nil {
+			return err
+		}
+		// Os moldes guardados em .crudding/<exemplo>/ espelham a árvore do projeto.
+		target := strings.TrimPrefix(strings.TrimPrefix(source, molds), ".crudding/")
+		if !mentions(target, name) {
+			if target == source {
+				return fmt.Errorf("%s não tem o nome do exemplo (%s) no caminho, então a cópia cairia em cima dele", source, example.Name)
+			}
+			target = path.Join(path.Dir(target), example.Name, path.Base(target))
+		}
+		if strings.HasSuffix(target, ".go") {
+			if pkgDir := path.Dir(target); pkgDir != "." && !mentions(pkgDir, name) {
+				appendNew(&goDirs, pkgDir)
+			}
+		}
+		file := exampleFile{From: path.Base(target), To: toTemplate(target, name)}
+		if used[file.From] {
+			file.From = target
+		}
+		used[file.From] = true
+		if isBinary(content) {
+			file.Raw = true
+		} else {
+			content = []byte(withGoMod(target, toTemplate(string(content), name)))
+			file.From += ".tmpl"
+		}
+		recipe.Files = append(recipe.Files, file)
+		p.Files = append(p.Files, patch.File{Path: path.Join(dir, file.From), Content: content})
+		if source != target {
+			p.Deletes = append(p.Deletes, source) // agora o molde é o da receita
+		}
+		for index := range runs {
+			if copied := renameExample(target, name, newNameValue(names[index])); s.exists(copied) {
+				appendNew(&runs[index].Files, copied)
+			}
+		}
+	}
+
+	for _, target := range example.Register {
+		content, err := s.readRegular(target)
+		if err != nil {
+			return err
+		}
+		backup := molds + target
+		reference, _ := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(backup)))
+		if reference != nil && !slices.Contains(p.Deletes, backup) {
+			p.Deletes = append(p.Deletes, backup)
+		}
+		blocks := registerBlocks(string(content), string(reference), name, names)
+		if len(blocks) > 0 && strings.HasSuffix(target, ".go") && len(goDirs) > 0 {
+			blocks = withGoImports(blocks, string(content), string(reference), target, mod, goDirs, name)
+		}
+		open, end, ok := commentFor(target)
+		if len(blocks) == 0 || !ok {
+			reason := "não tem linhas que citem " + example.Name
+			if !ok {
+				reason = "não aceita comentários, onde ficaria o marker"
+			}
+			appendNew(&s.result.Warnings, fmt.Sprintf("%s %s: o comando %s não vai mexer nele", target, reason, example.Command))
+			continue
+		}
+		lines := strings.Split(string(content), "\n")
+		for index, block := range slices.Backward(blocks) {
+			marker := open + "crudding:" + example.Command
+			if len(blocks) > 1 {
+				marker += fmt.Sprintf("-%d", index+1)
+			}
+			marker += end
+			lines = slices.Insert(lines, block.at, block.indent+marker)
+			insert := exampleInsert{Into: target, Marker: marker, Unique: block.unique}
+			for _, line := range block.lines {
+				insert.Lines = append(insert.Lines, withGoMod(target, toTemplate(line, name)))
+			}
+			recipe.Inserts = slices.Insert(recipe.Inserts, 0, insert)
+			for index := range runs {
+				var renamed []string
+				for _, line := range block.lines {
+					renamed = append(renamed, renameExample(line, name, newNameValue(names[index])))
+				}
+				// Linhas que a cópia tem diferentes são registradas assim mesmo: o
+				// remove não as acha e avisa.
+				inserts := manifest.NewInserts(target, renamed, block.unique)
+				if _, at := patch.FindMarked(content, inserts[0].Count, inserts[0].Mark); at >= 0 || len(runs[index].Files) > 0 {
+					runs[index].Inserts = append(runs[index].Inserts, inserts...)
+				}
+			}
+		}
+		marked := strings.Join(lines, "\n")
+		p.Rewrites = append(p.Rewrites, patch.Rewrite{Path: target, Edit: func([]byte) ([]byte, error) { return []byte(marked), nil }})
+	}
+
+	var content bytes.Buffer
+	encoder := json.NewEncoder(&content)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(recipe); err != nil {
+		return err
+	}
+	if _, err := parseRecipe(example.Command, content.Bytes()); err != nil {
+		return fmt.Errorf("receita gerada: %w", err)
+	}
+	p.Files = slices.Insert(p.Files, 0, patch.File{Path: dir + Ext, Content: content.Bytes()})
+	applied, err := patch.Apply(s.root, p, &s.journal)
+	if err != nil {
+		return err
+	}
+	s.result.add(applied)
+	for _, run := range runs {
+		if len(run.Files)+len(run.Inserts) > 0 {
+			run.Line = manifest.LineOf(run)
+			s.m.Commands = append(s.m.Commands, run)
+		}
+	}
+	return nil
+}
+
+// exampleRecipe é a parte da receita usada aqui, sem os campos vazios.
+type exampleRecipe struct {
+	Summary string          `json:"summary"`
+	Args    []Arg           `json:"args"`
+	Files   []exampleFile   `json:"files"`
+	Inserts []exampleInsert `json:"inserts,omitempty"`
+}
+
+type exampleFile struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Raw  bool   `json:"raw,omitempty"`
+}
+
+type exampleInsert struct {
+	Into   string   `json:"into"`
+	Marker string   `json:"marker"`
+	Unique bool     `json:"unique,omitempty"`
+	Lines  []string `json:"lines"`
+}
+
+func (s *session) readRegular(rel string) ([]byte, error) {
+	target := filepath.Join(s.root, filepath.FromSlash(rel))
+	info, err := os.Lstat(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s não existe", rel)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s não é um arquivo comum", rel)
+	}
+	return os.ReadFile(target)
+}
+
+// nameForms são as formas em que um nome aparece no código, na ordem de
+// preferência: num nome de uma palavra só, as três primeiras podem coincidir.
+func nameForms(name NameValue) []string {
+	return []string{name.Snake, name.Kebab, name.Pascal, name.Camel}
+}
+
+func mentions(text string, name NameValue) bool {
+	return slices.ContainsFunc(nameForms(name), func(form string) bool { return strings.Contains(text, form) })
+}
+
+// formPairs liga cada forma de name a um texto novo. Num nome de uma palavra só,
+// snake_case e camelCase coincidem (user); seguido de maiúscula (userRepo), é
+// camelCase.
+func formPairs(name NameValue, to [4]string) [][2]string {
+	var pairs [][2]string
+	for index, form := range nameForms(name) {
+		pairs = append(pairs, [2]string{form, to[index]})
+	}
+	if name.Camel == name.Snake {
+		for letter := 'A'; letter <= 'Z'; letter++ {
+			pairs = append(pairs, [2]string{name.Camel + string(letter), to[3] + string(letter)})
+		}
+	}
+	return pairs
+}
+
+func renameExample(text string, from, to NameValue) string {
+	return project.NewReplacer(formPairs(from, [4]string(nameForms(to)))).Replace(text)
+}
+
+// toTemplate troca as formas de name pelas ações do text/template que as
+// produzem. As chaves que já estão no texto são protegidas, inclusive a que
+// encosta num nome ("${item}" viraria "${{{.name}}}", que não é um template).
+func toTemplate(text string, name NameValue) string {
+	pairs := formPairs(name, [4]string{"{{.name}}", "{{.name.Kebab}}", "{{.name.Pascal}}", "{{.name.Camel}}"})
+	for _, pair := range slices.Clone(pairs) {
+		pairs = append(pairs, [2]string{"{" + pair[0], `{{"{"}}` + pair[1]})
+	}
+	return project.NewReplacer(append(pairs, [2]string{"{{", `{{"{{"}}`})).Replace(text)
+}
+
+// registerBlock são linhas seguidas de um arquivo que citam o exemplo, sem a
+// indentação comum, e onde pôr o marker para as próximas cópias.
+type registerBlock struct {
+	lines  []string
+	indent string
+	at     int
+	unique bool
+}
+
+// withGoImports acrescenta a blocks os imports Go das pastas goDirs em content
+// (ou em reference, se o exemplo já tinha saído), como inserts unique (avulsas):
+// assim o import continua enquanto houver uma cópia na pasta e sai quando a
+// última é removida.
+func withGoImports(blocks []registerBlock, content, reference, registerTarget, mod string, goDirs []string, name NameValue) []registerBlock {
+	lines := strings.Split(content, "\n")
+	old := strings.Split(reference, "\n")
+	registerDir := path.Dir(registerTarget)
+	matches := func(trimmed, pkgDir string) bool {
+		if strings.HasPrefix(trimmed, "//") {
+			return false
+		}
+		if mod != "" {
+			return strings.Contains(trimmed, "\""+mod+"/"+pkgDir+"\"")
+		}
+		return strings.Contains(trimmed, "/"+pkgDir+"\"") || strings.Contains(trimmed, "\""+pkgDir+"\"")
+	}
+	for _, pkgDir := range goDirs {
+		if pkgDir == registerDir {
+			continue
+		}
+		found := false
+		for index, line := range lines {
+			if mentions(line, name) {
+				continue
+			}
+			if matches(strings.TrimSpace(line), pkgDir) {
+				indent, dedented := dedent([]string{line})
+				blocks = append(blocks, registerBlock{lines: dedented, indent: indent, at: index + 1, unique: true})
+				found = true
+				break
+			}
+		}
+		if !found && reference != "" {
+			for refIndex, line := range old {
+				if mentions(line, name) || !matches(strings.TrimSpace(line), pkgDir) {
+					continue
+				}
+				at := 0
+				for _, prev := range old[:refIndex] {
+					if idx := slices.Index(lines[at:], prev); idx >= 0 && !mentions(prev, name) {
+						at += idx + 1
+					}
+				}
+				indent, dedented := dedent([]string{line})
+				blocks = append(blocks, registerBlock{lines: dedented, indent: indent, at: at, unique: true})
+				break
+			}
+		}
+	}
+	slices.SortStableFunc(blocks, func(a, b registerBlock) int { return a.at - b.at })
+	return blocks
+}
+
+// registerBlocks acha os blocos do exemplo name em content. Se ele já foi tirado
+// do projeto, usa as linhas de outra cópia (names) ou, sem nenhuma, as de
+// reference, o arquivo como era com o exemplo.
+func registerBlocks(content, reference string, name NameValue, names []string) []registerBlock {
+	lines := strings.Split(content, "\n")
+	cites := func(line, target string) bool {
+		if !mentions(line, newNameValue(target)) {
+			return false
+		}
+		// order_item também contém item: a linha é do nome mais longo.
+		return !slices.ContainsFunc(names, func(other string) bool {
+			return other != target && mentions(other, newNameValue(target)) && mentions(line, newNameValue(other))
+		})
+	}
+	isCopy := func(line string) bool {
+		return slices.ContainsFunc(names, func(target string) bool { return cites(line, target) })
+	}
+	find := func(lines []string, target string) []registerBlock {
+		var blocks []registerBlock
+		for start := 0; start < len(lines); start++ {
+			end := start
+			for end < len(lines) && cites(lines[end], target) {
+				end++
+			}
+			if end == start {
+				continue
+			}
+			block := registerBlock{at: end}
+			for _, line := range lines[start:end] {
+				block.lines = append(block.lines, renameExample(line, newNameValue(target), name))
+			}
+			block.indent, block.lines = dedent(block.lines)
+			blocks = append(blocks, block)
+			start = end - 1
+		}
+		return blocks
+	}
+
+	for _, target := range names {
+		if blocks := find(lines, target); len(blocks) > 0 {
+			for index := range blocks {
+				for blocks[index].at < len(lines) && isCopy(lines[blocks[index].at]) {
+					blocks[index].at++ // depois das outras cópias, para não separá-las
+				}
+			}
+			return blocks
+		}
+	}
+	old := strings.Split(reference, "\n")
+	blocks := find(old, name.Snake)
+	current, next := 0, 0
+	for index := range blocks {
+		// Entra depois da última linha anterior ao bloco que ainda existe no arquivo.
+		for ; next < blocks[index].at; next++ {
+			if found := slices.Index(lines[current:], old[next]); found >= 0 && !cites(old[next], name.Snake) {
+				current += found + 1
+			}
+		}
+		blocks[index].at = current
+	}
+	return blocks
+}
+
+// dedent tira a indentação comum das linhas.
+func dedent(lines []string) (string, []string) {
+	indent := lines[0][:len(lines[0])-len(strings.TrimLeft(lines[0], " \t"))]
+	for _, line := range lines[1:] {
+		for !strings.HasPrefix(line, indent) {
+			indent = indent[:len(indent)-1]
+		}
+	}
+	trimmed := make([]string, len(lines))
+	for index, line := range lines {
+		trimmed[index] = strings.TrimPrefix(line, indent)
+	}
+	return indent, trimmed
+}
+
+// commentFor diz como escrever um comentário de uma linha no arquivo rel.
+func commentFor(rel string) (open, end string, ok bool) {
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".go", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".java", ".kt", ".cs", ".php", ".rs", ".swift",
+		".c", ".h", ".cpp", ".scss", ".prisma", ".proto", ".gradle", ".dart", ".scala":
+		return "// ", "", true
+	case ".md", ".html", ".xml", ".vue", ".svelte":
+		return "<!-- ", " -->", true
+	case ".css":
+		return "/* ", " */", true
+	case ".sql", ".lua":
+		return "-- ", "", true
+	case ".json", ".lock", ".csv":
+		return "", "", false
+	}
+	return "# ", "", true // Python, YAML, Terraform, shell, .env, requirements.txt...
+}
+
+// isBinary usa a mesma heurística do git: um byte NUL no começo do arquivo.
+func isBinary(content []byte) bool {
+	return bytes.IndexByte(content[:min(len(content), 8000)], 0) >= 0
+}

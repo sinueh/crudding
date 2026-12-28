@@ -1,0 +1,13 @@
+{{$here := printf "%s/login" .Layout.tests -}}
+import { randomUUID } from "node:crypto";
+import "./api.js";
+import { createAccessToken } from "{{importPath $here (printf "%s/security" .Layout.auth)}}";
+import { saveUser } from "{{importPath $here (printf "%s/users" .Layout.auth)}}";
+
+// Cria um usuário com o papel role e devolve o token dele.
+export async function login(role = "user"): Promise<string> {
+  const id = randomUUID();
+  const user = { id, email: `${id}@example.com`, password_hash: "", role, created_at: new Date() };
+  await saveUser(user);
+  return createAccessToken(user);
+}

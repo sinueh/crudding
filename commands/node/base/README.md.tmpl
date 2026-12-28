@@ -1,0 +1,43 @@
+{{$rt := .Project.Runtime -}}
+# {{.Project.Name}}
+
+API em Node ({{if eq .Project.Framework "raw"}}node:http{{else}}{{.Project.Framework}}{{end}}, TypeScript), arquitetura {{.Project.Architecture}}.
+
+{{if eq .Project.Architecture "flat" -}}
+Tudo fica em `src/`, um arquivo por responsabilidade (`product-model.{{$rt}}`, `product-service.{{$rt}}`...).
+{{- else if eq .Project.Architecture "layered" -}}
+Uma pasta por camada em `src/`: `controllers` (HTTP) → `services` (regras) → `repositories` (dados), com as entidades em `models`.
+{{- else if eq .Project.Architecture "modular" -}}
+Uma pasta por funcionalidade em `src/modules/` (ex.: `src/modules/product`), cada uma com model, repository, service e controller. O que é de todas fica em `src/shared`.
+{{- else if eq .Project.Architecture "hexagonal" -}}
+Ports & Adapters em `src/`: `domain` e `application` não conhecem HTTP nem banco; falam com o banco pelas interfaces de `ports`, implementadas em `adapters/persistence`, e são usados por `adapters/http`. O `entrypoints` liga tudo.
+{{- else -}}
+Clean Architecture em `src/`: `frameworks` → `adapters` → `use-cases` (um caso de uso por arquivo) → `entities`. As dependências apontam para dentro.
+{{- end}}
+
+Os controllers não dependem do framework: recebem `{ params, query, headers, body, user }` e devolvem `{ status, body }`. Só o `{{.Layout.server}}` conhece o {{if eq .Project.Framework "raw"}}node:http{{else}}{{.Project.Framework}}{{end}}. As rotas ficam em `{{.Layout.routes}}`.
+
+## Rodar
+
+```sh
+npm install
+npm start          # http://localhost:3000 (PORT muda a porta)
+npm run dev        # reinicia a cada alteração
+npm test
+npm run typecheck
+```
+
+Se houver um `.env`, ele é carregado: comece com `cp .env.example .env`.
+
+## Crescer por peças
+
+Cada comando acrescenta só o código dele e pode ser desfeito com `crudding remove`:
+
+```sh
+crudding add db postgres
+crudding add auth --refresh
+crudding add crud product name:str price:decimal
+crudding commands          # tudo o que dá para adicionar
+```
+
+As linhas `// crudding:...` marcam onde esse código entra; não as apague.

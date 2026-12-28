@@ -1,0 +1,10 @@
+{
+  "summary": "base dos testes: sobe a API numa porta livre e faz requisições",
+  "once": true,
+  "requires": ["{{if installed \"base\"}}base{{end}}"],
+  "files": [
+    { "from": "setup.tmpl", "to": "{{.Layout.tests}}/setup.{{.Project.Runtime}}" },
+    { "from": "api.tmpl", "to": "{{.Layout.tests}}/api.{{.Project.Runtime}}" }
+  ],
+  "outline": ["{{.Layout.tests}}/api.{{.Project.Runtime}}"]
+}

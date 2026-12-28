@@ -1,0 +1,49 @@
+{{$here := printf "%s/routes" .Layout.auth -}}
+import { z } from "zod";
+import { parseBody, type Route } from "{{importPath $here .Layout.http}}";
+import { authenticate } from "./middleware.js";
+import * as service from "./service.js";
+
+const email = z.string().trim().toLowerCase().pipe(z.email().max(255));
+const Register = z.object({ email, password: z.string().min(8).max(128) });
+const Login = z.object({ email: z.string().trim().toLowerCase(), password: z.string().max(128) });
+{{- if .refresh}}
+const Refresh = z.object({ refresh_token: z.string().min(1) });
+{{- end}}
+
+export const authRoutes: Route[] = [
+  {
+    method: "POST",
+    path: "/auth/register",
+    handler: async (request) => {
+      const { email, password } = parseBody(Register, request.body);
+      return { status: 201, body: await service.register(email, password) };
+    },
+  },
+  {
+    method: "POST",
+    path: "/auth/login",
+    handler: async (request) => {
+      const { email, password } = parseBody(Login, request.body);
+      return { status: 200, body: await service.login(email, password) };
+    },
+  },
+{{- if .refresh}}
+  {
+    method: "POST",
+    path: "/auth/refresh",
+    handler: async (request) => {
+      const { refresh_token } = parseBody(Refresh, request.body);
+      return { status: 200, body: await service.refresh(refresh_token) };
+    },
+  },
+{{- end}}
+  {
+    method: "GET",
+    path: "/auth/me",
+    handler: async (request) => {
+      const user = await authenticate(request);
+      return { status: 200, body: await service.me(user.id) };
+    },
+  },
+];

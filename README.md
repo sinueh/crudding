@@ -1,227 +1,201 @@
 # crudding
 
-Interactive CLI written in Go 1.27 that generates projects from templates embedded in the executable.
+CLI written in Go 1.27 that builds APIs out of small commands. Each command adds one specific piece of code to the project (a model, a repository, a database, login) and can be undone; bigger commands are just combinations of smaller ones. Like Lego.
 
 ![App Screenshot](docs/assets/panel.svg)
 
-## Install the `crudding` Command
+## Install
 
 ```sh
 go install github.com/sinueh/crudding/cmd/crudding@latest
 ```
 
-Or build and install locally from source:
+Or, from source, `make install`.
+
+## Quick start
 
 ```sh
-make install
+crudding new n:shop l:go f:gin a:layered -- db postgres -- auth -- crud product name:str price:decimal
+cd shop
+crudding add crud review text:text product:ref author:owner
+crudding remove crud review
 ```
 
-## Run
+Run `crudding` with no arguments for an interactive menu.
 
-After the instalation you can use the command "crudding" to create a new project 
+## The pieces
+
+| Command | Adds |
+| :--- | :--- |
+| `base` | the skeleton: HTTP server, config and the markers where other commands plug in. `crudding new` runs it |
+| `db <postgres\|mysql\|mongo>` | connection, migration runner and (through `compose`) the database container |
+| `compose <engine>` | only the `docker-compose.yml` service and its `.env.example` variables |
+| `auth [--refresh]` | sign up, JWT login and route protection; `auth-migration` creates its tables |
+| `model <name> <field:type>...` | entity plus request and response bodies, with validation |
+| `migration <name>` | SQL migration for the model's table |
+| `repository <name>` | data access: SQL with postgres/mysql, in memory otherwise |
+| `service <name>` | business rules, on top of the repository |
+| `handler <name> [--protected] [roles:a,b] [read:public]` | HTTP routes, registered in the server. `read:public` keeps GET open and protects only writes |
+| `test <name>` | tests for those routes. In Go and Node it also brings the helpers your own tests can use: `test-base`, `test-auth` and `test-db` |
+| `crud <name> <field:type>...` | all of the model pieces above, in order |
+
+Use `crud` for a full CRUD, or only the pieces you want:
 
 ```sh
-crudding
+crudding add model invoice total:decimal     # just the model
+crudding add repository invoice              # later: data access for it
 ```
 
-Use the arrow keys to navigate, Space to select, and Enter to continue. Choose Python, Go, or Node, then select a framework and architecture. Python architectures are `flat`, `layered`, `modular`, `hexagonal`, and `clean_arch`. Go architectures are `flat`, `layered`, `modular`, `hexagonal`, and `clean arch`. Node frameworks are `raw`, `express`, `fastify`, and `nest`; its architectures are `flat`, `layered`, `modular`, `hexagonal`, and `clean_arch`. Also choose JavaScript (`js`) or TypeScript (`ts`). Before generating the project, crudding prompts for a name and creates a directory with that name in the current working directory. Existing directories are never overwritten. Press `q` or Esc to exit.
+`repository`, `service`, `handler` and `test` read the fields from the model, so you only type them once. A piece that needs another one says which command to run first.
 
-Template files are compiled into the executable, so no templates are downloaded during project generation. To install dependencies, follow the README generated for the project: Python uses `python -m pip install -r requirements.txt`, Go uses `go mod tidy`, and Node uses `npm install`.
+Run `crudding commands` to list what the current project can use and `crudding add <command> --help` for the arguments.
 
-Every generated project contains a `project.crud` file at its root recording how it was generated and listing its structure, in the same format written by `crudding init` (see [Custom Templates](#custom-templates)):
+### Stacks
+
+| Language | Frameworks | Commands |
+| :--- | :--- | :--- |
+| Go | `raw` (net/http), `gin`, `fiber`, `chi` | all |
+| Python | `raw` (http.server), `fastapi`, `django`, `flask` | all; `db` accepts `orm:sqlalchemy` |
+| Node (TypeScript) | `raw` (node:http), `express`, `fastify`, `nest` | all |
+
+Architectures, in every language: `flat`, `layered`, `modular`, `hexagonal`, `clean_arch`. `crudding stacks` prints this list.
+
+### Fields
+
+`name:type`, with a trailing `?` for optional and, if you need them, `:min=0` and `:unique` (`stock:int:min=0`, `sku:str:unique`). Types: `str`, `text`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `uuid`, `ref` (`category:ref` is the column `category_id`, a foreign key to `category`) and `owner` (`author:owner` stores the logged-in user in `author_id`, and each one only sees their own records). Details in [fields.md](.agents/skills/crudding/references/fields.md).
+
+## Batches, undo and `project.crud`
+
+```sh
+crudding add crud category name:str -- crud product name:str category:ref
+```
+
+Commands separated by `--` run in order, all or nothing: if one fails, the project is left untouched. Existing files are never overwritten.
+
+`project.crud`, at the project root, lists the commands you ran, exactly as you typed them. `.crudding/lock.json` lists, for each command, the files it created and where it inserted code, without a copy of the code: commit it with the project. `crudding remove` uses it to delete what a command added, so it works even if the recipe changed or is gone. It refuses to remove something another command still needs, leaves lines you have edited (with a warning) and keeps migrations, since they may already have been applied. If the lock is lost, it is rebuilt from the recipes.
+
+`project.crud` also has `layout`: where each kind of file goes. Edit it to match your own folders:
+
+```json
+"layout": { "model": "internal/models/{{.name}}.go", "handler": "internal/handlers/{{.name}}.go" }
+```
+
+To use crudding in a project it did not create, run `crudding init l:go f:gin a:layered`, adjust `layout` and put the markers (`// crudding:imports`, `// crudding:routes`...) in your files.
+
+## Your own commands
+
+A command is a recipe, `<command>.crud`, plus a folder with its templates. The built-in ones are written exactly like this (see [`commands/`](commands)), so anything they do yours can do too:
 
 ```json
 {
-  "version": 1,
-  "name": "my-api",
-  "language": "python",
-  "framework": "fastapi",
-  "architecture": "modular",
-  "endpoints": [],
-  "template_endpoint": { "name": "", "files": [], "register": [] },
-  "ignore": [],
-  "directories": ["src", "src/app"],
-  "files": [".gitignore", "README.md", "requirements.txt", "src/app/main.py"]
-}
-```
-
-## Summary and `--json`
-
-`crudding new`, `template use`, `add endpoint`, `remove endpoint` and `add db` end with a short summary of what changed, with paths grouped by directory:
-
-```text
-Endpoint product criado.
-criado:   src/app/product/{__init__,controller,models,service}.py
-alterado: project.crud, src/app/main.py
-editar:   src/app/product/service.py (regras de negócio)
-          src/app/product/models.py (campos)
-rota:     /product
-próximo:  uvicorn src.app.main:app --reload
-```
-
-`editar` lists the files you are expected to fill in, `rota` the HTTP routes and `próximo` the next commands. Add `--json` (or `json:true`) to any of these commands to get a single JSON object on stdout instead, with `command`, `project`, `created`, `modified`, `removed`, `edit`, `routes`, `next` and `warnings` (paths relative to the project root; `warnings` holds the same notices printed as `aviso` in text mode). `crudding info --json` prints the project's name, stack, databases, endpoints, routes and `template_endpoint`. In JSON mode nothing else is written to stdout, errors go to stderr and commands that would prompt fail instead, so pass the names as arguments.
-
-## Add an Endpoint
-
-```sh
-cd my-api
-crudding add endpoint
-```
-
-crudding looks for `project.crud` in the current directory or any parent, asks for the endpoint name (snake_case, e.g. `invoice`, `order_item`) and creates it from the `template_endpoint` field of `project.crud`. It copies the files of the project's model endpoint, replacing its name, and registers the copy next to the model's registration lines (see [Custom Endpoints](#custom-endpoints)). There is no per-architecture code for this: projects generated by crudding come with the field already pointing to the model endpoint they include (`user` in Go, `resource` in Python), so a new endpoint is a working copy of it. Existing files are never overwritten, and if anything fails no change is kept.
-
-Works for every Python and Go architecture and framework. Node projects come with the `template_endpoint` field empty, so the command asks you to fill it in.
-
-### Typed Fields (Python and Go)
-
-Pass fields after the name to get a working CRUD instead of the model's stubs:
-
-```sh
-crudding add endpoint product name:str price:decimal image_url:str?
-crudding add endpoint cart_item cart:ref product:ref quantity:int
-```
-
-- Syntax `name:type`; a trailing `?` makes the field optional (nullable column). Types: `str` (255), `text`, `int`, `float`, `decimal` (12,2), `bool`, `date`, `datetime`, `uuid`, `ref`. `cart:ref` is a foreign key to the `cart` table, stored as `cart_id`; the referenced endpoint must already exist in `project.crud`.
-- Names are snake_case; `id`, duplicates and reserved words are rejected. Every table gets an auto-increment `id`.
-- Generated in the same files the copy would create: model/entity, request/response schemas (Python: Pydantic `<X>In`, `<X>Patch`, `<X>Out`; Go: `Create<X>Request`/`Update<X>Request` with `Validate()`), data access, and handlers for `GET` list/one, `POST` (201), `PATCH`, `DELETE` (204), with 404 for missing ids, 422/400 for invalid bodies and 409 when the database refuses a foreign key.
-- With `postgres` or `mysql` in `project.crud`, data access uses the project's connection helpers (`get_connection()`/SQLAlchemy engine in Python, `database/sql` in Go) and `migrations/NNNNNN_create_<name>.up.sql`/`.down.sql` is created (`NOT NULL`, foreign keys, `utf8mb4` on MySQL). Without a database, or with `mongo`, records are kept in memory (Go also falls back to memory when the database is down, as before).
-- A test is added: `internal/routes/<name>_test.go` (Go, in-memory) or `tests/test_<name>.py` (Python, every framework; it skips when the database is unreachable). Protected endpoints are tested with a token (401 without one) and `--owner` endpoints also check that another user gets 404. Run `go mod tidy` / `pip install -r requirements.txt` first.
-- Fields only shape the code generated at creation time; they are not stored in `project.crud`, so edit models and schemas by hand afterwards as needed. Fields need the model endpoint generated by crudding (not a custom `template_endpoint`); without fields, the command behaves as before.
-
-## Remove an Endpoint
-
-```sh
-cd my-api
-crudding remove endpoint <name>
-```
-
-Undoes `crudding add endpoint`: removes the endpoint's files, its registration lines and the generated test (if any), and updates `project.crud`. The `template` endpoint in the project structure can be removed too; its mold in `.crudding/template/` is kept. Endpoints referenced by another one's `ref` are removed as well (the foreign key in the database still protects the data). Migrations are kept, because crudding cannot tell whether they were applied (delete them or add a `DROP TABLE` migration).
-
-## Add Database
-
-```sh
-cd my-api
-crudding add db <postgres|mysql|mongo>
-```
-
-Adds database connection setup to your project:
-- `docker-compose.yml` for containerized databases (`postgres`, `mysql`, and `mongo`);
-- `.env.example` with connection environment variables;
-- `migrations/` directory with initial migration scripts;
-- Language-specific driver connection helper (`db.go` for Go, `database.py` for Python, `database.js`/`database.ts` for Node);
-- Updates `requirements.txt` (Python) or `package.json` (Node) with the required database driver dependencies.
-
-## Custom Templates
-
-Any project can become a template: crudding records its structure in `project.crud` and copies it into new projects.
-
-```sh
-cd my-project
-crudding add template . meu-template         # saves the project as template into ~/.crudding/templates/meu-template
-crudding template list                       # lists saved templates
-crudding template use meu-template my-api    # generates a new project from the saved template
-crudding template export meu-template        # packs the saved template into ./meu-template.zip
-crudding template import ./meu-template.zip  # extracts and installs the template into ~/.crudding/templates/meu-template
-crudding template pull https://github.com/acme/api-base.git  # clones a git repository and saves it as template "api-base"
-crudding template update api-base            # pulls the template again from the same remote
-```
-
-`crudding init` writes a `project.crud` in the current directory listing every folder (`directories`) and file (`files`) of the project, except what matches `ignore`:
-
-```json
-{
-  "version": 1,
-  "name": "my-template",
-  "language": "",
-  "framework": "",
-  "architecture": "custom",
-  "endpoints": [],
-  "template_endpoint": { "name": "", "files": [], "register": [] },
-  "ignore": [],
-  "directories": ["cmd", "cmd/api", "internal", "internal/health"],
-  "files": [".gitignore", "README.md", "cmd/api/main.go", "go.mod", "internal/health/handler.go"]
-}
-```
-
-- `name` defaults to the folder name and is what gets replaced in new projects. You may fill in `language` and `framework`; they are shown by `crudding info`.
-- `ignore` starts empty: crudding never fills it for you, not even from `.gitignore`. Add what should stay out (e.g. `["node_modules", ".venv", ".env", "*.log"]`) and run `crudding init` again. It supports a subset of the gitignore syntax: `*`/`?`/`[...]` globs, a trailing `/` and a leading `**/`. A pattern containing `/` matches the whole path from the root (`/api` is only the root `api`), and one without `/` matches any file or folder with that name. Negations (`!pattern`) are not supported. `.git` folders are never listed.
-- Run `crudding init` again after adding or removing files by hand: it regenerates `directories` and `files` and keeps everything else, including your edits to `ignore`. `add endpoint`, `remove endpoint` and `add db` update both lists with the files they create or remove.
-- Projects generated by crudding already list their structure, so they can be used as templates right away.
-
-`crudding add template <folder> [name]` saves the project from `<folder>` into `~/.crudding/templates/<name>`. If `<name>` is omitted, it asks interactively. Run `crudding template list` to see all saved templates.
-
-`crudding template use <template> [name]` creates `./<name>` with exactly the folders and files of the template. It asks for the name when it is not given. Files present in the template but missing from `files` (and not ignored) are reported, not copied. The template's `name` is replaced by the new name in paths and in the content of text files (binary files are copied as they are):
-
-- the exact form (`My Template`) becomes the name you typed;
-- kebab-case (`my-template`) and snake_case (`my_template`) become the same forms of the new name;
-- for one-word names, where both forms are the same, the new snake_case is used, since it stays valid as a Python package or Go module.
-
-Choose a distinctive `name`: a generic one such as `api` would be replaced everywhere.
-
-`crudding template export <template> [destination]` packs a saved template into a `.zip` with its contents inside a `<template>/` folder. Without a destination it writes `./<template>.zip`; if the destination is an existing folder it writes `<destination>/<template>.zip`. It never overwrites an existing file. To use it on another machine, run `crudding template import <file.zip>`, which extracts the `.zip` and installs the template directly into `~/.crudding/templates/<template>` without interactive prompts.
-
-`crudding template pull <url> [name] [--ref <branch|tag>] [--path <subfolder>]` shallow-clones a git repository with the machine's `git` (so private repositories work with your existing SSH keys or credential helper; no interactive prompts) and saves it as a template, like `crudding add template`. Without a name it uses the subfolder's or the repository's name. The origin (URL, ref, subfolder and commit) is recorded in `~/.crudding/templates/.remotes.json` and shown by `crudding template list`. `crudding template update <template>` clones again from the same origin and replaces the saved template; it does nothing when the commit hasn't changed, and restores the previous version if the new one is invalid.
-
-The new project's `project.crud` is a copy of the template's, with the new `name`, `"template": "<template name>"` and the renamed paths, so it can be used as a template too. `crudding add db` is not supported for `"architecture": "custom"`. A template made from a crudding project keeps its architecture (e.g. `python + fastapi + modular`), so `add db` and the built-in `add endpoint` keep working in projects generated from it.
-
-### Custom Endpoints
-
-Fill in the `template_endpoint` field of `project.crud` to make `crudding add endpoint` and `crudding remove endpoint` follow your own structure. The field points to an endpoint that already exists in the project and works as the model:
-
-```json
-"template_endpoint": {
-  "name": "item",
-  "files": ["internal/item/handler.go"],
-  "register": ["cmd/api/main.go"]
-}
-```
-
-- `name` is the model endpoint, in snake_case.
-- `files` are its files. `crudding add endpoint invoice` copies them, replacing the model's name in paths and contents in four forms: snake_case (`item` → `invoice`), kebab-case, PascalCase (`Item` → `Invoice`) and camelCase. Plurals follow along (`items` → `invoices`). For a one-word model name, snake_case, kebab-case and camelCase are the same string, so the new name's snake_case is used. Every path must contain the model's name, otherwise the copy would land on the original.
-- `register` lists shared files such as routers and imports. Every block of consecutive lines that mentions the model is repeated right after itself with the new name (`item.Register(mux)` → `invoice.Register(mux)` below it). Lines of other endpoints whose names contain the model's (`order_item` when the model is `item`) are left alone. Since this works line by line, keep each registration on its own line.
-- `crudding remove endpoint invoice` deletes the copies, the folders that became empty and the repeated lines. The model endpoint itself cannot be added or removed.
-- This field is the only thing `add endpoint` and `remove endpoint` use. You can point it to a different model endpoint in any project, including the ones generated by crudding.
-
-The name replacement is plain text, so choose a distinctive model name: with `user` as the model, `username` would also become `invoicename`.
-
-## Project Commands
-
-A project can define its own commands. Each recipe in `.crudding/commands/<command>.crud` becomes `crudding add <command>`, with its templates in `.crudding/commands/<command>/`:
-
-```json
-{
-  "summary": "creates a queue worker",
-  "args": [
-    { "name": "name", "type": "name", "help": "worker name" },
-    { "name": "queue", "default": "default" }
-  ],
-  "files": [{ "from": "worker.go.tmpl", "to": "internal/workers/{{.name.Snake}}/worker.go" }],
-  "inserts": [{ "into": "cmd/api/main.go", "marker": "// crudding:workers", "lines": ["go workers.Start{{.name.Pascal}}(ctx, \"{{.queue}}\")"] }],
-  "append": [{ "into": "go.mod", "lines": ["require github.com/hibiken/asynq v0.24.1"] }],
+  "summary": "queue worker",
+  "args": [{ "name": "name", "type": "name" }, { "name": "queue", "default": "default" }],
+  "requires": ["base"],
+  "files": [{ "from": "worker.go.tmpl", "to": "internal/workers/{{.name}}.go" }],
+  "inserts": [{ "into": "{{.Layout.main}}", "marker": "// crudding:workers", "lines": ["go workers.Start{{.name.Pascal}}(\"{{.queue}}\")"] }],
   "next": ["go mod tidy"]
 }
 ```
 
+Here `// crudding:workers` is a marker of your own: put that comment line in `main.go`, where the calls should go.
+
+Commands are looked up in this order:
+
+1. `.crudding/commands/` in the project, versioned with it;
+2. `~/.crudding/commands/<pack>/`, available to all your projects;
+3. the ones built into crudding.
+
+So a recipe with the same name replaces the built-in one, even inside `crud`. To change how services are generated in a project, copy that piece and edit it:
+
 ```sh
-crudding commands                               # lists the project's commands and their recorded runs
-crudding add worker email_sender queue:emails   # positional args in declared order, or <arg>:<value>
-crudding remove worker email_sender             # deletes the created files and the inserted lines
+crudding commands copy service      # → .crudding/commands/service.crud and service/
 ```
 
-Recipes use the same engine as `add db`: `files` (new files from templates), `inserts` (lines before a marker), `append` (missing lines at the end of a file) and `merge` (JSON merge). Templates get the arguments (`{{.queue}}`, and `{{.name.Snake}}`/`.Kebab`/`.Pascal`/`.Camel` for the `name` argument) and the project data in `.Project`. Everything is validated before writing and rolled back on failure. Every run is recorded under `commands` in `project.crud`, which is what `remove` uses to undo it (`append`/`merge` changes are kept, with a warning). Built-in commands win over recipes with the same name, and recipes travel with templates. Full reference: [`.agents/skills/crudding/references/commands.md`](.agents/skills/crudding/references/commands.md).
+If what you want is "another one like this", write the first one by hand and turn it into a command. Copies get the new name in every form (`sample_job`, `SampleJob`, `sampleJob`, `sample-job`), and the lines about it in the shared files are repeated:
 
-## Project Structure
+```sh
+crudding commands create job sample_job src/jobs/sample_job.py tests/test_sample_job.py --register src/jobs/__init__.py
+crudding add job send_email
+```
+
+Share commands through git:
+
+```sh
+crudding commands pull https://github.com/acme/crudding-commands.git acme   # [--ref tag] [--path folder]
+crudding commands update acme
+```
+
+Recipes cannot write outside the project, but they do generate code you will run: only pull from sources you trust. Full reference: [commands.md](.agents/skills/crudding/references/commands.md).
+
+## Project templates
+
+Keep a whole project, in any language, as the starting point for others:
+
+```sh
+crudding add template ./my-api base-api      # save it in ~/.crudding/templates/
+crudding template list
+crudding template use base-api shop          # new project in ./shop, renamed throughout
+crudding template export base-api            # base-api.zip; on another machine: template import
+crudding template pull https://github.com/acme/base-api.git   # [name] [--ref tag] [--path folder]
+crudding template update base-api
+```
+
+A template brings its own commands, the ones in its `.crudding/commands/`, so `crudding add job send_email` works in every project made from it. `.git`, `.env`, dependency folders and whatever `ignore` lists in `project.crud` are left out. Details: [templates.md](.agents/skills/crudding/references/templates.md).
+
+### Moving a project to another version of its template
+
+When the template lives in a git repository, its tags are its versions. Inside a project made from it:
+
+```sh
+crudding update --dry-run            # what would change
+crudding update                      # to the newest version (same as: update latest)
+crudding update v3                   # to a tag, branch or commit, newer or older
+crudding update v3 --force           # where both sides changed the same lines, take the template's; your added lines stay
+crudding update --pack iac v2        # update a command pack (crudding commands pull) with the same three-way merge
+crudding update --all                # update the template and every command pack recorded in project.crud
+crudding update list [--pack iac]
+crudding update rollback             # undo the last update (template or pack)
+```
+
+Only what changed in the template between the two versions is applied, as a three-way merge: your edits stay. The commands you ran in the project are run again on both versions, so the code they generated follows the new recipes, framework or architecture, with your edits; their migrations never change. Lines you added are kept even next to lines the template changed, between lines it bumped, or at the same spot where it added others (dependencies, routes; outside a crudding marker you get a warning to check for duplicates); changes to different lines stay even when the lines are neighbours; JSON files (`package.json`) are merged key by key; a file the template renamed takes your edits, the commands' records and the `layout` with it; new template migrations are renumbered after yours, and migrations you already have never change or go away, not even with `--force` or when going back to an older version (you get a warning instead, and a conflict when both sides changed it); lockfiles changed on both sides keep your version, to be regenerated. If both sides changed the same lines, the command shows them and fails without writing anything; `--force` takes the template's version of those lines and keeps the lines you only added. `project.crud` records the template and version when the project is created with `template use` from a template downloaded with `template pull`; for older projects, say it once: `crudding update v3 --template base-api --from v2`.
+
+## Scripts and AI agents
+
+Add `--json` to get a single JSON object on stdout (`executed`, `created`, `modified`, `removed`, `edit`, `routes`, `next`, `warnings`); on an error the exit code is 1, the message goes to stderr and the object on stdout carries `error` (and `conflicts`, for an update stopped by them). `crudding info --json` describes the project. `crudding skill` installs the crudding guide for AI agents in `.agents/skills/crudding`.
+
+## Upgrading from earlier versions
+
+A `project.crud` with `version: 2` needs nothing: the next command that changes the project rewrites it with just the commands and creates `.crudding/lock.json`.
+
+Run `crudding init` in projects created before that: it converts their `project.crud` (`version: 1`). The example endpoint that `add endpoint` used to copy becomes a command of the project. Saved templates need nothing, they are converted as they are used. `db`, `auth` and `crud` do not recognize what the old version generated, so use them in new projects.
+
+What changed:
+
+| Before | Now |
+| :--- | :--- |
+| `add endpoint order` in a project made from a template | the command named after its example: `add item order` (see `crudding commands`) |
+| `template_endpoint` in `project.crud` | `crudding commands create` |
+| `add endpoint product name:str` | `add crud product name:str` |
+| `add endpoint ... --owner` | a field of type `owner`: `add crud note text:str user:owner` |
+| `add skill` | `skill` |
+| `add auth session`, `api-key` | only JWT |
+| `orm:gorm`, `prisma`, `typeorm` | only `orm:sqlalchemy` (Python) |
+| `info draw` | removed |
+
+## Project structure
 
 ```text
-cmd/crudding/                    application entry point
-cmd/genall/                      generate all supported combinations
-internal/generator/              generation dispatcher
-internal/generator/common/       shared helpers
-internal/generator/custom/       project templates (crudding init / crudding template)
-internal/generator/langs/        language-specific generators
-internal/manifest/               project.crud manifest handling
-internal/project/                project configuration, naming, and slug
-internal/test/                   internal unit and integration tests
-internal/tui/                    interactive terminal menu
-templates/                       templates embedded into the binary by assets.go
+cmd/crudding/        entry point
+cmd/genall/          generates every stack, to validate the built-in commands
+commands/            the built-in commands, embedded into the binary
+internal/cli/        command line
+internal/command/    the engine: catalog, recipes, add, remove, new
+internal/template/   project templates
+internal/remote/     downloads from git repositories
+internal/patch/      applies a set of changes to a project, with rollback
+internal/fields/     typed fields and SQL
+internal/manifest/   project.crud and .crudding/lock.json
+internal/project/    project names
+internal/tui/        interactive menu
+internal/test/       tests
 ```

@@ -1,0 +1,22 @@
+{
+  "summary": "CRUD completo: model, migration (com banco SQL), repository, service, handler e test",
+  "languages": ["go", "node", "python"],
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model em snake_case" },
+    { "name": "fields", "type": "fields", "inherit": "model", "required": true, "help": "campos do model" },
+    { "name": "protected", "type": "flag", "help": "exige login" },
+    { "name": "roles", "type": "list", "help": "papéis aceitos, separados por vírgula (exige login)" },
+    { "name": "read", "choices": ["public"], "help": "public libera a leitura (GET) sem login; protected e roles valem só para a escrita" }
+  ],
+  "use": [
+    { "command": "model", "args": { "name": "{{.name}}", "fields": "{{.fields}}" } },
+    { "when": "{{.fields.Dialect}}", "command": "migration", "args": { "name": "{{.name}}" } },
+    { "command": "repository", "args": { "name": "{{.name}}" } },
+    { "command": "service", "args": { "name": "{{.name}}" } },
+    {
+      "command": "handler",
+      "args": { "name": "{{.name}}", "protected": "{{.protected}}", "roles": "{{.roles}}", "read": "{{.read}}" }
+    },
+    { "command": "test", "args": { "name": "{{.name}}" } }
+  ]
+}

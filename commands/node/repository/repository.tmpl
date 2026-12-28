@@ -1,0 +1,129 @@
+{{$name := .name.Pascal -}}
+{{- $sql := eq .fields.Store "sql" -}}
+{{- $port := .Layout.Has "repository_port" -}}
+{{- $owner := "" -}}
+{{- with .fields.Owner}}{{$owner = .Column}}{{end -}}
+{{- $conflict := or $sql .fields.HasUnique -}}
+import {{if not $conflict}}type {{end}}{ {{if $conflict}}type {{end}}{{$name}}{{if $conflict}}, {{$name}}ConflictError{{end}} } from "{{importPath .Layout.repository .Layout.model}}";
+{{if $port -}}
+import type { {{$name}}Repository } from "{{importPath .Layout.repository .Layout.repository_port}}";
+{{end -}}
+{{- if $sql -}}
+import { isConstraintError, query } from "{{importPath .Layout.repository .Layout.database}}";
+
+const SELECT = {{.fields.SQL.Select}};
+const SELECT_ONE = {{.fields.SQL.SelectOne}};
+const INSERT = {{.fields.SQL.Insert}};
+const UPDATE = {{.fields.SQL.Update}};
+const DELETE = {{.fields.SQL.Delete}};
+
+// Os valores na ordem das colunas de INSERT e UPDATE.
+function values(data: Omit<{{$name}}, "id">) {
+  return [{{range $index, $field := .fields.List}}{{if $index}}, {{end}}data.{{$field.Name}}{{end}}];
+}
+
+function conflict(error: unknown): never {
+  // Sem o texto do banco, que traz nomes de tabelas e constraints; ele fica em cause.
+  throw isConstraintError(error)
+    ? new {{$name}}ConflictError("{{.name}}: operação recusada pelo banco (referência inexistente, registro em uso ou valor repetido)", { cause: error })
+    : error;
+}
+
+// Acesso a dados de {{.name}}.
+export class {{template "repository-class" .}}{{if $port}} implements {{$name}}Repository{{end}} {
+  async findAll({{template "owner-only-param" .}}): Promise<{{$name}}[]> {
+    return (await query<{{$name}}>(SELECT{{if $owner}}, [owner]{{end}})).rows;
+  }
+
+  async findById({{template "owner-param" .}}id: number): Promise<{{$name}} | null> {
+    const { rows } = await query<{{$name}}>(SELECT_ONE, [id{{if $owner}}, owner{{end}}]);
+    return rows[0] ?? null;
+  }
+
+  async create(data: Omit<{{$name}}, "id">): Promise<{{$name}}> {
+{{- if .fields.SQL.Returning}}
+    const { rows } = await query<{ id: number }>(INSERT, values(data)).catch(conflict);
+    return this.#reload({ id: rows[0]!.id, ...data });
+{{- else}}
+    const { insertId } = await query(INSERT, values(data)).catch(conflict);
+    return this.#reload({ id: insertId, ...data });
+{{- end}}
+  }
+
+  async update(item: {{$name}}): Promise<{{$name}}> {
+    await query(UPDATE, [...values(item), item.id{{if $owner}}, item.{{$owner}}{{end}}]).catch(conflict);
+    return this.#reload(item);
+  }
+
+  async delete({{template "owner-param" .}}id: number): Promise<boolean> {
+    const { count } = await query(DELETE, [id{{if $owner}}, owner{{end}}]).catch(conflict);
+    return count > 0;
+  }
+
+  // Relê o registro para devolver os valores como o banco gravou (ex.: decimais).
+  async #reload(item: {{$name}}): Promise<{{$name}}> {
+    return (await this.findById({{if $owner}}item.{{$owner}}, {{end}}item.id)) ?? item;
+  }
+}
+{{- else}}
+{{if .Project.Database -}}
+// TODO: o crudding ainda não gera acesso a dados para {{.Project.Database}}; troque este armazenamento em memória.
+{{- else -}}
+// Projeto sem banco de dados: os registros ficam em memória (crudding add db <postgres|mysql>).
+{{- end}}
+export class {{template "repository-class" .}}{{if $port}} implements {{$name}}Repository{{end}} {
+  #items = new Map<number, {{$name}}>();
+  #lastId = 0;
+
+  async findAll({{template "owner-only-param" .}}): Promise<{{$name}}[]> {
+    return [...this.#items.values()]{{if $owner}}.filter((item) => item.{{$owner}} === owner){{end}}.map((item) => ({ ...item }));
+  }
+
+  async findById({{template "owner-param" .}}id: number): Promise<{{$name}} | null> {
+    const item = this.#items.get(id);
+    return item{{if $owner}} && item.{{$owner}} === owner{{end}} ? { ...item } : null;
+  }
+
+  async create(data: Omit<{{$name}}, "id">): Promise<{{$name}}> {
+{{- if .fields.HasUnique}}
+    this.#checkUnique(data);
+{{- end}}
+    const item = { id: ++this.#lastId, ...data };
+    this.#items.set(item.id, item);
+    return { ...item };
+  }
+
+  async update(item: {{$name}}): Promise<{{$name}}> {
+    if (this.#items.has(item.id)) {
+{{- if .fields.HasUnique}}
+      this.#checkUnique(item, item.id);
+{{- end}}
+      this.#items.set(item.id, { ...item });
+    }
+    return item;
+  }
+
+  async delete({{template "owner-param" .}}id: number): Promise<boolean> {
+{{- if $owner}}
+    return this.#items.get(id)?.{{$owner}} === owner && this.#items.delete(id);
+{{- else}}
+    return this.#items.delete(id);
+{{- end}}
+  }
+{{- if .fields.HasUnique}}
+
+  #checkUnique(data: Omit<{{$name}}, "id">, id?: number) {
+    for (const item of this.#items.values()) {
+      if (item.id === id{{if $owner}} || item.{{$owner}} !== data.{{$owner}}{{end}}) {
+        continue;
+      }
+{{- range .fields.List}}{{if .Unique}}
+      if ({{if .Nullable}}data.{{.Name}} !== null && {{end}}item.{{.Name}} === data.{{.Name}}) {
+        throw new {{$name}}ConflictError("{{.Column}} já está em uso");
+      }
+{{- end}}{{end}}
+    }
+  }
+{{- end}}
+}
+{{- end}}

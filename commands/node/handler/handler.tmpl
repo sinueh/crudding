@@ -1,0 +1,83 @@
+{{$name := .name.Pascal -}}
+import { HttpError, parseBody, type HttpRequest, type Route } from "{{importPath .Layout.handler .Layout.http}}";
+import { {{$name}}ConflictError, {{$name}}Create, {{$name}}Patch } from "{{importPath .Layout.handler .Layout.model}}";
+import type { {{template "service-class" .}} } from "{{importPath .Layout.handler .Layout.service}}";
+
+function notFound(): HttpError {
+  return new HttpError(404, "{{.name}} não encontrado");
+}
+
+function itemId(request: HttpRequest): number {
+  const { id } = request.params;
+  if (!/^\d{1,15}$/.test(id ?? "")) {
+    throw new HttpError(400, "id inválido");
+  }
+  return Number(id);
+}
+{{- if .fields.Owner}}
+
+// Os registros são do usuário autenticado.
+function ownerOf(request: HttpRequest): string {
+  if (!request.user) {
+    throw new HttpError(401, "não autenticado");
+  }
+  return request.user.id;
+}
+{{- end}}
+
+function conflict(error: unknown): never {
+  throw error instanceof {{$name}}ConflictError ? new HttpError(409, error.message) : error;
+}
+
+{{- $first := ""}}{{if .fields.Owner}}{{$first = "ownerOf(request), "}}{{end}}
+
+export function {{.name.Camel}}Routes(service: {{template "service-class" .}}): Route[] {
+  return [
+    {
+      method: "GET",
+      path: "/{{.name}}",
+      handler: async ({{if .fields.Owner}}request{{end}}) => ({ status: 200, body: await service.list({{if .fields.Owner}}ownerOf(request){{end}}) }),
+    },
+    {
+      method: "GET",
+      path: "/{{.name}}/:id",
+      handler: async (request) => {
+        const item = await service.get({{$first}}itemId(request));
+        if (!item) {
+          throw notFound();
+        }
+        return { status: 200, body: item };
+      },
+    },
+    {
+      method: "POST",
+      path: "/{{.name}}",
+      handler: async (request) => {
+        const data = parseBody({{$name}}Create, request.body);
+        return { status: 201, body: await service.create({{$first}}data).catch(conflict) };
+      },
+    },
+    {
+      method: "PATCH",
+      path: "/{{.name}}/:id",
+      handler: async (request) => {
+        const changes = parseBody({{$name}}Patch, request.body);
+        const item = await service.update({{$first}}itemId(request), changes).catch(conflict);
+        if (!item) {
+          throw notFound();
+        }
+        return { status: 200, body: item };
+      },
+    },
+    {
+      method: "DELETE",
+      path: "/{{.name}}/:id",
+      handler: async (request) => {
+        if (!(await service.delete({{$first}}itemId(request)).catch(conflict))) {
+          throw notFound();
+        }
+        return { status: 204 };
+      },
+    },
+  ];
+}

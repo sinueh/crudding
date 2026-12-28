@@ -1,0 +1,12 @@
+{
+  "summary": "entidade e corpos de requisição e resposta, com validação",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model em snake_case" },
+    { "name": "fields", "type": "fields", "required": true, "help": "campos do model" }
+  ],
+  "files": [
+    { "from": "model.go.tmpl", "to": "{{.Layout.model}}" },
+    { "from": "types.go.tmpl", "to": "{{.Layout.types}}" }
+  ],
+  "outline": ["{{.Layout.model}}"]
+}

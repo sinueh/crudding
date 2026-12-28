@@ -1,0 +1,45 @@
+import express, { type NextFunction, type Request, type Response } from "express";
+import { errorResponse, HttpError, type HttpResponse, type Route, type RunningServer } from "{{importPath .Layout.server .Layout.http}}";
+
+function send(response: Response, result: HttpResponse) {
+  response.status(result.status);
+  if (result.body === undefined) {
+    response.end();
+  } else {
+    response.json(result.body);
+  }
+}
+
+export function startServer(routes: Route[], port = Number(process.env.PORT ?? 3000)): Promise<RunningServer> {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "1mb" }));
+
+  for (const route of routes) {
+    const method = route.method.toLowerCase() as "get" | "post" | "put" | "patch" | "delete";
+    // O Express 5 encaminha os erros de handlers async para o tratamento abaixo.
+    app[method](route.path, async (request: Request, response: Response) => {
+      const { params, query, headers, body } = request;
+      send(response, await route.handler({ params: params as Record<string, string>, query, headers, body }));
+    });
+  }
+
+  app.use((_request: Request, response: Response) => send(response, { status: 404, body: { error: "rota não encontrada" } }));
+  app.use((error: Error & { status?: number }, _request: Request, response: Response, _next: NextFunction) => {
+    // Erros do próprio express (ex.: JSON inválido) têm status 4xx.
+    const known = !(error instanceof HttpError) && error.status !== undefined && error.status < 500;
+    send(response, errorResponse(known ? new HttpError(error.status!, error.message) : error));
+  });
+
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, (error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      const address = server.address() as { port: number };
+      console.log(`API em http://localhost:${address.port}`);
+      resolve({ port: address.port, close: () => new Promise((done) => server.close(() => done())) });
+    });
+  });
+}

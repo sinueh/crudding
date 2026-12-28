@@ -1,0 +1,71 @@
+{{$protected := include "protected" . -}}
+{{- $role := "user"}}{{if .roles}}{{$role = index .roles 0}}{{end -}}
+{{- $roundTrip := or (eq .fields.Store "memory") (not .fields.HasRequiredRef) -}}
+{{- $only := ""}}{{$with := ""}}{{if $protected}}{{$only = ", { token }"}}{{$with = "token, "}}{{end -}}
+{{- if $roundTrip -}}
+import assert from "node:assert/strict";
+{{end -}}
+import { test } from "node:test";
+import { expect{{if .fields.Owner}}{{if $roundTrip}}, request{{end}}{{end}} } from "./api.js";
+{{- if $protected}}
+import { login } from "./login.js";
+{{- end}}
+
+const path = "/{{.name}}";
+{{- if $protected}}
+const token = await login("{{$role}}");
+
+test("{{.name}}: {{if .read}}escrita{{else}}acesso{{end}} exige login", async () => {
+{{- if .read}}
+  await expect(200, "GET", path); // a leitura é pública
+  await expect(401, "POST", path, { body: {} });
+{{- else}}
+  await expect(401, "GET", path);
+{{- end}}
+{{- if .roles}}
+  await expect(403, "POST", path, { token: await login("sem-papel"), body: {} });
+{{- end}}
+});
+{{- end}}
+{{- if .fields.HasRequired}}
+
+test("{{.name}}: criar sem os campos obrigatórios responde 400", async () => {
+  await expect(400, "POST", path, { {{$with}}body: {} });
+});
+{{- end}}
+
+test("{{.name}}: id inexistente responde 404", async () => {
+  await expect(404, "GET", `${path}/999999999`{{$only}});
+});
+{{if $roundTrip}}
+test("{{.name}}: cria, lê, altera e apaga", async () => {
+  const body = {{.fields.SamplePayload}};
+  const created = await expect(201, "POST", path, { {{$with}}body });
+  const item = `${path}/${created.id}`;
+{{- if .fields.HasUnique}}
+  await expect(409, "POST", path, { {{$with}}body }); // valor repetido
+{{- end}}
+
+  assert.deepEqual(await expect(200, "GET", item{{$only}}), created);
+  assert.deepEqual(await expect(200, "GET", path{{$only}}), [created]);
+  const changes = {{.fields.UpdatePayload}};
+  const changed = await expect(200, "PATCH", item, { {{$with}}body: changes });
+  assert.deepEqual(changed, await expect(200, "GET", item{{$only}}));
+{{- if .fields.Owner}}
+
+  // Outro usuário não enxerga nem altera o registro.
+  const other = { token: await login("{{$role}}") };
+  assert.deepEqual(await expect(200, "GET", path, other), []);
+  for (const method of ["GET", "PATCH", "DELETE"]) {
+    const response = await request(method, item, { ...other, body: method === "PATCH" ? changes : undefined });
+    assert.equal(response.status, 404, method);
+  }
+{{- end}}
+
+  await expect(204, "DELETE", item{{$only}});
+  await expect(404, "GET", item{{$only}});
+});
+{{- else}}
+// Falta o teste de criação: os campos ref obrigatórios precisam de registros nas
+// tabelas referenciadas.
+{{- end}}

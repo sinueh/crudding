@@ -1,0 +1,7 @@
+import "{{importPath .Layout.main .Layout.env}}";
+import { routes } from "{{importPath .Layout.main .Layout.routes}}";
+import { startServer } from "{{importPath .Layout.main .Layout.server}}";
+// crudding:db-imports
+
+// crudding:db-init
+await startServer(routes);

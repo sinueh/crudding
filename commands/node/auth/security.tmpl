@@ -1,0 +1,75 @@
+{{$here := printf "%s/security" .Layout.auth -}}
+import { {{if .refresh}}createHash, {{end}}randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { errors, jwtVerify, SignJWT } from "jose";
+import type { RequestUser } from "{{importPath $here .Layout.http}}";
+
+export const ACCESS_TOKEN_SECONDS = 15 * 60;
+{{- if .refresh}}
+export const REFRESH_TOKEN_DAYS = 7;
+{{- end}}
+
+// Sem um JWT_SECRET forte a API não sobe: com um valor padrão, qualquer um poderia
+// assinar um token de administrador.
+const secret = new TextEncoder().encode(process.env.JWT_SECRET);
+if (secret.length < 32) {
+  throw new Error("defina JWT_SECRET com pelo menos 32 caracteres (ex.: openssl rand -hex 32)");
+}
+
+// Custo do scrypt recomendado pela OWASP; fica gravado no hash, para poder mudar.
+const COST = { N: 2 ** 15, r: 8, p: 3 };
+
+function derive(password: string, salt: Buffer, cost: typeof COST, length = 32): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, length, { ...cost, maxmem: 256 * cost.N * cost.r }, (error, key) => (error ? reject(error) : resolve(key)));
+  });
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const key = await derive(password, salt, COST);
+  return ["scrypt", COST.N, COST.r, COST.p, salt.toString("base64url"), key.toString("base64url")].join("$");
+}
+
+// Compara em tempo constante; um hash inválido conta como senha errada.
+export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+  const [kind, N, r, p, salt, key] = hash.split("$");
+  if (kind !== "scrypt" || !salt || !key) {
+    return false;
+  }
+  const expected = Buffer.from(key, "base64url");
+  const cost = { N: Number(N), r: Number(r), p: Number(p) };
+  return timingSafeEqual(await derive(password, Buffer.from(salt, "base64url"), cost, expected.length), expected);
+}
+
+export async function createAccessToken(user: RequestUser): Promise<string> {
+  return new SignJWT({ email: user.email, role: user.role })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(user.id)
+    .setIssuedAt()
+    .setExpirationTime(`${ACCESS_TOKEN_SECONDS}s`)
+    .sign(secret);
+}
+
+// O usuário do token, ou null se ele for inválido ou tiver expirado.
+export async function readAccessToken(token: string): Promise<RequestUser | null> {
+  try {
+    const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"], requiredClaims: ["sub", "exp", "email", "role"] });
+    return { id: String(payload.sub), email: String(payload.email), role: String(payload.role) };
+  } catch (error) {
+    if (error instanceof errors.JOSEError) {
+      return null;
+    }
+    throw error;
+  }
+}
+{{- if .refresh}}
+
+export function newRefreshToken(): string {
+  return randomBytes(32).toString("hex");
+}
+
+// Só o hash do refresh token é guardado.
+export function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+{{- end}}

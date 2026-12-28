@@ -1,0 +1,13 @@
+module {{.Project.GoModule}}
+
+go 1.27
+{{- if eq .Project.Framework "gin"}}
+
+require github.com/gin-gonic/gin v1.10.0
+{{- else if eq .Project.Framework "fiber"}}
+
+require github.com/gofiber/fiber/v2 v2.52.5
+{{- else if eq .Project.Framework "chi"}}
+
+require github.com/go-chi/chi/v5 v5.1.0
+{{- end}}

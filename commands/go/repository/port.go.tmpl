@@ -1,0 +1,16 @@
+{{$model := printf "%s%s" (pkg "repository_port" "model") .name.Pascal -}}
+package {{.Layout.repository_port.Package}}
+
+import (
+{{- range imports "repository_port" "model"}}
+	"{{.}}"
+{{- end}}
+)
+
+type {{.name.Pascal}}Repository interface {
+	Create(item *{{$model}}) error
+	FindAll({{template "owner-only-param" .}}) ([]{{$model}}, error)
+	FindByID({{template "owner-param" .}}id uint) (*{{$model}}, error)
+	Update(item *{{$model}}) error
+	Delete({{template "owner-param" .}}id uint) error
+}

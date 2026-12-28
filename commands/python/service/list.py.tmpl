@@ -1,0 +1,9 @@
+from {{.Layout.model.Module}} import {{.name.Pascal}}
+
+
+class List{{.name.Pascal}}:
+    def __init__(self, repository):
+        self.repository = repository
+
+    def execute(self{{template "owner-extra-param" .}}) -> list[{{.name.Pascal}}]:
+        return self.repository.find_all({{template "owner-only-arg" .}})

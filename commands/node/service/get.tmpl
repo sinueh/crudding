@@ -1,0 +1,11 @@
+{{$name := .name.Pascal -}}
+{{- $file := include "use-case" (dict "root" . "action" "get") -}}
+import type { {{$name}} } from "{{importPath $file .Layout.model}}";
+import type { {{$name}}Repository } from "{{importPath $file (include "repository-type-path" .)}}";
+
+{{template "use-case-class" (dict "root" . "class" "Get")}}
+
+  async execute({{template "owner-param" .}}id: number): Promise<{{$name}} | null> {
+    return this.#repository.findById({{template "owner-arg" .}}id);
+  }
+}

@@ -3,8 +3,8 @@ package test
 import (
 	"testing"
 
-	"github.com/sinueh/crudding/internal/tui"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/sinueh/crudding/internal/tui"
 )
 
 func TestMenuNavigationSelectionAndConfirmation(t *testing.T) {

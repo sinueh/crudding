@@ -1,0 +1,7 @@
+import { MongoClient } from "mongodb";
+
+const url = process.env.MONGODB_URI ?? "mongodb://root:rootpassword@localhost:27017/app?authSource=admin";
+
+// Conecta na primeira operação.
+export const client = new MongoClient(url);
+export const db = client.db(process.env.MONGO_NAME ?? "app");

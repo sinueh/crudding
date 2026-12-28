@@ -1,0 +1,15 @@
+{{- /* Trechos comuns a vários comandos Go. Todos recebem os dados do comando (.). */ -}}
+
+{{- /* Tipos que o service e o handler recebem: a interface de ports, se a
+arquitetura tem uma, ou a implementação. */ -}}
+{{- define "repository-type"}}{{if .Layout.Has "repository_port"}}{{.Layout.repository_port.Package}}.{{else}}*{{pkg "service" "repository"}}{{end}}{{.name.Pascal}}Repository{{end -}}
+{{- define "service-type"}}{{if .Layout.Has "service_port"}}{{.Layout.service_port.Package}}.{{else}}*{{pkg "handler" "service"}}{{end}}{{.name.Pascal}}Service{{end -}}
+
+{{- /* Dono dos registros (campo owner) nas assinaturas e chamadas. */ -}}
+{{- define "owner-param"}}{{if .fields.Owner}}owner string, {{end}}{{end -}}
+{{- define "owner-only-param"}}{{if .fields.Owner}}owner string{{end}}{{end -}}
+{{- define "owner-arg"}}{{if .fields.Owner}}owner, {{end}}{{end -}}
+{{- define "owner-only-arg"}}{{if .fields.Owner}}owner{{end}}{{end -}}
+
+{{- /* "true" se as rotas exigem autenticação. */ -}}
+{{- define "protected"}}{{if or .protected .roles .fields.Owner}}true{{end}}{{end -}}

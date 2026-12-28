@@ -1,0 +1,87 @@
+{{$svc := printf "%sService" .name.Pascal -}}
+{{- $models := pkg "service" "model" -}}
+{{- $types := pkg "service" "types" -}}
+{{- $response := printf "%s%sResponse" $types .name.Pascal -}}
+{{- $repoKey := "repository" -}}
+{{- if .Layout.Has "repository_port"}}{{$repoKey = "repository_port"}}{{end -}}
+package {{.Layout.service.Package}}
+{{with imports "service" "model" "types" $repoKey "service_port"}}
+import (
+{{- range .}}
+	"{{.}}"
+{{- end}}
+)
+{{end}}
+type {{$svc}} struct {
+	repo {{template "repository-type" .}}
+}
+{{- if .Layout.Has "service_port"}}
+
+var _ {{.Layout.service_port.Package}}.{{$svc}} = (*{{$svc}})(nil)
+{{- end}}
+
+func New{{$svc}}(repo {{template "repository-type" .}}) *{{$svc}} {
+	return &{{$svc}}{repo: repo}
+}
+
+func (s *{{$svc}}) Create({{template "owner-param" .}}req {{$types}}Create{{.name.Pascal}}Request) ({{$response}}, error) {
+	item := {{$models}}{{.name.Pascal}}{
+{{- range .fields.List}}
+		{{.Name}}: {{if .IsOwner}}owner{{else if .Nullable}}req.{{.Name}}{{else}}*req.{{.Name}}{{end}},
+{{- end}}
+	}
+	if err := s.repo.Create(&item); err != nil {
+		return {{$response}}{}, err
+	}
+	// Relê o registro para devolver os valores como o banco gravou (ex.: decimais).
+	return s.GetByID({{template "owner-arg" .}}item.ID)
+}
+
+func (s *{{$svc}}) List({{template "owner-only-param" .}}) ([]{{$response}}, error) {
+	items, err := s.repo.FindAll({{template "owner-only-arg" .}})
+	if err != nil {
+		return nil, err
+	}
+	res := make([]{{$response}}, 0, len(items))
+	for _, item := range items {
+		res = append(res, s.response(item))
+	}
+	return res, nil
+}
+
+func (s *{{$svc}}) GetByID({{template "owner-param" .}}id uint) ({{$response}}, error) {
+	item, err := s.repo.FindByID({{template "owner-arg" .}}id)
+	if err != nil {
+		return {{$response}}{}, err
+	}
+	return s.response(*item), nil
+}
+
+func (s *{{$svc}}) Update({{template "owner-param" .}}id uint, req {{$types}}Update{{.name.Pascal}}Request) ({{$response}}, error) {
+	item, err := s.repo.FindByID({{template "owner-arg" .}}id)
+	if err != nil {
+		return {{$response}}{}, err
+	}
+{{- range .fields.List}}{{if not .IsOwner}}
+	if req.{{.Name}} != nil {
+		item.{{.Name}} = {{if not .Nullable}}*{{end}}req.{{.Name}}
+	}
+{{- end}}{{end}}
+	if err := s.repo.Update(item); err != nil {
+		return {{$response}}{}, err
+	}
+	return s.GetByID({{template "owner-arg" .}}id)
+}
+
+func (s *{{$svc}}) Delete({{template "owner-param" .}}id uint) error {
+	return s.repo.Delete({{template "owner-arg" .}}id)
+}
+
+func (s *{{$svc}}) response(item {{$models}}{{.name.Pascal}}) {{$response}} {
+	return {{$response}}{
+		ID: item.ID,
+{{- range .fields.List}}
+		{{.Name}}: item.{{.Name}},
+{{- end}}
+	}
+}

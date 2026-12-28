@@ -1,0 +1,15 @@
+{
+  "summary": "testes das rotas de um model (com banco, usam o banco configurado)",
+  "args": [
+    { "name": "name", "type": "name", "help": "nome do model" },
+    { "name": "protected", "type": "flag", "inherit": "handler" },
+    { "name": "roles", "type": "list", "inherit": "handler" },
+    { "name": "read", "inherit": "handler" },
+    { "name": "fields", "type": "fields", "inherit": "model" }
+  ],
+  "requires": ["handler {{.name}}"],
+  "files": [{ "from": "test_crud.py.tmpl", "to": "{{.Layout.test}}" }],
+  "packages": ["{{.Layout.test.Dir}}"],
+  "append": [{ "into": "requirements.txt", "lines": ["pytest>=8.0", "{{if eq .Project.Framework \"fastapi\"}}httpx>=0.27{{end}}"] }],
+  "next": ["python -m pytest"]
+}

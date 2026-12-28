@@ -1,0 +1,24 @@
+{{$here := printf "%s/database" .Layout.tests -}}
+import { randomUUID } from "node:crypto";
+import { after } from "node:test";
+import mysql from "mysql2/promise";
+
+// Cada arquivo de teste usa um database novo do servidor configurado, com as
+// migrações aplicadas, e o apaga no fim: os dados de desenvolvimento não são
+// tocados. Só o root pode criar um (DB_ROOT_PASSWORD).
+const database = `test_${randomUUID().replaceAll("-", "")}`;
+process.env.DB_NAME = database;
+process.env.DB_USER = "root";
+process.env.DB_PASSWORD = process.env.DB_ROOT_PASSWORD ?? "rootpassword";
+
+const { config, pool, runMigrations } = await import("{{importPath $here .Layout.database}}");
+const admin = await mysql.createConnection({ ...config, database: undefined }).catch((error) => {
+  throw new Error("os testes precisam do banco: docker compose up -d --wait", { cause: error });
+});
+await admin.query(`CREATE DATABASE \`${database}\``);
+after(async () => {
+  await pool.end();
+  await admin.query(`DROP DATABASE \`${database}\``);
+  await admin.end();
+});
+await runMigrations();

@@ -1,0 +1,38 @@
+{
+  "summary": "cadastro, login JWT e proteção de rotas",
+  "args": [
+    { "name": "refresh", "type": "flag", "help": "refresh tokens rotativos" }
+  ],
+  "once": true,
+  "requires": [
+    "{{if installed \"base\"}}base{{end}}",
+    "{{if or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\")}}db {{.Project.Database}}{{end}}"
+  ],
+  "use": [
+    {
+      "when": "{{or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\")}}",
+      "command": "auth-migration",
+      "args": { "refresh": "{{.refresh}}" }
+    }
+  ],
+  "files": [
+    { "from": "security.tmpl", "to": "{{.Layout.auth}}/security.{{.Project.Runtime}}" },
+    { "from": "users.tmpl", "to": "{{.Layout.auth}}/users.{{.Project.Runtime}}" },
+    { "from": "service.tmpl", "to": "{{.Layout.auth}}/service.{{.Project.Runtime}}" },
+    { "from": "routes.tmpl", "to": "{{.Layout.auth}}/routes.{{.Project.Runtime}}" },
+    { "from": "middleware.tmpl", "to": "{{.Layout.auth}}/middleware.{{.Project.Runtime}}" }
+  ],
+  "inserts": [
+    { "into": "{{.Layout.routes}}", "marker": "// crudding:imports", "unique": true, "lines": ["import { authRoutes } from \"{{importPath .Layout.routes (printf \"%s/routes\" .Layout.auth)}}\";"] },
+    { "into": "{{.Layout.routes}}", "marker": "// crudding:routes", "lines": ["...authRoutes,"] },
+    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "lines": ["JWT_SECRET=troque-por-um-segredo-com-pelo-menos-32-caracteres"] }
+  ],
+  "merge": [{ "into": "package.json", "value": { "dependencies": { "jose": "^6.0.0" } } }],
+  "routes": ["POST /auth/register", "POST /auth/login", "{{if .refresh}}POST /auth/refresh{{end}}", "GET /auth/me"],
+  "next": ["npm install"],
+  "warnings": [
+    "Defina JWT_SECRET (pelo menos 32 caracteres): sem ele a API não sobe.",
+    "{{if not (or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\"))}}Sem postgres ou mysql, os usuários ficam em memória e somem quando o servidor reinicia.{{end}}"
+  ],
+  "outline": ["{{.Layout.auth}}/middleware.{{.Project.Runtime}}"]
+}

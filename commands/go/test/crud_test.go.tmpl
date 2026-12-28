@@ -1,0 +1,59 @@
+{{$protected := include "protected" . -}}
+{{- $token := `""`}}{{if $protected}}{{$token = "token"}}{{end -}}
+{{- $role := "user"}}{{if .roles}}{{$role = index .roles 0}}{{end -}}
+package {{.Layout.test.Package}}
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+{{- if .fields.Owner}}
+	"strings"
+{{- end}}
+	"testing"
+)
+
+// Test{{.name.Pascal}}CRUD exercita as rotas de {{.name}} com os dados em memória.
+func Test{{.name.Pascal}}CRUD(t *testing.T) {
+	api := memoryAPI(t)
+	base := "/api/v1/{{.name}}"
+{{- if $protected}}
+	token := api.login("{{$role}}")
+{{- if .read}}
+	api.expect(http.StatusOK, http.MethodGet, base, "", "") // a leitura é pública
+	api.expect(http.StatusUnauthorized, http.MethodPost, base, "", `{}`)
+{{- else}}
+	api.expect(http.StatusUnauthorized, http.MethodGet, base, "", "")
+{{- end}}
+{{- end}}
+{{- if .fields.HasRequired}}
+	api.expect(http.StatusBadRequest, http.MethodPost, base, {{$token}}, `{}`)
+{{- end}}
+	var created struct {
+		ID uint `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(api.expect(http.StatusCreated, http.MethodPost, base, {{$token}}, {{.fields.SamplePayload}})), &created); err != nil {
+		t.Fatal(err)
+	}
+	item := fmt.Sprintf("%s/%d", base, created.ID)
+{{- if .fields.HasUnique}}
+	api.expect(http.StatusConflict, http.MethodPost, base, {{$token}}, {{.fields.SamplePayload}}) // valor repetido
+{{- end}}
+
+	api.expect(http.StatusOK, http.MethodGet, item, {{$token}}, "")
+	api.expect(http.StatusOK, http.MethodGet, base, {{$token}}, "")
+{{- if .fields.Owner}}
+
+	// Outro usuário não enxerga nem altera o registro.
+	other := api.login("{{$role}}")
+	api.expect(http.StatusNotFound, http.MethodGet, item, other, "")
+	api.expect(http.StatusNotFound, http.MethodDelete, item, other, "")
+	if list := api.expect(http.StatusOK, http.MethodGet, base, other, ""); strings.TrimSpace(list) != "[]" {
+		t.Fatalf("GET %s de outro usuário = %s, want []", base, list)
+	}
+
+{{- end}}
+	api.expect(http.StatusOK, http.MethodPatch, item, {{$token}}, {{.fields.UpdatePayload}})
+	api.expect(http.StatusNoContent, http.MethodDelete, item, {{$token}}, "")
+	api.expect(http.StatusNotFound, http.MethodGet, item, {{$token}}, "")
+}

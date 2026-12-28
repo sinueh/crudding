@@ -1,0 +1,29 @@
+{{$name := .name.Pascal -}}
+{{- $empty := and .fields.Owner (eq (len .fields.List) 1) -}}
+import { z } from "zod";
+
+// O banco recusou: valor repetido, referência inexistente ou registro em uso.
+export class {{$name}}ConflictError extends Error {}
+
+export interface {{$name}} {
+  id: number;
+{{- range .fields.List}}
+  {{.Decl}};
+{{- end}}
+}
+
+// Corpo de criação.
+export const {{$name}}Create = z.object({
+{{- range .fields.List}}{{if not .IsOwner}}
+  {{.InDecl}},
+{{- end}}{{end}}{{if not $empty}}
+{{end}}});
+export type {{$name}}Create = z.output<typeof {{$name}}Create>;
+
+// Corpo de alteração: só muda o que vier.
+export const {{$name}}Patch = z.object({
+{{- range .fields.List}}{{if not .IsOwner}}
+  {{.PatchDecl}},
+{{- end}}{{end}}{{if not $empty}}
+{{end}}});
+export type {{$name}}Patch = z.output<typeof {{$name}}Patch>;

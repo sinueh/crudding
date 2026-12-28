@@ -1,0 +1,99 @@
+{
+  "label": "Node",
+  "runtimes": [
+    "ts"
+  ],
+  "frameworks": [
+    "raw",
+    "express",
+    "nest",
+    "fastify"
+  ],
+  "orms": [],
+  "layouts": {
+    "flat": {
+      "main": "src/main.{{.Project.Runtime}}",
+      "env": "src/env.{{.Project.Runtime}}",
+      "routes": "src/routes.{{.Project.Runtime}}",
+      "http": "src/http.{{.Project.Runtime}}",
+      "server": "src/server.{{.Project.Runtime}}",
+      "database": "src/database.{{.Project.Runtime}}",
+      "mongo": "src/mongo.{{.Project.Runtime}}",
+      "auth": "src/auth",
+      "model": "src/{{.name.Kebab}}-model.{{.Project.Runtime}}",
+      "repository": "src/{{.name.Kebab}}-repository.{{.Project.Runtime}}",
+      "service": "src/{{.name.Kebab}}-service.{{.Project.Runtime}}",
+      "handler": "src/{{.name.Kebab}}-controller.{{.Project.Runtime}}",
+      "test": "tests/{{.name.Kebab}}.test.{{.Project.Runtime}}",
+      "tests": "tests"
+    },
+    "layered": {
+      "main": "src/main.{{.Project.Runtime}}",
+      "env": "src/env.{{.Project.Runtime}}",
+      "routes": "src/http/routes.{{.Project.Runtime}}",
+      "http": "src/http/http.{{.Project.Runtime}}",
+      "server": "src/http/server.{{.Project.Runtime}}",
+      "database": "src/database.{{.Project.Runtime}}",
+      "mongo": "src/mongo.{{.Project.Runtime}}",
+      "auth": "src/auth",
+      "model": "src/models/{{.name.Kebab}}.{{.Project.Runtime}}",
+      "repository": "src/repositories/{{.name.Kebab}}-repository.{{.Project.Runtime}}",
+      "service": "src/services/{{.name.Kebab}}-service.{{.Project.Runtime}}",
+      "handler": "src/controllers/{{.name.Kebab}}-controller.{{.Project.Runtime}}",
+      "test": "tests/{{.name.Kebab}}.test.{{.Project.Runtime}}",
+      "tests": "tests"
+    },
+    "modular": {
+      "main": "src/main.{{.Project.Runtime}}",
+      "env": "src/env.{{.Project.Runtime}}",
+      "routes": "src/routes.{{.Project.Runtime}}",
+      "http": "src/shared/http/http.{{.Project.Runtime}}",
+      "server": "src/shared/http/server.{{.Project.Runtime}}",
+      "database": "src/shared/database.{{.Project.Runtime}}",
+      "mongo": "src/shared/mongo.{{.Project.Runtime}}",
+      "auth": "src/modules/auth",
+      "model": "src/modules/{{.name.Kebab}}/{{.name.Kebab}}-model.{{.Project.Runtime}}",
+      "repository": "src/modules/{{.name.Kebab}}/{{.name.Kebab}}-repository.{{.Project.Runtime}}",
+      "service": "src/modules/{{.name.Kebab}}/{{.name.Kebab}}-service.{{.Project.Runtime}}",
+      "handler": "src/modules/{{.name.Kebab}}/{{.name.Kebab}}-controller.{{.Project.Runtime}}",
+      "test": "tests/{{.name.Kebab}}.test.{{.Project.Runtime}}",
+      "tests": "tests"
+    },
+    "hexagonal": {
+      "main": "src/entrypoints/main.{{.Project.Runtime}}",
+      "env": "src/entrypoints/env.{{.Project.Runtime}}",
+      "routes": "src/entrypoints/routes.{{.Project.Runtime}}",
+      "http": "src/adapters/http/http.{{.Project.Runtime}}",
+      "server": "src/adapters/http/server.{{.Project.Runtime}}",
+      "database": "src/adapters/persistence/database.{{.Project.Runtime}}",
+      "mongo": "src/adapters/persistence/mongo.{{.Project.Runtime}}",
+      "auth": "src/auth",
+      "model": "src/domain/{{.name.Kebab}}.{{.Project.Runtime}}",
+      "repository_port": "src/ports/{{.name.Kebab}}-repository.{{.Project.Runtime}}",
+      "repository": "src/adapters/persistence/{{.name.Kebab}}-repository.{{.Project.Runtime}}",
+      "service": "src/application/{{.name.Kebab}}-service.{{.Project.Runtime}}",
+      "handler": "src/adapters/http/{{.name.Kebab}}-controller.{{.Project.Runtime}}",
+      "test": "tests/{{.name.Kebab}}.test.{{.Project.Runtime}}",
+      "tests": "tests"
+    },
+    "clean_arch": {
+      "main": "src/frameworks/main.{{.Project.Runtime}}",
+      "env": "src/frameworks/env.{{.Project.Runtime}}",
+      "routes": "src/frameworks/routes.{{.Project.Runtime}}",
+      "http": "src/frameworks/http/http.{{.Project.Runtime}}",
+      "server": "src/frameworks/http/server.{{.Project.Runtime}}",
+      "database": "src/adapters/repositories/database.{{.Project.Runtime}}",
+      "mongo": "src/adapters/repositories/mongo.{{.Project.Runtime}}",
+      "auth": "src/auth",
+      "model": "src/entities/{{.name.Kebab}}.{{.Project.Runtime}}",
+      "repository_port": "src/use-cases/ports/{{.name.Kebab}}-repository.{{.Project.Runtime}}",
+      "use_cases": "src/use-cases",
+      "repository": "src/adapters/repositories/{{.name.Kebab}}-repository.{{.Project.Runtime}}",
+      "service": "src/adapters/controllers/{{.name.Kebab}}-controller.{{.Project.Runtime}}",
+      "presenter": "src/adapters/presenters/{{.name.Kebab}}-presenter.{{.Project.Runtime}}",
+      "handler": "src/frameworks/http/{{.name.Kebab}}-routes.{{.Project.Runtime}}",
+      "test": "tests/{{.name.Kebab}}.test.{{.Project.Runtime}}",
+      "tests": "tests"
+    }
+  }
+}

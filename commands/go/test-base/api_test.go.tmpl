@@ -1,0 +1,74 @@
+{{$fiber := eq .Project.Framework "fiber" -}}
+package {{.Layout.routes.Package}}
+
+import (
+	"database/sql"
+{{- if $fiber}}
+	"io"
+{{- else}}
+	"net/http"
+{{- end}}
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+{{- if $fiber}}
+
+	"github.com/gofiber/fiber/v2"
+{{- end}}
+)
+
+// O auth não sobe sem JWT_SECRET; nos testes qualquer um serve.
+func init() {
+	if os.Getenv("JWT_SECRET") == "" {
+		os.Setenv("JWT_SECRET", "segredo-usado-somente-nos-testes")
+	}
+}
+
+// testAPI é a API inteira, com dados só deste teste.
+type testAPI struct {
+	t      *testing.T
+	router {{if $fiber}}*fiber.App{{else}}http.Handler{{end}}
+	db     *sql.DB // nil: os dados ficam em memória
+}
+
+// memoryAPI sobe a API com os dados em memória.
+func memoryAPI(t *testing.T) *testAPI {
+	return &testAPI{t: t, router: SetupRouter()}
+}
+
+// request devolve o status e o corpo da resposta. Com token "", vai sem login.
+func (a *testAPI) request(method, path, token, body string) (int, string) {
+	a.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+{{- if $fiber}}
+	res, err := a.router.Test(req, -1)
+	if err != nil {
+		a.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	if err != nil {
+		a.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	return res.StatusCode, string(data)
+{{- else}}
+	recorder := httptest.NewRecorder()
+	a.router.ServeHTTP(recorder, req)
+	return recorder.Code, recorder.Body.String()
+{{- end}}
+}
+
+// expect é o request que falha o teste se o status não for want.
+func (a *testAPI) expect(want int, method, path, token, body string) string {
+	a.t.Helper()
+	code, response := a.request(method, path, token, body)
+	if code != want {
+		a.t.Fatalf("%s %s = %d, want %d: %s", method, path, code, want, response)
+	}
+	return response
+}

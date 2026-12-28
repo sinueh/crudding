@@ -1,0 +1,11 @@
+{{$name := .name.Pascal -}}
+{{- $file := include "use-case" (dict "root" . "action" "list") -}}
+import type { {{$name}} } from "{{importPath $file .Layout.model}}";
+import type { {{$name}}Repository } from "{{importPath $file (include "repository-type-path" .)}}";
+
+{{template "use-case-class" (dict "root" . "class" "List")}}
+
+  async execute({{template "owner-only-param" .}}): Promise<{{$name}}[]> {
+    return this.#repository.findAll({{template "owner-only-arg" .}});
+  }
+}
