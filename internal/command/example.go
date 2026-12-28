@@ -79,6 +79,15 @@ func (s *session) createFromExample(example Example, others []string) error {
 	var p patch.Patch
 	molds := fmt.Sprintf(".crudding/%s/", example.Name)
 	used := map[string]bool{}
+	mod := goModule(s.root)
+	modTemplate := toTemplate(mod, name)
+	withGoMod := func(rel, text string) string {
+		if modTemplate != "" && strings.HasSuffix(rel, ".go") {
+			return strings.ReplaceAll(text, "\""+modTemplate+"/", "\"{{.Project.GoModule}}/")
+		}
+		return text
+	}
+	var goDirs []string
 	for _, source := range example.Files {
 		content, err := s.readRegular(source)
 		if err != nil {
@@ -92,6 +101,11 @@ func (s *session) createFromExample(example Example, others []string) error {
 			}
 			target = path.Join(path.Dir(target), example.Name, path.Base(target))
 		}
+		if strings.HasSuffix(target, ".go") {
+			if pkgDir := path.Dir(target); pkgDir != "." && !mentions(pkgDir, name) {
+				appendNew(&goDirs, pkgDir)
+			}
+		}
 		file := exampleFile{From: path.Base(target), To: toTemplate(target, name)}
 		if used[file.From] {
 			file.From = target
@@ -100,7 +114,7 @@ func (s *session) createFromExample(example Example, others []string) error {
 		if isBinary(content) {
 			file.Raw = true
 		} else {
-			content = []byte(toTemplate(string(content), name))
+			content = []byte(withGoMod(target, toTemplate(string(content), name)))
 			file.From += ".tmpl"
 		}
 		recipe.Files = append(recipe.Files, file)
@@ -126,6 +140,9 @@ func (s *session) createFromExample(example Example, others []string) error {
 			p.Deletes = append(p.Deletes, backup)
 		}
 		blocks := registerBlocks(string(content), string(reference), name, names)
+		if len(blocks) > 0 && strings.HasSuffix(target, ".go") && len(goDirs) > 0 {
+			blocks = withGoImports(blocks, string(content), string(reference), target, mod, goDirs, name)
+		}
 		open, end, ok := commentFor(target)
 		if len(blocks) == 0 || !ok {
 			reason := "não tem linhas que citem " + example.Name
@@ -143,9 +160,9 @@ func (s *session) createFromExample(example Example, others []string) error {
 			}
 			marker += end
 			lines = slices.Insert(lines, block.at, block.indent+marker)
-			insert := exampleInsert{Into: target, Marker: marker}
+			insert := exampleInsert{Into: target, Marker: marker, Unique: block.unique}
 			for _, line := range block.lines {
-				insert.Lines = append(insert.Lines, toTemplate(line, name))
+				insert.Lines = append(insert.Lines, withGoMod(target, toTemplate(line, name)))
 			}
 			recipe.Inserts = slices.Insert(recipe.Inserts, 0, insert)
 			for index := range runs {
@@ -155,7 +172,7 @@ func (s *session) createFromExample(example Example, others []string) error {
 				}
 				// Linhas que a cópia tem diferentes são registradas assim mesmo: o
 				// remove não as acha e avisa.
-				inserts := manifest.NewInserts(target, renamed, false)
+				inserts := manifest.NewInserts(target, renamed, block.unique)
 				if _, at := patch.FindMarked(content, inserts[0].Count, inserts[0].Mark); at >= 0 || len(runs[index].Files) > 0 {
 					runs[index].Inserts = append(runs[index].Inserts, inserts...)
 				}
@@ -207,6 +224,7 @@ type exampleFile struct {
 type exampleInsert struct {
 	Into   string   `json:"into"`
 	Marker string   `json:"marker"`
+	Unique bool     `json:"unique,omitempty"`
 	Lines  []string `json:"lines"`
 }
 
@@ -272,6 +290,61 @@ type registerBlock struct {
 	lines  []string
 	indent string
 	at     int
+	unique bool
+}
+
+// withGoImports acrescenta a blocks os imports Go das pastas goDirs em content
+// (ou em reference, se o exemplo já tinha saído), como inserts unique (avulsas):
+// assim o import continua enquanto houver uma cópia na pasta e sai quando a
+// última é removida.
+func withGoImports(blocks []registerBlock, content, reference, registerTarget, mod string, goDirs []string, name NameValue) []registerBlock {
+	lines := strings.Split(content, "\n")
+	old := strings.Split(reference, "\n")
+	registerDir := path.Dir(registerTarget)
+	matches := func(trimmed, pkgDir string) bool {
+		if strings.HasPrefix(trimmed, "//") {
+			return false
+		}
+		if mod != "" {
+			return strings.Contains(trimmed, "\""+mod+"/"+pkgDir+"\"")
+		}
+		return strings.Contains(trimmed, "/"+pkgDir+"\"") || strings.Contains(trimmed, "\""+pkgDir+"\"")
+	}
+	for _, pkgDir := range goDirs {
+		if pkgDir == registerDir {
+			continue
+		}
+		found := false
+		for index, line := range lines {
+			if mentions(line, name) {
+				continue
+			}
+			if matches(strings.TrimSpace(line), pkgDir) {
+				indent, dedented := dedent([]string{line})
+				blocks = append(blocks, registerBlock{lines: dedented, indent: indent, at: index + 1, unique: true})
+				found = true
+				break
+			}
+		}
+		if !found && reference != "" {
+			for refIndex, line := range old {
+				if mentions(line, name) || !matches(strings.TrimSpace(line), pkgDir) {
+					continue
+				}
+				at := 0
+				for _, prev := range old[:refIndex] {
+					if idx := slices.Index(lines[at:], prev); idx >= 0 && !mentions(prev, name) {
+						at += idx + 1
+					}
+				}
+				indent, dedented := dedent([]string{line})
+				blocks = append(blocks, registerBlock{lines: dedented, indent: indent, at: at, unique: true})
+				break
+			}
+		}
+	}
+	slices.SortStableFunc(blocks, func(a, b registerBlock) int { return a.at - b.at })
+	return blocks
 }
 
 // registerBlocks acha os blocos do exemplo name em content. Se ele já foi tirado
