@@ -217,7 +217,7 @@ func hasConflict(content []byte) bool {
 func conflictLists(content []byte) map[string][]json.RawMessage {
 	lists := map[string][]json.RawMessage{}
 	key := ""
-	for _, line := range strings.Split(string(content), "\n") {
+	for _, line := range linesWithoutDiff3Base(content) {
 		line = strings.TrimSuffix(strings.TrimSpace(line), ",")
 		name, opens := strings.CutSuffix(line, ": [")
 		if !opens {
@@ -230,4 +230,22 @@ func conflictLists(content []byte) map[string][]json.RawMessage {
 		}
 	}
 	return lists
+}
+
+// linesWithoutDiff3Base tira de content as marcas de conflito do git e o bloco
+// base ("|||||||" até "=======") do modo diff3.
+func linesWithoutDiff3Base(content []byte) []string {
+	var kept []string
+	inBase := false
+	for _, line := range strings.Split(string(content), "\n") {
+		switch {
+		case strings.HasPrefix(line, "||||||| "):
+			inBase = true
+		case strings.HasPrefix(line, "======= "), line == "=======", strings.HasPrefix(line, ">>>>>>> "):
+			inBase = false
+		case !inBase && !strings.HasPrefix(line, "<<<<<<< "):
+			kept = append(kept, line)
+		}
+	}
+	return kept
 }
