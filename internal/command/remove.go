@@ -236,7 +236,7 @@ func (s *session) undo(run manifest.Run) error {
 	return nil
 }
 
-// onlyPackageFile diz se a pasta dir só tem o __init__.py, sem contar os
+// onlyPackageFile diz se a pasta dir só tem __init__.py vazios, sem contar os
 // arquivos em removed e as subpastas vazias.
 func (s *session) onlyPackageFile(dir string, removed []string) bool {
 	only := true
@@ -251,11 +251,16 @@ func (s *session) onlyPackageFile(dir string, removed []string) bool {
 			return nil
 		}
 		rel, _ := filepath.Rel(s.root, name)
-		if rel = filepath.ToSlash(rel); entry.Name() != "__init__.py" && !slices.Contains(removed, rel) {
-			only = false
-			return filepath.SkipAll
+		if rel = filepath.ToSlash(rel); slices.Contains(removed, rel) {
+			return nil
 		}
-		return nil
+		if entry.Name() == "__init__.py" {
+			if content, err := os.ReadFile(name); err == nil && strings.TrimSpace(string(content)) == "" {
+				return nil
+			}
+		}
+		only = false
+		return filepath.SkipAll
 	})
 	return only
 }

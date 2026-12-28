@@ -51,3 +51,18 @@ func TestCommandsCreate(t *testing.T) {
 		t.Errorf("user.py voltou diferente:\n%s", got)
 	}
 }
+
+// Em Python, um __init__.py pai não é apagado no remove se uma subpasta ainda
+// guarda código do usuário no próprio __init__.py.
+func TestRemoveKeepsParentInitWhenChildInitEdited(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"job.crud": `{"args": [{"name": "name", "type": "name"}], "packages": ["pkg/sub"], "files": [{"from": "j.tmpl", "to": "pkg/sub/{{.name}}.py"}]}`,
+		"job/j.tmpl": "X = 1\n",
+	})
+	mustAdd(t, root, "job sync")
+	writeFile(t, root, "pkg/sub/__init__.py", "# código do usuário\nEXPORTED = True\n")
+	mustRemove(t, root, "job sync")
+	if !exists(root, "pkg/__init__.py") || !exists(root, "pkg/sub/__init__.py") {
+		t.Errorf("__init__.py apagado indevidamente: pkg=%v sub=%v", exists(root, "pkg/__init__.py"), exists(root, "pkg/sub/__init__.py"))
+	}
+}
