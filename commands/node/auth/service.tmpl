@@ -1,4 +1,4 @@
-{{- $here := printf "%s/service" .Layout.auth -}}
+{{$here := printf "%s/service" .Layout.auth -}}
 {{- $sql := or (eq .Project.Database "postgres") (eq .Project.Database "mysql") -}}
 import { randomUUID } from "node:crypto";
 {{- if $sql}}

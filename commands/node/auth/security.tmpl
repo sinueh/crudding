@@ -1,4 +1,4 @@
-{{- $here := printf "%s/security" .Layout.auth -}}
+{{$here := printf "%s/security" .Layout.auth -}}
 import { {{if .refresh}}createHash, {{end}}randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { errors, jwtVerify, SignJWT } from "jose";
 import type { RequestUser } from "{{importPath $here .Layout.http}}";

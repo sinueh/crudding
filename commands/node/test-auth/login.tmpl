@@ -1,4 +1,4 @@
-{{- $here := printf "%s/login" .Layout.tests -}}
+{{$here := printf "%s/login" .Layout.tests -}}
 import { randomUUID } from "node:crypto";
 import "./api.js";
 import { createAccessToken } from "{{importPath $here (printf "%s/security" .Layout.auth)}}";

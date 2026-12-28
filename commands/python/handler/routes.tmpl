@@ -1,4 +1,4 @@
-{{- $fw := .Project.Framework -}}
+{{$fw := .Project.Framework -}}
 {{- $protected := include "protected" . -}}
 {{- $target := printf "%s_router" .name -}}
 {{- if eq $fw "raw"}}{{$target = printf "handle_%s" .name}}{{else if eq $fw "django"}}{{$target = printf "%s_urls" .name}}{{end -}}

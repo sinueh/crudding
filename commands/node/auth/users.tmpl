@@ -1,4 +1,4 @@
-{{- $here := printf "%s/users" .Layout.auth -}}
+{{$here := printf "%s/users" .Layout.auth -}}
 {{- $sql := or (eq .Project.Database "postgres") (eq .Project.Database "mysql") -}}
 {{- $p1 := "$1"}}{{$p2 := "$2"}}{{$p3 := "$3"}}{{$p4 := "$4"}}{{$p5 := "$5" -}}
 {{- if eq .Project.Database "mysql"}}{{$p1 = "?"}}{{$p2 = "?"}}{{$p3 = "?"}}{{$p4 = "?"}}{{$p5 = "?"}}{{end -}}

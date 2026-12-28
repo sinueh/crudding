@@ -1,4 +1,4 @@
-{{- $repo := printf "%sRepository" .name.Pascal -}}
+{{$repo := printf "%sRepository" .name.Pascal -}}
 {{- $model := printf "%s%s" (pkg "repository" "model") .name.Pascal -}}
 {{- $notFound := printf "%sErr%sNotFound" (pkg "repository" "model") .name.Pascal -}}
 {{- $conflict := printf "%sErr%sConflict" (pkg "repository" "model") .name.Pascal -}}

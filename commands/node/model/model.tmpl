@@ -1,4 +1,4 @@
-{{- $name := .name.Pascal -}}
+{{$name := .name.Pascal -}}
 {{- $empty := and .fields.Owner (eq (len .fields.List) 1) -}}
 import { z } from "zod";
 

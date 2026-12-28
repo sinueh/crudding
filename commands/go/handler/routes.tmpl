@@ -1,4 +1,4 @@
-{{- $fw := .Project.Framework -}}
+{{$fw := .Project.Framework -}}
 {{- $path := printf "/%s" .name -}}
 {{- $handler := printf "%sHandler" .name.Camel -}}
 {{- $protected := include "protected" . -}}

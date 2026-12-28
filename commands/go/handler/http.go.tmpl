@@ -1,4 +1,4 @@
-{{- $handler := printf "%sHandler" .name.Pascal -}}
+{{$handler := printf "%sHandler" .name.Pascal -}}
 {{- $models := pkg "handler" "model" -}}
 {{- $types := pkg "handler" "types" -}}
 {{- $svcKey := "service" -}}

@@ -1,4 +1,4 @@
-{{- $fw := .Project.Framework -}}
+{{$fw := .Project.Framework -}}
 {{- $module := .Layout.handler.Module -}}
 {{- $noqa := ""}}{{if eq $fw "django"}}{{$noqa = "  # noqa: E402"}}{{end -}}
 {{if eq $fw "raw"}}from {{$module}} import handle as handle_{{.name}}

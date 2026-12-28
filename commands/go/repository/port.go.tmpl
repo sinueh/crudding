@@ -1,4 +1,4 @@
-{{- $model := printf "%s%s" (pkg "repository_port" "model") .name.Pascal -}}
+{{$model := printf "%s%s" (pkg "repository_port" "model") .name.Pascal -}}
 package {{.Layout.repository_port.Package}}
 
 import (

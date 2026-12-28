@@ -1,4 +1,4 @@
-{{- $here := printf "%s/middleware" .Layout.auth -}}
+{{$here := printf "%s/middleware" .Layout.auth -}}
 import { HttpError, type HttpRequest, type RequestUser, type Route } from "{{importPath $here .Layout.http}}";
 import { readAccessToken } from "./security.js";
 

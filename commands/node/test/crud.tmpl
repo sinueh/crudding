@@ -1,4 +1,4 @@
-{{- $protected := include "protected" . -}}
+{{$protected := include "protected" . -}}
 {{- $role := "user"}}{{if .roles}}{{$role = index .roles 0}}{{end -}}
 {{- $roundTrip := or (eq .fields.Store "memory") (not .fields.HasRequiredRef) -}}
 {{- $only := ""}}{{$with := ""}}{{if $protected}}{{$only = ", { token }"}}{{$with = "token, "}}{{end -}}

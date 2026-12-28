@@ -1,4 +1,4 @@
-{{- $slash := ""}}{{if eq .Project.Framework "django"}}{{$slash = "/"}}{{end -}}
+{{$slash := ""}}{{if eq .Project.Framework "django"}}{{$slash = "/"}}{{end -}}
 {{- if eq .Project.Framework "django"}}
 import importlib
 {{- end}}

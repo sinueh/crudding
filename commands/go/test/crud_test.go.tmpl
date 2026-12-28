@@ -1,4 +1,4 @@
-{{- $protected := include "protected" . -}}
+{{$protected := include "protected" . -}}
 {{- $token := `""`}}{{if $protected}}{{$token = "token"}}{{end -}}
 {{- $role := "user"}}{{if .roles}}{{$role = index .roles 0}}{{end -}}
 package {{.Layout.test.Package}}

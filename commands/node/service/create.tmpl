@@ -1,4 +1,4 @@
-{{- $name := .name.Pascal -}}
+{{$name := .name.Pascal -}}
 {{- $file := include "use-case" (dict "root" . "action" "create") -}}
 import type { {{$name}}, {{$name}}Create } from "{{importPath $file .Layout.model}}";
 import type { {{$name}}Repository } from "{{importPath $file (include "repository-type-path" .)}}";

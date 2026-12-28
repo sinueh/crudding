@@ -1,4 +1,4 @@
-{{- $name := .name.Pascal -}}
+{{$name := .name.Pascal -}}
 import type { {{$name}}Create, {{$name}}Patch } from "{{importPath .Layout.service .Layout.model}}";
 import { Create{{$name}} } from "{{importPath .Layout.service (include "use-case" (dict "root" . "action" "create"))}}";
 import { Delete{{$name}} } from "{{importPath .Layout.service (include "use-case" (dict "root" . "action" "delete"))}}";

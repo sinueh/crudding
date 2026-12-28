@@ -1,4 +1,4 @@
-{{- $here := printf "%s/routes" .Layout.auth -}}
+{{$here := printf "%s/routes" .Layout.auth -}}
 import { z } from "zod";
 import { parseBody, type Route } from "{{importPath $here .Layout.http}}";
 import { authenticate } from "./middleware.js";

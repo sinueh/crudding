@@ -1,4 +1,4 @@
-{{- $svc := printf "%sService" .name.Pascal -}}
+{{$svc := printf "%sService" .name.Pascal -}}
 {{- $models := pkg "service" "model" -}}
 {{- $types := pkg "service" "types" -}}
 {{- $response := printf "%s%sResponse" $types .name.Pascal -}}

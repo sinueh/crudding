@@ -1,4 +1,4 @@
-{{- $here := printf "%s/database" .Layout.tests -}}
+{{$here := printf "%s/database" .Layout.tests -}}
 import { randomUUID } from "node:crypto";
 import { after } from "node:test";
 import mysql from "mysql2/promise";

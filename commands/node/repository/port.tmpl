@@ -1,4 +1,4 @@
-{{- $name := .name.Pascal -}}
+{{$name := .name.Pascal -}}
 // O que as regras de {{.name}} precisam do armazenamento. Quem implementa é
 // {{template "repository-class" .}}, em {{.Layout.repository.Dir}}.
 import type { {{$name}} } from "{{importPath .Layout.repository_port .Layout.model}}";

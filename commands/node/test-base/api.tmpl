@@ -1,4 +1,4 @@
-{{- $here := printf "%s/api" .Layout.tests -}}
+{{$here := printf "%s/api" .Layout.tests -}}
 import assert from "node:assert/strict";
 import { after } from "node:test";
 // Estes preparam o ambiente: vêm antes de qualquer import da aplicação.

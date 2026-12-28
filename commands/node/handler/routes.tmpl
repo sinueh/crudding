@@ -1,4 +1,4 @@
-{{- $routes := printf "%sRoutes(new %s(new %s()))" .name.Camel (include "service-class" .) (include "repository-class" .) -}}
+{{$routes := printf "%sRoutes(new %s(new %s()))" .name.Camel (include "service-class" .) (include "repository-class" .) -}}
 {{- $options := "" -}}
 {{- if and .roles .read}}{{$options = printf ", { roles: [%s], publicRead: true }" (quoted .roles)}}
 {{- else if .roles}}{{$options = printf ", { roles: [%s] }" (quoted .roles)}}

@@ -1,4 +1,4 @@
-{{- $rt := .Project.Runtime -}}
+{{$rt := .Project.Runtime -}}
 # {{.Project.Name}}
 
 API em Node ({{if eq .Project.Framework "raw"}}node:http{{else}}{{.Project.Framework}}{{end}}, TypeScript), arquitetura {{.Project.Architecture}}.

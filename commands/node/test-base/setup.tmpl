@@ -1,4 +1,4 @@
-{{- if .Layout.Has "env"}}import "{{importPath (printf "%s/setup" .Layout.tests) .Layout.env}}";
+{{if .Layout.Has "env"}}import "{{importPath (printf "%s/setup" .Layout.tests) .Layout.env}}";
 
 {{end -}}
 // O auth não sobe sem JWT_SECRET; nos testes qualquer um serve.

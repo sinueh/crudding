@@ -1,4 +1,4 @@
-{{- if eq .Project.Framework "fastapi" -}}
+{{if eq .Project.Framework "fastapi" -}}
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from {{.Layout.auth.Module}}.middlewares import get_current_user

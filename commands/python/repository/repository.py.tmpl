@@ -1,4 +1,4 @@
-{{- if eq .fields.Store "sql" -}}
+{{if eq .fields.Store "sql" -}}
 from contextlib import closing
 {{- if eq .fields.Dialect "mysql"}}
 from datetime import datetime, timezone
