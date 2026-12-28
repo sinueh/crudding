@@ -57,6 +57,29 @@ func Update(name string) (Pack, bool, error) {
 	return Pack{Name: name, Dir: filepath.Join(store.Dir, name), Commands: names, Remote: origin}, updated, nil
 }
 
+// PackRemotes devolve as origens git dos pacotes instalados em UserDir.
+func PackRemotes() (map[string]remote.Remote, error) {
+	dir, err := UserDir()
+	if err != nil {
+		return nil, err
+	}
+	return remote.Store{Dir: dir}.Remotes()
+}
+
+// PackOrigin devolve o registro de versão (sem credenciais) do pacote name, se
+// ele foi baixado com "crudding commands pull".
+func PackOrigin(name string) (manifest.Template, bool) {
+	remotes, err := PackRemotes()
+	if err != nil {
+		return manifest.Template{}, false
+	}
+	origin, ok := remotes[name]
+	if !ok || origin.URL == "" || origin.Commit == "" {
+		return manifest.Template{}, false
+	}
+	return manifest.Template{Name: name, URL: origin.Public(), Path: origin.Path, Ref: origin.Ref, Commit: origin.Commit}, true
+}
+
 // installPack copia os comandos de source para target e devolve os nomes deles.
 // Se source é um projeto com .crudding/commands, usa essa pasta. Recusa symlinks
 // e pacotes com uma receita inválida.

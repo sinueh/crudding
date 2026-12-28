@@ -32,7 +32,10 @@ type UpdateOptions struct {
 	From string
 	// Template é o nome de um template baixado com pull, pelo mesmo motivo.
 	Template string
-	DryRun   bool
+	// Pack é o nome de um pacote de comandos (crudding commands pull) a atualizar
+	// no lugar do template principal.
+	Pack   string
+	DryRun bool
 	// Force aceita o lado do template nos conflitos; sem ele, um conflito impede o
 	// update (ver ErrConflicts).
 	Force bool
@@ -46,6 +49,8 @@ var ErrConflicts = errors.New("há trechos que mudaram nos dois lados")
 type ProjectUpdate struct {
 	command.Result
 	Template string
+	// Pack é preenchido quando o update (ou rollback) é de um pacote de comandos.
+	Pack     string
 	From, To string // versões, para mostrar
 	// UpToDate diz que não havia o que fazer.
 	UpToDate bool
@@ -56,7 +61,9 @@ type ProjectUpdate struct {
 
 // snapshot é o que um update mudou, guardado em manifest.UpdatesDir.
 type snapshot struct {
-	// From é nil se o project.crud não dizia o template.
+	// Pack é o nome do pacote de comandos, quando o update foi de um pacote.
+	Pack string `json:"pack,omitempty"`
+	// From é nil se o project.crud não dizia o template (ou o pacote).
 	From    *manifest.Template `json:"from,omitempty"`
 	To      manifest.Template  `json:"to"`
 	Changes []change           `json:"changes"`
@@ -125,6 +132,10 @@ func Versions(root, name string) (manifest.Template, []ListedVersion, error) {
 	if err != nil {
 		return manifest.Template{}, nil, err
 	}
+	return listRepoVersions(origin, current)
+}
+
+func listRepoVersions(origin remote.Remote, current manifest.Template) (manifest.Template, []ListedVersion, error) {
 	repo, err := remote.Open(origin)
 	if err != nil {
 		return manifest.Template{}, nil, err
@@ -150,10 +161,17 @@ func Versions(root, name string) (manifest.Template, []ListedVersion, error) {
 	return current, list, nil
 }
 
-// UpdateProject leva o projeto em root para outra versão do template dele, mais
-// nova ou mais antiga: gera o projeto nas duas versões e aplica a diferença,
-// mantendo o que o projeto mudou. É tudo ou nada, e o RollbackProject desfaz.
+// UpdateProject leva o projeto em root para outra versão do template dele (ou de
+// um pacote de comandos, com options.Pack), mais nova ou mais antiga: gera o
+// projeto nas duas versões e aplica a diferença, mantendo o que o projeto mudou.
+// É tudo ou nada, e o RollbackProject desfaz.
 func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
+	if options.Pack != "" && options.Template != "" {
+		return ProjectUpdate{}, errors.New("não use --template e --pack juntos")
+	}
+	if options.Pack != "" {
+		return updatePack(root, options)
+	}
 	saved, err := manifest.Load(root)
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -270,7 +288,16 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	if m.Template == nil || *m.Template != saved.To {
+	if saved.Pack != "" {
+		recorded, ok := m.Packs[saved.Pack]
+		if !ok || recorded != saved.To {
+			now := "outra"
+			if ok {
+				now = recorded.Version()
+			}
+			return ProjectUpdate{}, fmt.Errorf("o último update guardado levou o pacote %s para %s, mas ele está em %s (o git trocou os arquivos?); para ir a outra versão: crudding update --pack %s <versão>", saved.Pack, saved.To.Version(), now, saved.Pack)
+		}
+	} else if m.Template == nil || *m.Template != saved.To {
 		now := "outra"
 		if m.Template != nil {
 			now = m.Template.Version()
@@ -278,7 +305,7 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 		return ProjectUpdate{}, fmt.Errorf("o último update guardado levou o projeto para %s, mas ele está em %s (o git trocou os arquivos?); para ir a outra versão: crudding update <versão>", saved.To.Version(), now)
 	}
 
-	update := ProjectUpdate{Template: saved.To.Name, From: saved.To.Version(), To: "antes do update"}
+	update := ProjectUpdate{Template: saved.To.Name, Pack: saved.Pack, From: saved.To.Version(), To: "antes do update"}
 	if saved.From != nil {
 		update.To = saved.From.Version()
 	}
@@ -314,7 +341,18 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	restored := saved.Before // byte a byte, se nada mudou depois do update
 	if !current.Equal(saved.After) {
 		merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, nil)
-		merged.Template = saved.From
+		if saved.Pack != "" {
+			if merged.Packs == nil {
+				merged.Packs = map[string]manifest.Template{}
+			}
+			if saved.From != nil {
+				merged.Packs[saved.Pack] = *saved.From
+			} else {
+				delete(merged.Packs, saved.Pack)
+			}
+		} else {
+			merged.Template = saved.From
+		}
 		renamePaths(&merged, changes.renamed)
 		if restored, err = manifest.Encode(merged); err != nil {
 			return ProjectUpdate{}, err
@@ -413,6 +451,10 @@ func (p replayPlan) allowsAdd(line string) bool {
 // um que colide por once/conflicts com um comando novo do template (incompatible)
 // continua em base e vira conflito no project.crud.
 func generateBoth(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest, history targetSnapshotHistory) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
+	return generateBothWithPacks(repo, base, theirs, templateName, ours, history, nil, nil)
+}
+
+func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest, history targetSnapshotHistory, basePacks, theirsPacks map[string]string) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
 	skipRem, skipBaseAdd, skipTheirsAdd := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	incompatible = map[string]string{}
 	for {
@@ -420,11 +462,11 @@ func generateBoth(repo *remote.Repo, base, theirs, templateName string, ours man
 		var own replayTried
 		var baseName string
 		basePlan := replayPlan{skipRem: skipRem, skipAdd: skipBaseAdd}
-		if baseTree, baseManifest, baseName, own, baseFailed, err = generate(repo, base, templateName, ours, basePlan); err != nil {
+		if baseTree, baseManifest, baseName, own, baseFailed, err = generateWithPacks(repo, base, templateName, ours, basePlan, basePacks); err != nil {
 			return
 		}
 		theirsPlan := replayPlan{allow: &own, history: history, skipRem: skipRem, skipAdd: skipTheirsAdd}
-		if theirsTree, theirsManifest, _, _, theirsFailed, err = generate(repo, theirs, templateName, ours, theirsPlan, baseName); err != nil {
+		if theirsTree, theirsManifest, _, _, theirsFailed, err = generateWithPacks(repo, theirs, templateName, ours, theirsPlan, theirsPacks, baseName); err != nil {
 			return
 		}
 		if baseFailed.empty() && theirsFailed.empty() {
@@ -473,15 +515,15 @@ func conflictingTemplateCommand(failure error, theirs manifest.Manifest) (string
 // plan: assim, o código que elas geraram também vai para a versão nova. As
 // migrações delas ficam de fora, porque já podem ter sido aplicadas. Devolve o
 // nome de origem no commit, as ações tentadas e as que falharam.
-func generate(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, extraFrom ...string) (tree, manifest.Manifest, string, replayTried, replayFailures, error) {
-	files, m, sourceName, tried, failed, err := generateAt(repo, commit, templateName, ours, plan, extraFrom...)
+func generateWithPacks(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, extraFrom ...string) (tree, manifest.Manifest, string, replayTried, replayFailures, error) {
+	files, m, sourceName, tried, failed, err := generateAt(repo, commit, templateName, ours, plan, packOverrides, extraFrom...)
 	if err != nil {
 		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, fmt.Errorf("template no commit %.8s: %w", commit, err)
 	}
 	return files, m, sourceName, tried, failed, nil
 }
 
-func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, extraFrom ...string) (tree, manifest.Manifest, string, replayTried, replayFailures, error) {
+func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, extraFrom ...string) (tree, manifest.Manifest, string, replayTried, replayFailures, error) {
 	source, err := repo.Checkout(commit)
 	if err != nil {
 		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, err
@@ -505,7 +547,7 @@ func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Ma
 	if _, err := copyProject(saved, target, ours.Name, nil); err != nil {
 		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, err
 	}
-	m, tried, failed, err := replay(target, ours, plan)
+	m, tried, failed, err := replayWithPacks(target, ours, plan, packOverrides)
 	if err != nil {
 		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, err
 	}
@@ -525,13 +567,18 @@ func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Ma
 			run.Kept = ours.Commands[own].Kept
 		}
 	}
+	files, err := readTreeFiltered(target, kept)
+	return files, m, sourceName, tried, failed, err
+}
+
+func readTreeFiltered(target string, skip map[string]bool) (tree, error) {
 	files := tree{}
-	err = filepath.WalkDir(target, func(name string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(target, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		rel, err := filepath.Rel(target, name)
-		if rel = filepath.ToSlash(rel); err != nil || isManifest(rel) || kept[rel] {
+		if rel = filepath.ToSlash(rel); err != nil || isManifest(rel) || skip[rel] {
 			return err
 		}
 		info, err := entry.Info()
@@ -542,20 +589,20 @@ func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Ma
 		files[rel] = &file{content, info.Mode().Perm()&0o100 != 0}
 		return err
 	})
-	return files, m, sourceName, tried, failed, err
+	return files, err
 }
 
-// replay desfaz em root os comandos do template que ours removeu e executa, cada
-// uma sozinha, as linhas que ours digitou e root não tem (ver generate),
-// devolvendo o manifesto de root com o que elas fizeram marcado (Replayed).
-func replay(root string, ours manifest.Manifest, plan replayPlan) (manifest.Manifest, replayTried, replayFailures, error) {
+// replayWithPacks desfaz em root os comandos do template que ours removeu e
+// executa, cada uma sozinha, as linhas que ours digitou e root não tem (ver
+// generate), devolvendo o manifesto de root com o que elas fizeram marcado.
+func replayWithPacks(root string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string) (manifest.Manifest, replayTried, replayFailures, error) {
 	tried := replayTried{removed: map[string]bool{}, added: map[string]bool{}}
 	failed := replayFailures{removed: map[string]error{}, added: map[string]error{}}
 	m, err := replayRemovals(root, ours, plan, &tried, &failed)
 	if err != nil {
 		return manifest.Manifest{}, replayTried{}, replayFailures{}, err
 	}
-	m, err = replayAdditions(root, m, ours, plan, &tried, &failed)
+	m, err = replayAdditions(root, m, ours, plan, packOverrides, &tried, &failed)
 	if err != nil {
 		return manifest.Manifest{}, replayTried{}, replayFailures{}, err
 	}
@@ -588,7 +635,7 @@ func replayRemovals(root string, ours manifest.Manifest, plan replayPlan, tried 
 	return command.Load(root)
 }
 
-func replayAdditions(root string, m, ours manifest.Manifest, plan replayPlan, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {
+func replayAdditions(root string, m, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {
 	own := map[string]bool{}
 	for _, run := range m.Commands {
 		own[run.Key()] = true
@@ -606,7 +653,7 @@ func replayAdditions(root string, m, ours manifest.Manifest, plan replayPlan, tr
 	if len(steps) == 0 {
 		return m, nil
 	}
-	catalog, err := command.OpenCatalog(root)
+	catalog, err := command.OpenCatalogWithPacks(root, packOverrides)
 	if err != nil {
 		return manifest.Manifest{}, err
 	}
@@ -620,7 +667,7 @@ func replayAdditions(root string, m, ours manifest.Manifest, plan replayPlan, tr
 			failed.added[line] = err
 		}
 	}
-	if m, err = command.Load(root); err != nil {
+	if m, err = command.LoadWithCatalog(root, catalog); err != nil {
 		return manifest.Manifest{}, err
 	}
 	for index := range m.Commands {

@@ -39,6 +39,11 @@ func load(root string, catalog *Catalog) (manifest.Manifest, error) {
 	return resolve(root, m, catalog), nil
 }
 
+// LoadWithCatalog lê o projeto em root usando catalog para resolver as receitas.
+func LoadWithCatalog(root string, catalog *Catalog) (manifest.Manifest, error) {
+	return load(root, catalog)
+}
+
 // Resolve completa m, lido de outros arquivos, como Load faz com o do projeto.
 func Resolve(root string, m manifest.Manifest) (manifest.Manifest, error) {
 	catalog, err := OpenCatalog(root)

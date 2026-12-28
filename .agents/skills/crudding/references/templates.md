@@ -45,12 +45,14 @@ Para algo além de trocar o nome (campos, opções), escreva a receita: [command
 Vale para templates que estão num repositório git (pode ser uma pasta local: `crudding template pull ../api-padrao`). As versões são as tags: `git tag v3`. Dentro do projeto:
 
 ```sh
-crudding update list               # as versões; mostra a atual e a mais nova
-crudding update --dry-run          # o que mudaria, sem gravar
-crudding update                    # a mais nova; o mesmo que crudding update latest
-crudding update v3                 # uma tag (ou 3), branch ou commit, mais novo ou mais antigo
-crudding update v3 --force         # nos conflitos, fica com o do template
-crudding update rollback           # desfaz o último; repita para os anteriores
+crudding update list                          # as versões; mostra a atual e a mais nova (--pack <pacote> para pacotes)
+crudding update --dry-run                     # o que mudaria, sem gravar
+crudding update                               # a mais nova; o mesmo que crudding update latest
+crudding update v3                            # uma tag (ou 3), branch ou commit, mais novo ou mais antigo
+crudding update v3 --force                    # nos conflitos, fica com o do template
+crudding update --pack iac v2                 # atualiza um pacote de comandos (crudding commands pull) com merge 3-vias
+crudding update --all                         # atualiza o template e todos os pacotes registrados no project.crud
+crudding update rollback                      # desfaz o último; repita para os anteriores
 ```
 
 - **Mais nova** é a maior tag de versão (`v3`, `3.1`, `v3.1.4`), sem contar pré-lançamentos (`v4.0.0-rc.1`). Sem tags, é o topo da branch padrão. Um projeto que está numa branch (`crudding update main`) vai ao topo dela.

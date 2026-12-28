@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,16 +64,21 @@ func runInfo(args []string, stdout io.Writer) error {
 			Framework    string             `json:"framework"`
 			Architecture string             `json:"architecture"`
 			Vars         map[string]string  `json:"vars"`
-			Layout       map[string]string  `json:"layout"`
-			Template     *manifest.Template `json:"template,omitempty"`
-			Commands     []executedCommand  `json:"commands"`
-			Routes       []string           `json:"routes"`
-		}{m.Name, root, m.Language, m.Runtime, m.Framework, m.Architecture, m.Vars(), m.Layout, m.Template, executed, routes})
+			Layout       map[string]string            `json:"layout"`
+			Template     *manifest.Template           `json:"template,omitempty"`
+			Packs        map[string]manifest.Template `json:"packs,omitempty"`
+			Commands     []executedCommand            `json:"commands"`
+			Routes       []string                     `json:"routes"`
+		}{m.Name, root, m.Language, m.Runtime, m.Framework, m.Architecture, m.Vars(), m.Layout, m.Template, m.Packs, executed, routes})
 	}
 
 	fmt.Fprintf(stdout, "%s (%s)\n%s\n", m.Name, root, m.Stack())
 	if m.Template != nil {
 		fmt.Fprintf(stdout, "template: %s %s\n", m.Template.Name, m.Template.Version())
+	}
+	for _, name := range slices.Sorted(maps.Keys(m.Packs)) {
+		pack := m.Packs[name]
+		fmt.Fprintf(stdout, "pacote: %s %s\n", pack.Name, pack.Version())
 	}
 	if run := m.Vars()["Run"]; run != "" {
 		fmt.Fprintf(stdout, "rodar: %s\n", run)

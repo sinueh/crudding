@@ -330,9 +330,10 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 		return result, fmt.Errorf("copiar %s: %w", source, err)
 	}
 
-	// A stack não é trocada: um template chamado "go" não muda a linguagem.
+	// A stack e as origens remotas não são trocadas: um template chamado "go" não
+	// muda a linguagem nem a URL de um pacote.
 	for key, value := range config {
-		if !slices.Contains([]string{"version", "language", "runtime", "framework", "architecture", "ignore"}, key) {
+		if !slices.Contains([]string{"version", "language", "runtime", "framework", "architecture", "ignore", "template", "packs"}, key) {
 			config[key] = renameValue(rename, value)
 		}
 	}

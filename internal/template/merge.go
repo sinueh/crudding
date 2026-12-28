@@ -1308,6 +1308,7 @@ func mergeManifest(base, ours, theirs manifest.Manifest, incompatible map[string
 	}
 
 	merged.Ignore = mergeList(base.Ignore, ours.Ignore, theirs.Ignore)
+	merged.Packs = maps.Clone(ours.Packs)
 
 	// Só os comandos que alguém digitou: os outros vêm com eles. Os de replay não
 	// são do template.

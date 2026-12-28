@@ -74,6 +74,7 @@ type Recipe struct {
 	Next     []string `json:"next"`
 	Warnings []string `json:"warnings"`
 
+	source    string  // origem da receita (ProjectLabel, BuiltinLabel ou nome do pacote)
 	templates fs.FS   // a pasta da receita
 	partials  []fs.FS // pastas com {{define}} comuns, as de maior prioridade por último
 }

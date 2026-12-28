@@ -58,6 +58,12 @@ func UserDir() (string, error) {
 // OpenCatalog abre as origens para o projeto em root ("" fora de um projeto).
 // As pastas em disco são lidas por um os.Root, então symlinks não saem delas.
 func OpenCatalog(root string) (*Catalog, error) {
+	return OpenCatalogWithPacks(root, nil)
+}
+
+// OpenCatalogWithPacks é o OpenCatalog substituindo (ou acrescentando) as pastas
+// dos pacotes citados em overrides (nome -> pasta, ou pasta com .crudding/commands).
+func OpenCatalogWithPacks(root string, overrides map[string]string) (*Catalog, error) {
 	catalog := &Catalog{}
 	add := func(label, dir string) error {
 		opened, err := os.OpenRoot(dir)
@@ -70,6 +76,12 @@ func OpenCatalog(root string) (*Catalog, error) {
 		catalog.sources = append(catalog.sources, source{label: label, files: opened.FS()})
 		catalog.close = append(catalog.close, opened.Close)
 		return nil
+	}
+	packDir := func(dir string) string {
+		if inner := filepath.Join(dir, filepath.FromSlash(manifest.CommandsDir)); isDir(inner) {
+			return inner
+		}
+		return dir
 	}
 	if root != "" {
 		if err := add(ProjectLabel, filepath.Join(root, filepath.FromSlash(manifest.CommandsDir))); err != nil {
@@ -84,9 +96,22 @@ func OpenCatalog(root string) (*Catalog, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("ler %s: %w", userDir, err)
 	}
+	seen := map[string]bool{}
 	for _, pack := range packs {
 		if pack.IsDir() && !strings.HasPrefix(pack.Name(), ".") {
-			if err := add(pack.Name(), filepath.Join(userDir, pack.Name())); err != nil {
+			dir := filepath.Join(userDir, pack.Name())
+			if override, ok := overrides[pack.Name()]; ok {
+				dir = packDir(override)
+			}
+			if err := add(pack.Name(), dir); err != nil {
+				return nil, err
+			}
+			seen[pack.Name()] = true
+		}
+	}
+	for _, name := range sortedKeys(overrides) {
+		if !seen[name] {
+			if err := add(name, packDir(overrides[name])); err != nil {
 				return nil, err
 			}
 		}
@@ -125,6 +150,13 @@ func languageDirs(language string) []string {
 	return []string{language, "."}
 }
 
+// SourceOf devolve o nome da origem de name (ProjectLabel, BuiltinLabel ou o
+// nome do pacote), se existir.
+func (c *Catalog) SourceOf(language, name string) (string, bool) {
+	src, _, ok := c.find(language, name)
+	return src.label, ok
+}
+
 // Load lê e valida a receita name para a linguagem do projeto.
 func (c *Catalog) Load(language, name string) (Recipe, error) {
 	if !namePattern.MatchString(name) {
@@ -143,6 +175,7 @@ func (c *Catalog) Load(language, name string) (Recipe, error) {
 	if err != nil {
 		return Recipe{}, fmt.Errorf("%s: %w", label, err)
 	}
+	recipe.source = src.label
 	if language != "" && len(recipe.Languages) > 0 && !slices.Contains(recipe.Languages, language) {
 		return Recipe{}, errOtherLanguage{name, language, recipe.Languages}
 	}

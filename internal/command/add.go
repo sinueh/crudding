@@ -236,6 +236,16 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 	if s.replay {
 		return nil
 	}
+	if recipe.source != "" && recipe.source != ProjectLabel && recipe.source != BuiltinLabel {
+		if _, exists := s.m.Packs[recipe.source]; !exists {
+			if origin, ok := PackOrigin(recipe.source); ok {
+				if s.m.Packs == nil {
+					s.m.Packs = map[string]manifest.Template{}
+				}
+				s.m.Packs[recipe.source] = origin
+			}
+		}
+	}
 	s.result.Keys = append(s.result.Keys, run.Key())
 	return s.report(recipe, scope, run)
 }

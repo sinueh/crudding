@@ -147,12 +147,14 @@ A template brings its own commands, the ones in its `.crudding/commands/`, so `c
 When the template lives in a git repository, its tags are its versions. Inside a project made from it:
 
 ```sh
-crudding update --dry-run        # what would change
-crudding update                  # to the newest version (same as: update latest)
-crudding update v3               # to a tag, branch or commit, newer or older
-crudding update v3 --force       # where both sides changed the same lines, take the template's; your added lines stay
-crudding update list
-crudding update rollback         # undo the last update
+crudding update --dry-run            # what would change
+crudding update                      # to the newest version (same as: update latest)
+crudding update v3                   # to a tag, branch or commit, newer or older
+crudding update v3 --force           # where both sides changed the same lines, take the template's; your added lines stay
+crudding update --pack iac v2        # update a command pack (crudding commands pull) with the same three-way merge
+crudding update --all                # update the template and every command pack recorded in project.crud
+crudding update list [--pack iac]
+crudding update rollback             # undo the last update (template or pack)
 ```
 
 Only what changed in the template between the two versions is applied, as a three-way merge: your edits stay. The commands you ran in the project are run again on both versions, so the code they generated follows the new recipes, framework or architecture, with your edits; their migrations never change. Lines you added are kept even next to lines the template changed, between lines it bumped, or at the same spot where it added others (dependencies, routes; outside a crudding marker you get a warning to check for duplicates); changes to different lines stay even when the lines are neighbours; JSON files (`package.json`) are merged key by key; a file the template renamed takes your edits, the commands' records and the `layout` with it; new template migrations are renumbered after yours, and migrations you already have never change or go away, not even with `--force` or when going back to an older version (you get a warning instead, and a conflict when both sides changed it); lockfiles changed on both sides keep your version, to be regenerated. If both sides changed the same lines, the command shows them and fails without writing anything; `--force` takes the template's version of those lines and keeps the lines you only added. `project.crud` records the template and version when the project is created with `template use` from a template downloaded with `template pull`; for older projects, say it once: `crudding update v3 --template base-api --from v2`.

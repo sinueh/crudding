@@ -52,6 +52,9 @@ type Manifest struct {
 	Ignore []string `json:"ignore,omitempty"`
 	// Template é de onde o projeto veio, para o "crudding update".
 	Template *Template `json:"template,omitempty"`
+	// Packs são os pacotes de comandos (crudding commands pull) usados pelo projeto,
+	// pelo nome do pacote, para o "crudding update --pack".
+	Packs map[string]Template `json:"packs,omitempty"`
 	// Commands são as execuções de "crudding add", na ordem, incluindo as disparadas
 	// por use. No project.crud, só as linhas (ver store.go).
 	Commands []Run `json:"-"`
