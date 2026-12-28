@@ -173,3 +173,35 @@ func TestTemplateRejections(t *testing.T) {
 		t.Errorf("sobrou %v", entries)
 	}
 }
+
+// Os caminhos "from" e os nomes de comandos em .crudding/commands/ não mudam
+// quando coincidem com o nome do template, mas os destinos do projeto mudam.
+func TestTemplatePreservesRecipeFromPaths(t *testing.T) {
+	templatesDir(t)
+	source := filepath.Join(t.TempDir(), "clinic")
+	writeFile(t, source, manifest.FileName, `{"version": 3, "name": "clinic", "language": "python", "framework": "raw", "architecture": "flat", "layout": {}, "commands": []}`)
+	writeFile(t, source, ".crudding/commands/clinic-base.crud", `{"summary": "base clinic", "files": [{"from": "clinic_init.py.tmpl", "to": "src/clinic/init.py"}]}`)
+	writeFile(t, source, ".crudding/commands/clinic-base/clinic_init.py.tmpl", "APP = 'clinic'\n")
+	writeFile(t, source, ".crudding/commands/job.crud", `{
+  "summary": "clinic job",
+  "args": [{"name": "name", "type": "name"}],
+  "use": [{"command": "clinic-base"}],
+  "requires": ["clinic-base"],
+  "files": [{"from": "clinic_job.py.tmpl", "to": "src/clinic/{{.name}}_job.py"}]
+}`)
+	writeFile(t, source, ".crudding/commands/job/clinic_job.py.tmpl", "from clinic import init\nJOB = '{{.name}}'\n")
+
+	if _, _, err := template.Save(source, "clinic"); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "medflow")
+	if _, err := template.Use("clinic", target, "medflow", []command.Step{{Command: "job", Args: []string{"sync"}}}); err != nil {
+		t.Fatalf("Use falhou: %v", err)
+	}
+	if got := readFile(t, target, "src/medflow/sync_job.py"); !strings.Contains(got, "from medflow import init") {
+		t.Errorf("sync_job.py = %q", got)
+	}
+	if !exists(target, "src/medflow/init.py") {
+		t.Error("faltou src/medflow/init.py")
+	}
+}

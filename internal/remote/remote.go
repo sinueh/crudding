@@ -180,7 +180,7 @@ func (r Remote) clone() (source, commit string, cleanup func(), err error) {
 		}
 	}()
 
-	repo := filepath.Join(tmp, "repo")
+	repo := filepath.Join(tmp, r.repoDirName())
 	args := []string{"-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet", "--no-tags"}
 	if r.Ref != "" {
 		args = append(args, "--branch", r.Ref)
@@ -202,6 +202,13 @@ func (r Remote) clone() (source, commit string, cleanup func(), err error) {
 		return "", "", nil, err
 	}
 	return source, commit, removeTmp, nil
+}
+
+func (r Remote) repoDirName() string {
+	if name := r.defaultName(); project.ValidateName(name) == nil {
+		return name
+	}
+	return "repo"
 }
 
 // subdir devolve a pasta pedida dentro de repo: a raiz ou Path.

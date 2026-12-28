@@ -4,6 +4,7 @@
 package template
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -222,8 +223,9 @@ func Update(name string) (Info, command.Result, bool, error) {
 // copyProject copia o projeto de source para target, que não pode existir, com o
 // nome trocado para name nos caminhos e nos textos. Um project.crud da versão
 // antiga é convertido na cópia; source nunca muda. origin é o template que o
-// "crudding update" vai seguir no projeto; nil se não houver.
-func copyProject(source, target, name string, origin *manifest.Template) (result command.Result, err error) {
+// "crudding update" vai seguir no projeto; nil se não houver. extraFrom são
+// nomes antigos do template que ainda podem aparecer nos arquivos.
+func copyProject(source, target, name string, origin *manifest.Template, extraFrom ...string) (result command.Result, err error) {
 	if source, err = filepath.Abs(source); err != nil {
 		return result, fmt.Errorf("resolver %s: %w", source, err)
 	}
@@ -248,7 +250,7 @@ func copyProject(source, target, name string, origin *manifest.Template) (result
 	if from == "" {
 		from = filepath.Base(source)
 	}
-	rename := renamer(from, name)
+	rename := renamer(from, name, extraFrom...)
 	var ignored []string
 	patterns, _ := config["ignore"].([]any)
 	for _, pattern := range patterns {
@@ -286,8 +288,9 @@ func copyProject(source, target, name string, origin *manifest.Template) (result
 			}
 			return nil
 		}
+		inCommands := strings.HasPrefix(rel+"/", manifest.CommandsDir+"/")
 		renamed := rel
-		if !strings.HasPrefix(rel+"/", manifest.CommandsDir+"/") { // o nome de uma receita é o do comando
+		if !inCommands { // o nome de uma receita é o do comando
 			renamed = rename.Replace(rel)
 		}
 		output := filepath.Join(target, filepath.FromSlash(renamed))
@@ -306,7 +309,11 @@ func copyProject(source, target, name string, origin *manifest.Template) (result
 			return err
 		}
 		if !isBinary(content) {
-			content = []byte(rename.Replace(string(content)))
+			if inCommands && strings.HasSuffix(rel, command.Ext) {
+				content = renameRecipe(rename, content)
+			} else {
+				content = []byte(rename.Replace(string(content)))
+			}
 		}
 		// Como o git, só o bit de execução é preservado.
 		out, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644|info.Mode().Perm()&0o111)
@@ -425,7 +432,11 @@ func renameRuns(rename *project.WordReplacer, source string, runs []manifest.Run
 		}
 		run.Shared, run.Inserts, run.Merges = slices.Clone(run.Shared), slices.Clone(run.Inserts), slices.Clone(run.Merges)
 		for index := range run.Shared {
-			run.Shared[index].Path = rename.Replace(run.Shared[index].Path)
+			shared := &run.Shared[index]
+			if content, err := readInside(source, shared.Path); err == nil && shared.IsInitial(string(content)) {
+				*shared = manifest.NewShared(shared.Path, rename.Replace(string(content)))
+			}
+			shared.Path = rename.Replace(shared.Path)
 		}
 		for index := range run.Inserts {
 			insert := &run.Inserts[index]
@@ -474,13 +485,180 @@ func renameValue(rename *project.WordReplacer, value any) any {
 	return value
 }
 
+// readProjectName devolve o nome do projeto em source (do project.crud ou da pasta).
+func readProjectName(source string) string {
+	config, _, _, err := readConfig(source)
+	if err == nil {
+		if from, _ := config["name"].(string); from != "" {
+			return from
+		}
+	}
+	return filepath.Base(source)
+}
+
+// renameRecipe troca o nome do projeto nos caminhos e linhas de uma receita em
+// .crudding/commands/, sem alterar nomes de comandos nem os caminhos "from"
+// (que apontam para arquivos dentro da pasta da receita, onde os nomes não mudam).
+func renameRecipe(rename *project.WordReplacer, content []byte) []byte {
+	if rename.Replace(string(content)) == string(content) {
+		return content
+	}
+	var recipe map[string]any
+	if json.Unmarshal(content, &recipe) != nil {
+		return content
+	}
+	r := recipeRenamer{rename: rename}
+	for key, value := range recipe {
+		switch key {
+		case "languages", "once":
+		case "requires", "conflicts":
+			r.commandRefs(value)
+		case "args":
+			r.objectList(value, "name", "type", "inherit", "refs", "required")
+		case "use":
+			r.useList(value)
+		case "files", "inserts", "append", "merge":
+			r.objectList(value, "from")
+		case "vars":
+			r.mapValues(value)
+		case "edit":
+			r.objectList(value)
+		default:
+			recipe[key] = r.any(value)
+		}
+	}
+	if !r.changed {
+		return content
+	}
+	return encodeRecipeJSON(recipe, content)
+}
+
+type recipeRenamer struct {
+	rename  *project.WordReplacer
+	changed bool
+}
+
+func (r *recipeRenamer) text(text string) string {
+	next := r.rename.Replace(text)
+	if next != text {
+		r.changed = true
+	}
+	return next
+}
+
+func (r *recipeRenamer) any(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return r.text(typed)
+	case []any:
+		for index := range typed {
+			typed[index] = r.any(typed[index])
+		}
+	case map[string]any:
+		renamed := make(map[string]any, len(typed))
+		for key, item := range typed {
+			renamed[r.text(key)] = r.any(item)
+		}
+		return renamed
+	}
+	return value
+}
+
+// commandRefs renomeia só o argumento depois do nome do comando ("model item").
+func (r *recipeRenamer) commandRefs(value any) {
+	list, ok := value.([]any)
+	if !ok {
+		return
+	}
+	for index, item := range list {
+		if text, ok := item.(string); ok {
+			if cmd, rest, hasArgs := strings.Cut(text, " "); hasArgs {
+				list[index] = cmd + " " + r.text(rest)
+			}
+		}
+	}
+}
+
+// objectList renomeia os campos de uma lista de objetos JSON, pulando skipFields.
+func (r *recipeRenamer) objectList(value any, skipFields ...string) {
+	list, ok := value.([]any)
+	if !ok {
+		return
+	}
+	for _, item := range list {
+		if obj, ok := item.(map[string]any); ok {
+			for field, fieldVal := range obj {
+				if !slices.Contains(skipFields, field) {
+					obj[field] = r.any(fieldVal)
+				}
+			}
+		}
+	}
+}
+
+// mapValues renomeia os valores de um objeto JSON sem alterar os nomes das chaves.
+func (r *recipeRenamer) mapValues(value any) {
+	if obj, ok := value.(map[string]any); ok {
+		for key, item := range obj {
+			obj[key] = r.any(item)
+		}
+	}
+}
+
+// useList renomeia condições e valores de argumentos em "use", preservando o nome
+// do comando chamado e os nomes dos argumentos.
+func (r *recipeRenamer) useList(value any) {
+	list, ok := value.([]any)
+	if !ok {
+		return
+	}
+	for _, item := range list {
+		if obj, ok := item.(map[string]any); ok {
+			if when, exists := obj["when"]; exists {
+				obj["when"] = r.any(when)
+			}
+			r.mapValues(obj["args"])
+		}
+	}
+}
+
+func encodeRecipeJSON(recipe map[string]any, original []byte) []byte {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if bytes.Contains(original, []byte("\n")) {
+		encoder.SetIndent("", "  ")
+	}
+	if encoder.Encode(recipe) != nil {
+		return original
+	}
+	if !bytes.HasSuffix(original, []byte("\n")) {
+		return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+	}
+	return out.Bytes()
+}
+
 // renamer troca o nome do template pelo do projeto. A forma exata ("Meu
 // Template") vira o nome digitado; slug (meu-template) e snake_case
 // (meu_template) viram as formas equivalentes. Num nome de uma palavra só as duas
 // coincidem e ganha o snake_case, que continua válido como pacote Python ou Go.
 // Só palavras inteiras mudam: um template "api" não mexe em "fastapi".
-func renamer(from, to string) *project.WordReplacer {
-	fromSlug, toSlug := project.Slug(from), project.Slug(to)
+func renamer(from, to string, extraFrom ...string) *project.WordReplacer {
+	toSlug := project.Slug(to)
 	snake := func(slug string) string { return strings.ReplaceAll(slug, "-", "_") }
-	return project.NewWordReplacer([][2]string{{snake(fromSlug), snake(toSlug)}, {fromSlug, toSlug}, {from, to}})
+	var pairs [][2]string
+	add := func(source string) {
+		if source == "" {
+			return
+		}
+		fromSlug := project.Slug(source)
+		pairs = append(pairs, [2]string{snake(fromSlug), snake(toSlug)}, [2]string{fromSlug, toSlug}, [2]string{source, to})
+	}
+	add(from)
+	for _, extra := range extraFrom {
+		if extra != from && extra != to {
+			add(extra)
+		}
+	}
+	return project.NewWordReplacer(pairs)
 }

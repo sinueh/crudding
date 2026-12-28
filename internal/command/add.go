@@ -21,6 +21,15 @@ type Step struct {
 	Args    []string
 }
 
+// IncompatibleCommandError indica que um comando não pode ser executado porque
+// outro comando mutuamente exclusivo (once ou conflicts) já está presente.
+type IncompatibleCommandError struct {
+	ExistingKey string
+	Message     string
+}
+
+func (e *IncompatibleCommandError) Error() string { return e.Message }
+
 // Result é o que uma sequência de comandos mudou.
 type Result struct {
 	// Keys são as execuções, na ordem, incluindo as disparadas por use.
@@ -146,7 +155,14 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 	}
 	run := manifest.Run{Command: recipe.Name, Name: recipe.runName(values), Line: line}
 	if !s.replay && recipe.Once && len(s.m.Names(recipe.Name)) > 0 {
-		return fmt.Errorf("%s só pode ser executado uma vez (para desfazer: crudding remove %s)", recipe.Name, recipe.Name)
+		existing := recipe.Name
+		if names := s.m.Names(recipe.Name); names[0] != "" {
+			existing = recipe.Name + " " + names[0]
+		}
+		return &IncompatibleCommandError{
+			ExistingKey: existing,
+			Message:     fmt.Sprintf("%s só pode ser executado uma vez (para desfazer: crudding remove %s)", recipe.Name, recipe.Name),
+		}
 	}
 	scope, err := s.scope(recipe, values)
 	if err != nil {
@@ -158,7 +174,10 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 	}
 	for _, key := range conflicts {
 		if !s.replay && s.m.Has(key) {
-			return fmt.Errorf("não pode ser usado junto com %s", key)
+			return &IncompatibleCommandError{
+				ExistingKey: key,
+				Message:     fmt.Sprintf("não pode ser usado junto com %s", key),
+			}
 		}
 	}
 
@@ -265,7 +284,7 @@ func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string,
 		key := other.key(values)
 		if s.m.Has(key) {
 			if usedBy(s.m.Commands, key) {
-				used = append(used, key)
+				appendNew(&used, key)
 			}
 			continue
 		}
@@ -275,7 +294,7 @@ func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string,
 		if err := s.run(other, values, ""); err != nil {
 			return nil, fmt.Errorf("%s: %w", other.Name, err)
 		}
-		used = append(used, key)
+		appendNew(&used, key)
 	}
 	return used, nil
 }

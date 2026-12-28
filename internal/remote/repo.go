@@ -163,7 +163,7 @@ func (r *Repo) Contains(commit, older string) bool {
 // Checkout põe os arquivos de commit numa pasta, que some no Close, e devolve a
 // pasta pedida nela (a raiz ou Path).
 func (r *Repo) Checkout(commit string) (string, error) {
-	dir := filepath.Join(r.tmp, commit)
+	dir := filepath.Join(r.tmp, commit, r.remote.repoDirName())
 	if _, err := os.Stat(dir); err != nil {
 		if _, err := r.run("worktree", "add", "--quiet", "--detach", dir, commit); err != nil {
 			return "", fmt.Errorf("abrir o commit %.8s: %w", commit, err)

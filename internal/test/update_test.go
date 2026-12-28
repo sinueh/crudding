@@ -711,3 +711,289 @@ func TestUpdateFollowsRenames(t *testing.T) {
 	runUpdate(t, "rollback")
 	assertSameTree(t, before, readTree(t, root))
 }
+
+// Se o projeto e a versão nova do template acrescentaram o mesmo comando com
+// argumentos diferentes, o update para com conflito no project.crud, mesmo sem
+// migração SQL; com --force, vale o do template, e o rollback desfaz.
+func TestUpdateConflictingAddedCommand(t *testing.T) {
+	templatesDir(t)
+	source := newProject(t, command.Config{Language: "node", Framework: "raw", Architecture: "flat"}, "")
+	files := readTree(t, source)
+	maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, files)
+	gitTag(t, repo, "v1")
+	runOK(t, "template", "pull", repo, "tpl-mem")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-mem", "poc-mem", "--", "crud", "product", "title:str", "price:decimal")
+	root := filepath.Join(work, "poc-mem")
+	t.Chdir(root)
+	before := readTree(t, root)
+
+	mustAdd(t, repo, "crud product name:str")
+	commit()
+	gitTag(t, repo, "v2")
+
+	runFail(t, "há trechos que mudaram nos dois lados", "update", "v2")
+	assertSameTree(t, before, readTree(t, root))
+
+	dry := runUpdate(t, "v2", "--dry-run")
+	if !slices.ContainsFunc(dry.Conflicts, func(c template.Conflict) bool {
+		return c.Path == manifest.FileName && strings.Contains(c.Project, "title:str") && strings.Contains(c.Template, "name:str")
+	}) {
+		t.Fatalf("faltou o conflito do project.crud: %+v", dry.Conflicts)
+	}
+
+	runUpdate(t, "v2", "--force")
+	if got := readFile(t, root, "src/product-model.ts"); !strings.Contains(got, "name: string") || strings.Contains(got, "price") {
+		t.Errorf("product-model.ts = %s", got)
+	}
+	runUpdate(t, "rollback")
+	assertSameTree(t, before, readTree(t, root))
+}
+
+// Quando o projeto removeu o exemplo de um comando criado com commands create e
+// o template depois aposenta a receita (e troca o próprio name no project.crud),
+// as cópias do projeto continuam sem conflito falso nem perda do nome do módulo.
+func TestUpdateRetiredExampleRecipeAndChangedName(t *testing.T) {
+	templatesDir(t)
+	source := newProject(t, goLayered, "")
+	writeFile(t, source, "internal/webhooks/sample_webhook.go", "package webhooks\n\nfunc RegisterSampleWebhook() {}\n")
+	routes := readFile(t, source, "internal/routes/routes.go")
+	routes = strings.Replace(routes, "// crudding:imports", "\"example.com/demo/internal/webhooks\"\n\t// crudding:imports", 1)
+	routes = strings.Replace(routes, "// crudding:routes", "webhooks.RegisterSampleWebhook()\n\t// crudding:routes", 1)
+	writeFile(t, source, "internal/routes/routes.go", routes)
+	t.Chdir(source)
+	runOK(t, "commands", "create", "webhook", "sample_webhook", "internal/webhooks/sample_webhook.go", "--register", "internal/routes/routes.go")
+
+	files := readTree(t, source)
+	maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, files)
+	gitTag(t, repo, "v1")
+	runOK(t, "template", "pull", repo, "tpl-fleet")
+
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-fleet", "cargo-api", "--", "webhook", "shipment_delivered")
+	root := filepath.Join(work, "cargo-api")
+	t.Chdir(root)
+	mustRemove(t, root, "webhook sample_webhook")
+
+	// v2: o template remove o exemplo, apaga a receita e muda o name no project.crud.
+	t.Chdir(repo)
+	mustRemove(t, repo, "webhook sample_webhook")
+	if err := os.RemoveAll(filepath.Join(repo, ".crudding/commands/webhook")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, ".crudding/commands/webhook.crud")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, manifest.FileName, strings.Replace(readFile(t, repo, manifest.FileName), `"demo"`, `"novo-demo"`, 1))
+	commit()
+	gitTag(t, repo, "v2")
+
+	t.Chdir(root)
+	got := runUpdate(t, "v2")
+	if len(got.Conflicts) != 0 {
+		t.Fatalf("conflicts = %+v", got.Conflicts)
+	}
+	if gomod := readFile(t, root, "go.mod"); !strings.Contains(gomod, "example.com/cargo_api") {
+		t.Errorf("go.mod perdeu o nome do projeto:\n%s", gomod)
+	}
+	updatedRoutes := readFile(t, root, "internal/routes/routes.go")
+	if !strings.Contains(updatedRoutes, "webhooks.RegisterShipmentDelivered()") || !strings.Contains(updatedRoutes, `"example.com/cargo_api/internal/webhooks"`) {
+		t.Errorf("routes.go perdeu o webhook do projeto:\n%s", updatedRoutes)
+	}
+	mustRemove(t, root, "webhook shipment_delivered")
+	if afterRemove := readFile(t, root, "internal/routes/routes.go"); strings.Contains(afterRemove, "internal/webhooks") {
+		t.Errorf("import órfão continuou em routes.go:\n%s", afterRemove)
+	}
+}
+
+// Com --force, declarações novas com a mesma palavra-chave (const, var, def) não
+// são confundidas com a linha modificada nem jogadas depois do return, e vírgulas
+// entram antes de comentários inline mesmo com linha em branco entre itens.
+func TestUpdateForceDeclarationsAndInlineComments(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	baseCode := "export const CONFIG = {\n  timeout: 1000, // default\n  retries: 3\n};\n\nexport function bootInfo() {\n  const mode = \"v1\";\n  return mode;\n}\n"
+	writeFile(t, repo, "constants.ts", baseCode)
+	commit()
+	gitTag(t, repo, "v5")
+	runUpdate(t, "v5")
+
+	oursCode := "export const CONFIG = {\n  timeout: 1000, // default\n  retries: 5, // custom\n\n  region: \"us-east-1\"\n};\n\nexport function bootInfo() {\n  const customTag = \"billing\";\n  const mode = \"poc\";\n  return `${mode}:${customTag}`;\n}\n"
+	theirsCode := "export const CONFIG = {\n  timeout: 5000, // bumped\n  retries: 10 // max\n};\n\nexport function bootInfo() {\n  const mode = \"v2\";\n  return mode;\n}\n"
+	writeFile(t, root, "constants.ts", oursCode)
+	writeFile(t, repo, "constants.ts", theirsCode)
+	commit()
+	gitTag(t, repo, "v6")
+
+	runUpdate(t, "v6", "--force")
+	want := "export const CONFIG = {\n  timeout: 5000, // bumped\n  retries: 10, // max\n\n  region: \"us-east-1\"\n};\n\nexport function bootInfo() {\n  const customTag = \"billing\";\n  const mode = \"v2\";\n  return mode;\n}\n"
+	if got := readFile(t, root, "constants.ts"); got != want {
+		t.Errorf("constants.ts =\n%s\nesperado:\n%s", got, want)
+	}
+}
+
+// Num downgrade (v3 -> v1), um comando que o projeto já tinha removido quando
+// esteve na v1 não ressuscita, mesmo que a v3 também o tenha removido.
+func TestUpdateDowngradeKeepsRemovedCommandsGone(t *testing.T) {
+	templatesDir(t)
+	source := newProject(t, goLayered, "crud warehouse name:str")
+	files := readTree(t, source)
+	maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, files)
+	gitTag(t, repo, "v1")
+	runOK(t, "template", "pull", repo, "tpl-down")
+
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-down", "poc-down", "--", "crud", "truck", "plate:str")
+	root := filepath.Join(work, "poc-down")
+	t.Chdir(root)
+	mustRemove(t, root, "crud warehouse")
+
+	// v2: o template também remove warehouse.
+	t.Chdir(repo)
+	mustRemove(t, repo, "crud warehouse")
+	commit()
+	gitTag(t, repo, "v2")
+
+	t.Chdir(root)
+	runUpdate(t, "v2")
+	runUpdate(t, "v1")
+	if m := loadProject(t, root); m.Has("crud warehouse") || exists(root, "internal/models/warehouse.go") {
+		t.Errorf("warehouse ressuscitou no downgrade: has=%v file=%v", m.Has("crud warehouse"), exists(root, "internal/models/warehouse.go"))
+	}
+}
+
+// Quando o template muda o nível de indentação de um bloco (ex.: tira ou põe um
+// if em Python), o update sem --force para como conflito em vez de intercalar
+// linhas com o recuo antigo, e com --force ajusta o recuo das linhas extras.
+func TestUpdateBlockIndentChangeConflictsAndForceReindents(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	writeFile(t, repo, "processor.py", "def process(items):\n    if True:\n        items.append(\"step1_v1\")\n        items.append(\"step2_v1\")\n    return items\n")
+	writeFile(t, repo, "bootstrap_hooks.py", "def setup_hooks(registry):\n    registry.append(\"auth\")\n    registry.append(\"metrics\")\n    return registry\n")
+	commit()
+	gitTag(t, repo, "v5")
+	runUpdate(t, "v5")
+
+	writeFile(t, root, "processor.py", "def process(items):\n    if True:\n        items.append(\"step1_v1\")\n        items.append(\"poc_audit\")\n        items.append(\"step2_v1\")\n    return items\n")
+	writeFile(t, root, "bootstrap_hooks.py", "def setup_hooks(registry):\n    registry.append(\"auth\")\n    registry.append(\"clinic_audit\")\n    registry.append(\"metrics\")\n    return registry\n")
+
+	writeFile(t, repo, "processor.py", "def process(items):\n    # v2 flat pipeline\n    items.append(\"step1_v2\")\n    items.append(\"step2_v2\")\n    return items\n")
+	writeFile(t, repo, "bootstrap_hooks.py", "def setup_hooks(registry):\n    if registry is not None:\n        registry.append(\"auth\")\n        registry.append(\"metrics\")\n    return registry\n")
+	commit()
+	gitTag(t, repo, "v6")
+
+	dry := runUpdate(t, "v6", "--dry-run")
+	for _, rel := range []string{"bootstrap_hooks.py", "processor.py"} {
+		if !slices.ContainsFunc(dry.Conflicts, func(c template.Conflict) bool { return c.Path == rel }) {
+			t.Errorf("faltou conflito em %s: %+v", rel, dry.Conflicts)
+		}
+	}
+	runFail(t, "nada foi gravado", "update", "v6")
+
+	runUpdate(t, "v6", "--force")
+	wantProcessor := "def process(items):\n    items.append(\"poc_audit\")\n    # v2 flat pipeline\n    items.append(\"step1_v2\")\n    items.append(\"step2_v2\")\n    return items\n"
+	if got := readFile(t, root, "processor.py"); got != wantProcessor {
+		t.Errorf("processor.py =\n%s\nesperado:\n%s", got, wantProcessor)
+	}
+	wantBootstrap := "def setup_hooks(registry):\n    if registry is not None:\n        registry.append(\"auth\")\n        registry.append(\"clinic_audit\")\n        registry.append(\"metrics\")\n    return registry\n"
+	if got := readFile(t, root, "bootstrap_hooks.py"); got != wantBootstrap {
+		t.Errorf("bootstrap_hooks.py =\n%s\nesperado:\n%s", got, wantBootstrap)
+	}
+}
+
+// Com --force, decorators e chamadas de rota com o mesmo prefixo (@app.get,
+// api.GET) mas primeiro argumento diferente não se confundem.
+func TestUpdateForceDecoratorsAndRouteCalls(t *testing.T) {
+	repo, commit, root := updateProject(t)
+	writeFile(t, repo, "endpoints.py", "@app.get(\"/health\")\nasync def health_check():\n    return {\"status\": \"v1\"}\n")
+	commit()
+	gitTag(t, repo, "v5")
+	runUpdate(t, "v5")
+
+	writeFile(t, root, "endpoints.py", "@app.get(\"/metrics\")\nasync def metrics_ep():\n    return {\"count\": 10}\n\n@app.get(\"/health\", tags=[\"poc\"])\nasync def health_check():\n    return {\"status\": \"poc\"}\n")
+	writeFile(t, repo, "endpoints.py", "@app.get(\"/health\", tags=[\"v2\"])\nasync def health_check():\n    return {\"status\": \"v2\"}\n")
+	commit()
+	gitTag(t, repo, "v6")
+
+	runUpdate(t, "v6", "--force")
+	want := "@app.get(\"/metrics\")\nasync def metrics_ep():\n    return {\"count\": 10}\n\n@app.get(\"/health\", tags=[\"v2\"])\nasync def health_check():\n    return {\"status\": \"v2\"}\n"
+	if got := readFile(t, root, "endpoints.py"); got != want {
+		t.Errorf("endpoints.py =\n%s\nesperado:\n%s", got, want)
+	}
+}
+
+// Quando o projeto e a versão nova do template acrescentam comandos mutuamente
+// exclusivos (once ou conflicts, como db postgres vs db mysql), o update para
+// com conflito no project.crud em vez de deixar os dois; com --force, fica o do
+// template, sem arquivos nem inserts duplicados, e o rollback desfaz.
+func TestUpdateIncompatibleOnceAndConflictingCommands(t *testing.T) {
+	templatesDir(t)
+	source := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "flat"}, "")
+	writeFile(t, source, ".crudding/commands/cache.crud", `{
+  "summary": "cache único por projeto",
+  "once": true,
+  "args": [{ "name": "driver", "type": "name" }],
+  "files": [{ "from": "cache.go.tmpl", "to": "cache_{{.driver}}.go" }],
+  "inserts": [{ "into": "{{.Layout.routes}}", "marker": "// crudding:middlewares", "lines": ["var cacheDriver = \"{{.driver}}\""] }]
+}
+`)
+	writeFile(t, source, ".crudding/commands/cache/cache.go.tmpl", "package main\n\nfunc InitCache() string { return \"{{.driver}}\" }\n")
+	files := readTree(t, source)
+	maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, files)
+	gitTag(t, repo, "v1")
+	runOK(t, "template", "pull", repo, "tpl-excl")
+
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-excl", "poc-excl", "--", "cache", "redis", "--", "db", "postgres", "--", "crud", "item", "name:str")
+	root := filepath.Join(work, "poc-excl")
+
+	t.Chdir(repo)
+	mustAdd(t, repo, "cache memcached")
+	mustAdd(t, repo, "db mysql")
+	commit()
+	gitTag(t, repo, "v2")
+
+	t.Chdir(root)
+	before := readTree(t, root)
+	dry := runUpdate(t, "v2", "--dry-run")
+	for _, want := range []template.Conflict{
+		{Path: "project.crud", Project: "cache redis\n", Template: "cache memcached\n"},
+		{Path: "project.crud", Project: "db postgres\n", Template: "db mysql\n"},
+	} {
+		if !slices.Contains(dry.Conflicts, want) {
+			t.Errorf("faltou conflito %+v em %+v", want, dry.Conflicts)
+		}
+	}
+	runFail(t, "nada foi gravado", "update", "v2")
+
+	runUpdate(t, "v2", "--force")
+	m := loadProject(t, root)
+	if m.Has("cache redis") || !m.Has("cache memcached") || m.Has("db postgres") || !m.Has("db mysql") {
+		t.Errorf("comandos após --force = %+v", m.Commands)
+	}
+	for _, gone := range []string{"cache_redis.go", "config/postgres.go"} {
+		if exists(root, gone) {
+			t.Errorf("%s não deveria ter sobrado após --force", gone)
+		}
+	}
+	for _, present := range []string{"cache_memcached.go", "config/mysql.go"} {
+		if !exists(root, present) {
+			t.Errorf("faltou %s após --force", present)
+		}
+	}
+	if mainGo := readFile(t, root, "main.go"); strings.Contains(mainGo, "ConnectPostgres") || strings.Count(mainGo, "var err error") != 1 {
+		t.Errorf("main.go ficou com banco duplicado:\n%s", mainGo)
+	}
+	if routesGo := readFile(t, root, "routes.go"); strings.Count(routesGo, "var cacheDriver") != 1 {
+		t.Errorf("routes.go ficou com cacheDriver duplicado:\n%s", routesGo)
+	}
+
+	runUpdate(t, "rollback")
+	assertSameTree(t, before, readTree(t, root))
+}

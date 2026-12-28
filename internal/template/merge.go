@@ -593,16 +593,8 @@ func (h hunk) resolve(next string) (string, outcome) {
 			return longer, resolved
 		}
 	}
-	if strings.HasSuffix(h.base, "\n") {
-		for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
-			added, other := sides[0], sides[1]
-			if extra, ok := strings.CutPrefix(added, h.base); ok && !strings.HasPrefix(other, h.base) {
-				return other + extra, resolved
-			}
-			if extra, ok := strings.CutSuffix(added, h.base); ok && strings.HasSuffix(extra, "\n") && !strings.HasSuffix(other, h.base) {
-				return extra + other, resolved
-			}
-		}
+	if text, ok := h.appendAroundModified(); ok {
+		return text, resolved
 	}
 	if text, ok := h.interleave(); ok {
 		return text, resolved
@@ -611,6 +603,25 @@ func (h hunk) resolve(next string) (string, outcome) {
 		return text, resolved
 	}
 	return h.force(), conflicted
+}
+
+// appendAroundModified resolve o caso em que um lado manteve base inteiro e só
+// acrescentou linhas antes ou depois dele, enquanto o outro lado alterou base
+// mantendo o mesmo recuo na borda encostada nas linhas novas.
+func (h hunk) appendAroundModified() (string, bool) {
+	if !strings.HasSuffix(h.base, "\n") {
+		return "", false
+	}
+	for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
+		added, other := sides[0], sides[1]
+		if extra, ok := strings.CutPrefix(added, h.base); ok && !strings.HasPrefix(other, h.base) && sameEdgeIndent(h.base, other, false) {
+			return other + extra, true
+		}
+		if extra, ok := strings.CutSuffix(added, h.base); ok && strings.HasSuffix(extra, "\n") && !strings.HasSuffix(other, h.base) && sameEdgeIndent(h.base, other, true) {
+			return extra + other, true
+		}
+	}
+	return "", false
 }
 
 // edit é uma troca das linhas base[start:end] por lines; start == end é uma
@@ -713,15 +724,15 @@ func onlyInserts(shorter, longer string) bool {
 }
 
 // interleave junta um trecho em que um lado só inseriu linhas e o outro trocou
-// as originais uma por uma (ex.: o projeto pôs um pacote entre dois que o
-// template subiu de versão): cada linha inserida vai para o mesmo lugar no
-// trecho trocado. A vírgula que o lado que inseriu pôs numa linha original (o
-// item que deixou de ser o último de uma lista) vai para a linha trocada.
+// as originais uma por uma mantendo o mesmo recuo (ex.: o projeto pôs um pacote
+// entre dois que o template subiu de versão): cada linha inserida vai para o
+// mesmo lugar no trecho trocado. A vírgula que o lado que inseriu pôs numa linha
+// original (o item que deixou de ser o último de uma lista) vai para a linha trocada.
 func (h hunk) interleave() (string, bool) {
 	base := lines(h.base)
 	for _, sides := range [][2]string{{h.ours, h.theirs}, {h.theirs, h.ours}} {
 		inserted, replaced := lines(sides[0]), lines(sides[1])
-		if len(replaced) != len(base) || len(base)*len(inserted) > maxDiff {
+		if len(replaced) != len(base) || len(base)*len(inserted) > maxDiff || !sameLineIndents(base, replaced) {
 			continue
 		}
 		var result []string
@@ -756,8 +767,9 @@ const maxDiff = 1 << 22
 
 // force é o trecho de theirs mais as linhas que ours acrescentou sem trocar
 // nenhuma do original. Numa troca de n linhas por mais de n, as que sobram contam
-// como acrescentadas (ver extraLines). Cada uma vai para junto da linha original
-// vizinha, se theirs a tem; senão, para o começo ou o fim. Uma linha que só mudou
+// como acrescentadas (ver extraChunks). Cada uma vai para junto da linha original
+// ou substituída vizinha, se theirs a tem (acompanhando eventual mudança de
+// indentação da âncora); senão, para o começo ou o fim. Uma linha que só mudou
 // nos espaços (colunas realinhadas) ou ganhou ou perdeu a vírgula do fim (o item
 // que deixou de ser o último de uma lista) não conta como trocada.
 func (h hunk) force() string {
@@ -766,15 +778,16 @@ func (h hunk) force() string {
 		return h.theirs
 	}
 	result := lines(h.theirs)
-	index := func(list []string, line string) int {
-		return slices.IndexFunc(list, func(item string) bool { return sameCode(item, line) })
-	}
 	ops := diffLinesBy(base, ours, sameCode)
 	var previous string     // a última linha original mantida por ours
 	var previousOurs string // ela como está em ours
+	cursor := 0             // onde já chegamos em result
 	j := 0                  // a posição em ours
 	for start := 0; start < len(ops); {
 		if ops[start].kind == ' ' {
+			if idx := findCodeLine(result, cursor, ops[start].line); idx >= 0 {
+				cursor = idx
+			}
 			previous, previousOurs = ops[start].line, ours[j]
 			start, j = start+1, j+1
 			continue
@@ -789,74 +802,359 @@ func (h hunk) force() string {
 				j++
 			}
 		}
-		extra, first := extraLines(removed, added)
-		before := previousOurs // a linha de ours antes das acrescentadas
-		if first > 0 {
-			before = added[first-1]
+		nextKept, nextOurs := "", ""
+		if end < len(ops) {
+			nextKept, nextOurs = ops[end].line, ours[j]
 		}
-		if len(extra) > 0 {
-			at := 0
-			switch {
-			case end < len(ops) && index(result, ops[end].line) >= 0:
-				at = index(result, ops[end].line)
-			case previous != "" && index(result, previous) >= 0:
-				at = index(result, previous) + 1
-			case end == len(ops):
-				at = len(result)
+		for _, chunk := range extraChunks(removed, added) {
+			before := previousOurs // a linha de ours antes das acrescentadas
+			if chunk.first > 0 {
+				before = added[chunk.first-1]
 			}
-			result = slices.Insert(result, at, slices.Clone(extra)...)
-			commaBefore(result, at+len(extra)-1)
+			at, inserted := placeExtraChunk(result, cursor, chunk, previous, previousOurs, nextKept, nextOurs, end == len(ops))
+			result = slices.Insert(result, at, inserted...)
+			commaBefore(result, at+len(inserted)-1)
 			commaAfter(result, at-1, hasComma(before))
+			cursor = at + len(inserted)
 		}
 		start = end
 	}
 	return strings.Join(result, "")
 }
 
-// extraLines são as linhas de added que não trocam nenhuma de removed, na ordem,
-// e a posição da primeira em added. Uma linha trocada é a que começa com a mesma
-// palavra (o campo de um model, a chave de um objeto); as que sobram trocam as
-// outras na ordem.
-func extraLines(removed, added []string) ([]string, int) {
+// placeExtraChunk escolhe onde encaixar chunk em result a partir de cursor e
+// devolve as linhas de chunk com a indentação ajustada à âncora encontrada.
+func placeExtraChunk(result []string, cursor int, chunk extraChunk, previous, previousOurs, nextKept, nextOurs string, atEnd bool) (int, []string) {
+	if chunk.beforeKey != "" {
+		if idx := findLineKey(result, cursor, chunk.beforeKey); idx >= 0 {
+			return idx, reindentExtraLines(chunk.lines, chunk.beforeLine, result[idx])
+		}
+	}
+	if chunk.afterKey != "" {
+		if idx := findLineKey(result, cursor, chunk.afterKey); idx >= 0 {
+			return idx + 1, reindentExtraLines(chunk.lines, chunk.afterLine, result[idx])
+		}
+	}
+	if nextKept != "" {
+		if idx := findCodeLine(result, cursor, nextKept); idx >= 0 {
+			return idx, reindentExtraLines(chunk.lines, nextOurs, result[idx])
+		}
+	}
+	if previous != "" {
+		if idx := findCodeLine(result, cursor, previous); idx >= 0 {
+			return idx + 1, reindentExtraLines(chunk.lines, previousOurs, result[idx])
+		}
+	}
+	at := 0
+	switch {
+	case chunk.beforeKey != "":
+		at = cursor
+	case atEnd:
+		at = len(result)
+	}
+	peer := previousOurs
+	if peer == "" {
+		peer = nextOurs
+	}
+	if first, ok := edgeNonBlankLine(chunk.lines, true); ok && peer != "" && lineIndent(first) == lineIndent(peer) {
+		if neighbor, ok := nearestNonBlankLine(result, at); ok {
+			return at, reindentExtraLines(chunk.lines, peer, neighbor)
+		}
+	}
+	return at, slices.Clone(chunk.lines)
+}
+
+func findFrom(list []string, from int, match func(string) bool) int {
+	if from >= 0 && from < len(list) {
+		if idx := slices.IndexFunc(list[from:], match); idx >= 0 {
+			return from + idx
+		}
+	}
+	return slices.IndexFunc(list, match)
+}
+
+func findCodeLine(list []string, from int, target string) int {
+	return findFrom(list, from, func(item string) bool { return sameCode(item, target) })
+}
+
+func findLineKey(list []string, from int, key string) int {
+	if key == "" {
+		return -1
+	}
+	return findFrom(list, from, func(item string) bool { return lineKey(item) == key })
+}
+
+// lineIndent devolve os espaços ou tabs do começo de line.
+func lineIndent(line string) string {
+	trimmed := strings.TrimLeft(line, " \t")
+	return line[:len(line)-len(trimmed)]
+}
+
+// sameLineIndents diz se as linhas correspondentes de a e b mantêm o mesmo
+// recuo, ignorando linhas em branco.
+func sameLineIndents(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if strings.TrimSpace(a[i]) != "" && strings.TrimSpace(b[i]) != "" && lineIndent(a[i]) != lineIndent(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameEdgeIndent diz se a primeira (first=true) ou última (first=false) linha
+// não vazia de a e b tem o mesmo recuo.
+func sameEdgeIndent(a, b string, first bool) bool {
+	lineA, okA := edgeNonBlankLine(lines(a), first)
+	lineB, okB := edgeNonBlankLine(lines(b), first)
+	if !okA || !okB {
+		return (!okA && !okB) || (okA && lineIndent(lineA) == "")
+	}
+	return lineIndent(lineA) == lineIndent(lineB)
+}
+
+func edgeNonBlankLine(list []string, first bool) (string, bool) {
+	if first {
+		for _, line := range list {
+			if strings.TrimSpace(line) != "" {
+				return line, true
+			}
+		}
+		return "", false
+	}
+	for i := len(list) - 1; i >= 0; i-- {
+		if strings.TrimSpace(list[i]) != "" {
+			return list[i], true
+		}
+	}
+	return "", false
+}
+
+func nearestNonBlankLine(list []string, at int) (string, bool) {
+	if line, ok := edgeNonBlankLine(list[min(max(at, 0), len(list)):], true); ok {
+		return line, true
+	}
+	return edgeNonBlankLine(list[:min(max(at, 0), len(list))], false)
+}
+
+// reindentExtraLines ajusta o recuo de chunk quando a linha âncora mudou de
+// indentação entre ours (sourceAnchor) e theirs (targetAnchor), preservando o
+// recuo relativo interno de blocos de várias linhas.
+func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor string) []string {
+	cloned := slices.Clone(chunk)
+	if strings.TrimSpace(sourceAnchor) == "" || strings.TrimSpace(targetAnchor) == "" {
+		return cloned
+	}
+	fromIndent, toIndent := lineIndent(sourceAnchor), lineIndent(targetAnchor)
+	if fromIndent == toIndent {
+		return cloned
+	}
+	for i, line := range cloned {
+		if strings.TrimSpace(line) != "" && strings.HasPrefix(line, fromIndent) {
+			cloned[i] = toIndent + line[len(fromIndent):]
+		}
+	}
+	return cloned
+}
+
+type extraChunk struct {
+	lines      []string
+	first      int
+	afterKey   string // chave da linha substituída que veio antes em added
+	afterLine  string
+	beforeKey  string // chave da linha substituída que veio depois em added
+	beforeLine string
+}
+
+// extraChunks agrupa as linhas seguidas de added que não trocam nenhuma de
+// removed, anotando as chaves das linhas substituídas vizinhas para posicioná-las
+// no ponto certo de theirs (ex.: uma variável nova antes de outra modificada não
+// vai parar depois do return).
+func extraChunks(removed, added []string) []extraChunk {
+	matchedKey := make([]string, len(added))
 	replaced := make([]bool, len(added))
 	pending := 0
 	for _, line := range removed {
-		word := firstWord(line)
+		key := lineKey(line)
 		at := -1
 		for index, other := range added {
-			if !replaced[index] && word != "" && firstWord(other) == word {
+			if !replaced[index] && key != "" && lineKey(other) == key {
 				at = index
 				break
 			}
 		}
 		if at >= 0 {
 			replaced[at] = true
+			matchedKey[at] = key
 		} else {
 			pending++
 		}
 	}
-	var extra []string
-	first := -1
-	for index, line := range added {
+	for index := range added {
 		if !replaced[index] && pending > 0 {
 			replaced[index] = true
 			pending--
-			continue
-		}
-		if !replaced[index] {
-			if first < 0 {
-				first = index
-			}
-			extra = append(extra, line)
 		}
 	}
-	return extra, first
+	var chunks []extraChunk
+	lastKey, lastLine := "", ""
+	for index := 0; index < len(added); {
+		if replaced[index] {
+			if matchedKey[index] != "" {
+				lastKey, lastLine = matchedKey[index], added[index]
+			}
+			index++
+			continue
+		}
+		chunk := extraChunk{first: index, afterKey: lastKey, afterLine: lastLine}
+		for ; index < len(added) && !replaced[index]; index++ {
+			chunk.lines = append(chunk.lines, added[index])
+		}
+		for next := index; next < len(added); next++ {
+			if matchedKey[next] != "" {
+				chunk.beforeKey, chunk.beforeLine = matchedKey[next], added[next]
+				break
+			}
+		}
+		chunks = append(chunks, chunk)
+	}
+	return chunks
 }
 
-// firstWord é a primeira palavra de line, sem espaços.
-func firstWord(line string) string {
-	if words := strings.Fields(line); len(words) > 0 {
-		return words[0]
+// lineKey identifica o alvo de uma linha (o campo de um model, a chave de um
+// objeto ou "const nome" / "func Nome" / "def nome"), ignorando comentários e
+// modificadores, para não confundir duas declarações diferentes que começam pela
+// mesma palavra-chave.
+func lineKey(line string) string {
+	code, _ := splitLineComment(line)
+	words := strings.Fields(code)
+	for len(words) > 1 && isDeclModifier(words[0]) {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	clean := func(token string) string {
+		for _, sep := range []string{"(", "[", "{", "<", ":", "=", ",", ";"} {
+			if head, _, ok := strings.Cut(token, sep); ok && head != "" {
+				token = head
+			}
+		}
+		return strings.Trim(token, " \t:;,.=()[]{}")
+	}
+	head := clean(words[0])
+	if !isDeclKeyword(head) {
+		return callTargetKey(code, words[0], head)
+	}
+	if len(words) < 2 {
+		return head
+	}
+	rest := words[1:]
+	// Receptor de método em Go: func (s *Service) Create(...)
+	if head == "func" && strings.HasPrefix(rest[0], "(") {
+		for len(rest) > 0 && !strings.Contains(rest[0], ")") {
+			rest = rest[1:]
+		}
+		if len(rest) > 1 {
+			rest = rest[1:]
+		}
+	}
+	if len(rest) > 0 {
+		if ident := clean(rest[0]); ident != "" {
+			return head + " " + ident
+		}
+	}
+	return head
+}
+
+// callTargetKey acrescenta o primeiro argumento à chave de uma chamada ou
+// decorator (ex.: @app.get("/health") vs @app.get("/metrics"), api.GET("/a") vs
+// api.GET("/b")), para não confundir rotas ou middlewares diferentes no --force.
+func callTargetKey(code, firstWord, head string) string {
+	if !strings.Contains(firstWord, "(") {
+		return head
+	}
+	_, args, ok := strings.Cut(code, "(")
+	if !ok {
+		return head
+	}
+	args = strings.TrimSpace(args)
+	for _, sep := range []string{",", ")", "(", "{"} {
+		if before, _, found := strings.Cut(args, sep); found {
+			args = before
+		}
+	}
+	arg := strings.ReplaceAll(strings.TrimSpace(args), "'", "\"")
+	if arg == "" {
+		return head
+	}
+	return head + "(" + arg
+}
+
+func isDeclModifier(word string) bool {
+	switch word {
+	case "export", "default", "async", "public", "private", "protected", "readonly", "static", "final", "abstract", "override":
+		return true
+	}
+	return false
+}
+
+func isDeclKeyword(word string) bool {
+	switch word {
+	case "const", "let", "var", "func", "function", "def", "class", "type", "interface", "struct", "enum", "import", "from":
+		return true
+	}
+	return false
+}
+
+// splitLineComment separa a parte de código de line do comentário inline final
+// (// ou # fora de aspas) mais espaços e quebra de linha.
+func splitLineComment(line string) (code, tail string) {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if ch == '\\' && quote != '`' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'', '`':
+			quote = ch
+		case '/':
+			if i+1 < len(line) && line[i+1] == '/' {
+				trimmed := strings.TrimRight(line[:i], " \t")
+				return trimmed, line[len(trimmed):]
+			}
+		case '#':
+			if i == 0 || line[i-1] == ' ' || line[i-1] == '\t' {
+				trimmed := strings.TrimRight(line[:i], " \t")
+				return trimmed, line[len(trimmed):]
+			}
+		}
+	}
+	trimmed := strings.TrimRight(line, " \t\r\n")
+	return trimmed, line[len(trimmed):]
+}
+
+// nextCodeLine devolve a próxima linha com código a partir de start, pulando
+// linhas em branco ou só de comentário.
+func nextCodeLine(lines []string, start, step int) string {
+	for i := start; i >= 0 && i < len(lines); i += step {
+		code, _ := splitLineComment(lines[i])
+		if trimmed := strings.TrimSpace(code); trimmed != "" {
+			return trimmed
+		}
 	}
 	return ""
 }
@@ -867,7 +1165,9 @@ func commaBefore(lines []string, at int) {
 	if at < 1 || at+1 >= len(lines) {
 		return
 	}
-	before, line, next := strings.TrimSpace(lines[at-1]), strings.TrimSpace(lines[at]), strings.TrimSpace(lines[at+1])
+	before, next := nextCodeLine(lines, at-1, -1), nextCodeLine(lines, at+1, 1)
+	code, _ := splitLineComment(lines[at])
+	line := strings.TrimSpace(code)
 	if !strings.HasSuffix(before, ",") || line == "" || strings.HasSuffix(line, ",") || next == "" || strings.ContainsRune("]})", rune(next[0])) {
 		return
 	}
@@ -881,22 +1181,26 @@ func commaAfter(lines []string, at int, comma bool) {
 	if !comma || at < 0 || at+1 >= len(lines) {
 		return
 	}
-	line, next := strings.TrimSpace(lines[at]), strings.TrimSpace(lines[at+1])
-	if line == "" || hasComma(line) || strings.ContainsRune("[({", rune(line[len(line)-1])) || next == "" || strings.ContainsRune("]})", rune(next[0])) {
+	code, _ := splitLineComment(lines[at])
+	line := strings.TrimSpace(code)
+	next := nextCodeLine(lines, at+1, 1)
+	if line == "" || hasComma(lines[at]) || strings.ContainsRune("[({", rune(line[len(line)-1])) || next == "" || strings.ContainsRune("]})", rune(next[0])) {
 		return
 	}
 	lines[at] = withComma(lines[at])
 }
 
-// hasComma diz se line termina com vírgula.
+// hasComma diz se a parte de código de line termina com vírgula.
 func hasComma(line string) bool {
-	return strings.HasSuffix(strings.TrimRight(line, " \t\r\n"), ",")
+	code, _ := splitLineComment(line)
+	return strings.HasSuffix(code, ",")
 }
 
-// withComma é line com a vírgula no fim, antes da quebra de linha.
+// withComma é line com a vírgula no fim do código, antes de qualquer comentário
+// inline e da quebra de linha.
 func withComma(line string) string {
-	content := strings.TrimRight(line, " \t\r\n")
-	return content + "," + line[len(content):]
+	code, tail := splitLineComment(line)
+	return code + "," + tail
 }
 
 // lines separa text em linhas, cada uma com o \n.
@@ -904,18 +1208,22 @@ func lines(text string) []string {
 	return slices.Collect(strings.Lines(text))
 }
 
-// sameCode diz se a e b são a mesma linha, sem contar a vírgula do fim nem os
-// espaços (ex.: colunas realinhadas por um formatador).
+// sameCode diz se a e b são a mesma linha, sem contar a vírgula do fim do código
+// nem os espaços (ex.: colunas realinhadas por um formatador).
 func sameCode(a, b string) bool {
 	normalize := func(line string) string {
-		return strings.Join(strings.Fields(strings.TrimSuffix(strings.TrimRight(line, " \t\r\n"), ",")), " ")
+		code, tail := splitLineComment(line)
+		return strings.Join(strings.Fields(strings.TrimSuffix(code, ",")+tail), " ")
 	}
 	return a == b || normalize(a) == normalize(b)
 }
 
-// sameLine diz se a e b são a mesma linha, sem contar a vírgula do fim.
+// sameLine diz se a e b são a mesma linha, sem contar a vírgula do fim do código.
 func sameLine(a, b string) bool {
-	trim := func(line string) string { return strings.TrimSuffix(strings.TrimRight(line, " \t\r\n"), ",") }
+	trim := func(line string) string {
+		code, tail := splitLineComment(line)
+		return strings.TrimSuffix(code, ",") + strings.TrimRight(tail, " \t\r\n")
+	}
 	return a == b || trim(a) == trim(b)
 }
 
@@ -963,8 +1271,11 @@ func diffLinesBy(a, b []string, same func(a, b string) bool) []diffOp {
 }
 
 // mergeManifest leva ao project.crud do projeto as mudanças de base para theirs.
-// Os comandos que só o projeto executou continuam, depois dos do template.
-func mergeManifest(base, ours, theirs manifest.Manifest) (manifest.Manifest, []string) {
+// Os comandos que só o projeto executou continuam, depois dos do template; um
+// comando que os dois lados acrescentaram com argumentos diferentes ou que
+// colide por once/conflicts (incompatible) é conflito.
+func mergeManifest(base, ours, theirs manifest.Manifest, incompatible map[string]string) (manifest.Manifest, []Conflict, []string) {
+	var conflicts []Conflict
 	var warnings []string
 	pick := func(field, base, ours, theirs string) string {
 		switch {
@@ -998,9 +1309,10 @@ func mergeManifest(base, ours, theirs manifest.Manifest) (manifest.Manifest, []s
 
 	merged.Ignore = mergeList(base.Ignore, ours.Ignore, theirs.Ignore)
 
-	// Só os comandos que alguém digitou: os outros vêm com eles.
+	// Só os comandos que alguém digitou: os outros vêm com eles. Os de replay não
+	// são do template.
 	find := func(m manifest.Manifest, key string) *manifest.Run {
-		if index := m.Find(key); index >= 0 && m.Commands[index].Line != "" {
+		if index := m.Find(key); index >= 0 && m.Commands[index].Line != "" && !m.Commands[index].Replayed {
 			return &m.Commands[index]
 		}
 		return nil
@@ -1010,7 +1322,7 @@ func mergeManifest(base, ours, theirs manifest.Manifest) (manifest.Manifest, []s
 		warnings = append(warnings, fmt.Sprintf("%s: %s mudou no projeto e no template; ficou o do projeto", manifest.FileName, key))
 	}
 	for _, run := range theirs.Commands {
-		if run.Line == "" {
+		if run.Line == "" || run.Replayed {
 			continue
 		}
 		before, current := find(base, run.Key()), find(ours, run.Key())
@@ -1019,7 +1331,9 @@ func mergeManifest(base, ours, theirs manifest.Manifest) (manifest.Manifest, []s
 			continue
 		case current == nil, before != nil && sameRun(*before, *current):
 		case sameRun(*current, run):
-		case before != nil && sameRun(*before, run):
+		case before == nil: // os dois lados acrescentaram o comando, de jeitos diferentes
+			conflicts = append(conflicts, Conflict{Path: manifest.FileName, Project: current.Line + "\n", Template: run.Line + "\n"})
+		case sameRun(*before, run):
 			run = *current
 		default:
 			changed(run.Key())
@@ -1029,6 +1343,10 @@ func mergeManifest(base, ours, theirs manifest.Manifest) (manifest.Manifest, []s
 	}
 	for _, run := range ours.Commands {
 		if run.Line == "" || find(theirs, run.Key()) != nil {
+			continue
+		}
+		if theirsKey, ok := incompatible[run.Line]; ok {
+			conflicts = append(conflicts, Conflict{Path: manifest.FileName, Project: run.Line + "\n", Template: theirsCommandLine(theirs, theirsKey) + "\n"})
 			continue
 		}
 		if before := find(base, run.Key()); before != nil {
@@ -1041,7 +1359,21 @@ func mergeManifest(base, ours, theirs manifest.Manifest) (manifest.Manifest, []s
 	}
 	merged.Commands = inProjectOrder(merged.Commands, ours, theirs)
 	mergeRecords(&merged, base, ours, theirs)
-	return merged, warnings
+	return merged, conflicts, warnings
+}
+
+// theirsCommandLine devolve a linha digitada no template para key (ou a do
+// comando pai que a executou por use).
+func theirsCommandLine(theirs manifest.Manifest, key string) string {
+	if idx := theirs.Find(key); idx >= 0 && theirs.Commands[idx].Line != "" {
+		return theirs.Commands[idx].Line
+	}
+	for _, run := range theirs.Commands {
+		if run.Line != "" && !run.Replayed && slices.Contains(run.Uses, key) {
+			return run.Line
+		}
+	}
+	return key
 }
 
 // inProjectOrder põe runs na ordem em que o projeto ours os executou, para o
@@ -1163,7 +1495,10 @@ func mergeRecords(merged *manifest.Manifest, base, ours, theirs manifest.Manifes
 			own = other
 		}
 		if !own.Lost {
-			rows := mergeList(find(base, key).Rows(), own.Rows(), other.Rows())
+			rows := own.Rows()
+			if !other.Lost {
+				rows = mergeList(find(base, key).Rows(), rows, other.Rows())
+			}
 			run.Lost = run.SetRows(rows) != nil // não falha: as linhas saíram de Rows
 		}
 		merged.Commands = append(merged.Commands, run)
