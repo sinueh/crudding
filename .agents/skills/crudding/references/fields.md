@@ -35,7 +35,7 @@ Com banco SQL, o model citado em `ref` precisa da migração dele antes; num lot
 crudding add crud store name:str -- crud product store:ref name:str price:decimal
 ```
 
-Um model pode citar a si mesmo (`crud category name:str category:ref?`). Criar com um `ref` inexistente, ou apagar um registro ainda citado, responde 409.
+Um model pode citar a si mesmo (`crud category name:str category:ref?`). Criar com um `ref` inexistente, ou apagar um registro ainda citado, responde 409, com uma mensagem fixa: o texto do banco, que traz nomes de tabelas e constraints, não sai na resposta.
 
 ## Migrações
 

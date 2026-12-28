@@ -50,7 +50,8 @@ def _execute(query: str, params: tuple = (), fetch: bool = False) -> tuple[list[
             return rows, cursor.rowcount, cursor.lastrowid
         except IntegrityError as exc:
             connection.rollback()
-            raise {{.name.Pascal}}ConflictError(str(exc)) from exc
+            # Sem o texto do banco, que traz nomes de tabelas e constraints; ele fica em __cause__.
+            raise {{.name.Pascal}}ConflictError("{{.name}}: operação recusada pelo banco (referência inexistente, registro em uso ou valor repetido)") from exc
         finally:
             cursor.close()
 

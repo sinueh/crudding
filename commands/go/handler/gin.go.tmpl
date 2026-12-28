@@ -30,7 +30,8 @@ func (h *{{$handler}}) fail(c *gin.Context, err error) {
 	case errors.Is(err, {{$models}}Err{{.name.Pascal}}NotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "{{.name}} não encontrado"})
 	case errors.Is(err, {{$models}}Err{{.name.Pascal}}Conflict):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		// Sem o texto do banco, que traz nomes de tabelas e constraints.
+		c.JSON(http.StatusConflict, gin.H{"error": {{$models}}Err{{.name.Pascal}}Conflict.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro interno"})
 	}

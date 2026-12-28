@@ -23,7 +23,10 @@ function values(data: Omit<{{$name}}, "id">) {
 }
 
 function conflict(error: unknown): never {
-  throw isConstraintError(error) ? new {{$name}}ConflictError(error.message, { cause: error }) : error;
+  // Sem o texto do banco, que traz nomes de tabelas e constraints; ele fica em cause.
+  throw isConstraintError(error)
+    ? new {{$name}}ConflictError("{{.name}}: operação recusada pelo banco (referência inexistente, registro em uso ou valor repetido)", { cause: error })
+    : error;
 }
 
 // Acesso a dados de {{.name}}.

@@ -38,7 +38,8 @@ func (h *{{$handler}}) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, {{$models}}Err{{.name.Pascal}}NotFound):
 		h.write(w, http.StatusNotFound, map[string]string{"error": "{{.name}} não encontrado"})
 	case errors.Is(err, {{$models}}Err{{.name.Pascal}}Conflict):
-		h.write(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		// Sem o texto do banco, que traz nomes de tabelas e constraints.
+		h.write(w, http.StatusConflict, map[string]string{"error": {{$models}}Err{{.name.Pascal}}Conflict.Error()})
 	default:
 		h.write(w, http.StatusInternalServerError, map[string]string{"error": "erro interno"})
 	}

@@ -328,3 +328,35 @@ func TestSharedUse(t *testing.T) {
 		t.Error("remove page a levou o kit que o usuário adicionou")
 	}
 }
+
+// Um 409 não devolve o texto do banco, que traz nomes de tabelas e constraints.
+func TestConflictHidesDatabaseError(t *testing.T) {
+	for _, config := range []command.Config{
+		{Language: "go", Framework: "gin", Architecture: "flat"},
+		{Language: "go", Framework: "fiber", Architecture: "flat"},
+		{Language: "go", Framework: "raw", Architecture: "flat"},
+		{Language: "python", Framework: "fastapi", Architecture: "flat"},
+		{Language: "node", Framework: "express", Architecture: "flat"},
+	} {
+		t.Run(config.Language+"/"+config.Framework, func(t *testing.T) {
+			root := newProject(t, config, "db postgres -- crud product name:str:unique")
+			found := false
+			for name, content := range readTree(t, root) {
+				for line := range strings.Lines(content) {
+					if strings.Contains(line, "StatusConflict") && strings.Contains(line, "err.Error()") {
+						t.Errorf("%s responde o 409 com o erro do banco: %s", name, strings.TrimSpace(line))
+					}
+					if strings.Contains(line, "ProductConflictError(str(exc))") || strings.Contains(line, "ConflictError(error.message") {
+						t.Errorf("%s leva o erro do banco ao 409: %s", name, strings.TrimSpace(line))
+					}
+				}
+				if strings.Contains(content, "ErrProductConflict.Error()") || strings.Contains(content, "operação recusada pelo banco") {
+					found = true
+				}
+			}
+			if !found {
+				t.Error("nenhum arquivo tem a mensagem fixa do 409")
+			}
+		})
+	}
+}

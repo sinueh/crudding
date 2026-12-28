@@ -29,7 +29,8 @@ func (h *{{$handler}}) fail(c *fiber.Ctx, err error) error {
 	case errors.Is(err, {{$models}}Err{{.name.Pascal}}NotFound):
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "{{.name}} não encontrado"})
 	case errors.Is(err, {{$models}}Err{{.name.Pascal}}Conflict):
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+		// Sem o texto do banco, que traz nomes de tabelas e constraints.
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": {{$models}}Err{{.name.Pascal}}Conflict.Error()})
 	}
 	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "erro interno"})
 }
