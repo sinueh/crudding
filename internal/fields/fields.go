@@ -173,6 +173,28 @@ func (f Field) IsUser() bool {
 	return f.Type == "owner" || f.Type == "ref" && (f.Name == "user" || f.Name == usersTable)
 }
 
+// Range é a faixa que a coluna de um tipo aceita. Fora dela o banco recusa o
+// valor, e a API responderia 500, ou, nas casas decimais a mais, arredonda e
+// guarda outro número: o código gerado confere antes de gravar.
+type Range struct {
+	Low, High     string
+	Digits, Scale int // só em decimal: dígitos ao todo e casas depois do ponto
+}
+
+// Range devolve a faixa do campo, se o tipo tem uma (int, decimal e ref para
+// outra tabela, cujo id é BIGINT).
+func (f Field) Range() (Range, bool) {
+	switch {
+	case f.Type == "int":
+		return Range{Low: "-2147483648", High: "2147483647"}, true
+	case f.Type == "decimal":
+		return Range{Low: "-9999999999.99", High: "9999999999.99", Digits: 12, Scale: 2}, true
+	case f.IsRef() && !f.IsUser():
+		return Range{Low: "1", High: "9223372036854775807"}, true
+	}
+	return Range{}, false
+}
+
 // Column é o nome da coluna e da chave JSON: o nome, ou <nome>_id em ref.
 func (f Field) Column() string {
 	if f.IsRef() {

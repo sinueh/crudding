@@ -98,12 +98,14 @@ func (goLanguage) complete(value *FieldsValue, list []fields.Field) {
 	model, types := map[string]bool{"errors": true}, map[string]bool{}
 	for _, field := range list {
 		// O Validate só tem o que conferir nestes casos.
-		if field.Type != "owner" && (!field.Nullable || field.Min != "" || slices.Contains([]string{"str", "date", "uuid", "ref"}, field.Type)) {
+		if field.Type != "owner" && (!field.Nullable || field.Min != "" || slices.Contains([]string{"str", "text", "int", "decimal", "date", "uuid", "ref"}, field.Type)) {
 			types["errors"] = true
 		}
 		switch field.Type {
+		case "str", "text":
+			types["strings"] = true
 		case "decimal":
-			model["encoding/json"], types["encoding/json"] = true, true
+			model["encoding/json"], types["encoding/json"], types["strings"] = true, true, true
 		case "date":
 			types["time"] = true
 		case "datetime":

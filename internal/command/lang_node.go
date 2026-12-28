@@ -3,6 +3,7 @@ package command
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -25,9 +26,6 @@ var (
 		"uuid":     "z.uuid()", "ref": "z.int().positive()",
 	}
 )
-
-// decimalLimit é o maior valor de uma coluna decimal, NUMERIC(12, 2).
-const decimalLimit = "9999999999.99"
 
 // keywords são as palavras que nunca servem de identificador em JS.
 func (nodeLanguage) keywords() []string {
@@ -81,14 +79,17 @@ func (nodeLanguage) completeField(field fields.Field, view *FieldView) {
 	if view.IsUser {
 		schema = "z.string().max(36)"
 	}
+	if view.Text { // o Postgres recusa o caractere NUL
+		schema += `.regex(/^[^\0]*$/, "não pode ter o caractere NUL")`
+	}
 	if view.Min != "" {
 		schema += fmt.Sprintf(".min(%s)", view.Min)
 	}
-	if field.Type == "decimal" {
+	if field.Type == "decimal" { // a faixa e as casas de NUMERIC(12, 2)
 		if view.Min == "" {
-			schema += ".min(-" + decimalLimit + ")"
+			schema += ".min(" + view.Low + ")"
 		}
-		schema += ".max(" + decimalLimit + ")"
+		schema += ".max(" + view.High + fmt.Sprintf(").multipleOf(%g)", math.Pow10(-view.Scale))
 	}
 	create, patch := schema, schema+".optional()"
 	view.Decl = fmt.Sprintf("%s: %s", view.Column, view.Type)

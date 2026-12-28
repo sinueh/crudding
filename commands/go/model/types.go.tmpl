@@ -52,18 +52,34 @@ type {{.name.Pascal}}Response struct {
 		return errors.New("{{.Column}} deve ter no máximo {{.MaxLen}} caracteres")
 	}
 {{- end}}
-{{- if .Min}}
+{{- if .Text}}
+	if r.{{.Name}} != nil && strings.ContainsRune(*r.{{.Name}}, 0) {
+		return errors.New("{{.Column}} não pode ter o caractere NUL")
+	}
+{{- end}}
 {{- if eq .Kind "decimal"}}
 	if r.{{.Name}} != nil {
-		if value, err := r.{{.Name}}.Float64(); err != nil || value < {{.Min}} {
+		// Fora da faixa de NUMERIC({{.Digits}}, {{.Scale}}) o banco recusaria; com mais casas, arredondaria.
+		value, err := r.{{.Name}}.Float64()
+		_, places, _ := strings.Cut(r.{{.Name}}.String(), ".")
+		if err != nil || strings.ContainsAny(r.{{.Name}}.String(), "eE") || len(strings.TrimRight(places, "0")) > {{.Scale}} || value < {{.Low}} || value > {{.High}} {
+			return errors.New("{{.Column}} deve ser um número entre {{.Low}} e {{.High}}, com até {{.Scale}} casas decimais")
+		}
+{{- if .Min}}
+		if value < {{.Min}} {
 			return errors.New("{{.Column}} deve ser no mínimo {{.Min}}")
 		}
+{{- end}}
 	}
-{{- else}}
+{{- else if eq .Kind "int"}}
+	if r.{{.Name}} != nil && (*r.{{.Name}} < {{.Low}} || *r.{{.Name}} > {{.High}}) {
+		return errors.New("{{.Column}} deve estar entre {{.Low}} e {{.High}}")
+	}
+{{- end}}
+{{- if and .Min (ne .Kind "decimal")}}
 	if r.{{.Name}} != nil && *r.{{.Name}} < {{.Min}} {
 		return errors.New("{{.Column}} deve ser no mínimo {{.Min}}")
 	}
-{{- end}}
 {{- end}}
 {{- if eq .Kind "date"}}
 	if r.{{.Name}} != nil {
@@ -84,6 +100,9 @@ type {{.name.Pascal}}Response struct {
 {{- else if .IsRef}}
 	if r.{{.Name}} != nil && *r.{{.Name}} == 0 {
 		return errors.New("{{.Column}} deve ser maior que zero")
+	}
+	if r.{{.Name}} != nil && uint64(*r.{{.Name}}) > {{.High}} {
+		return errors.New("{{.Column}} deve ser no máximo {{.High}}")
 	}
 {{- end}}
 {{- end}}{{end}}

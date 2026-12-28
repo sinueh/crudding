@@ -58,13 +58,30 @@ func (pythonLanguage) typeOf(f fields.Field) string {
 
 func (pythonLanguage) completeField(field fields.Field, view *FieldView) {
 	var constraint []string
-	switch {
-	case view.MaxLen > 0:
+	if view.MaxLen > 0 {
 		constraint = append(constraint, fmt.Sprintf("max_length=%d", view.MaxLen))
+	}
+	if view.Text { // o Postgres recusa o caractere NUL
+		constraint = append(constraint, `pattern=r"^[^\x00]*$"`)
+	}
+	switch {
+	case view.Digits > 0: // le/ge comparariam o Decimal com um float
+		constraint = append(constraint, fmt.Sprintf("max_digits=%d", view.Digits), fmt.Sprintf("decimal_places=%d", view.Scale))
 	case view.IsRef && !view.IsUser:
-		constraint = append(constraint, "gt=0")
+		constraint = append(constraint, "gt=0", "le="+view.High)
+	case view.High != "" && view.Min == "":
+		constraint = append(constraint, "ge="+view.Low, "le="+view.High)
+	case view.High != "":
+		constraint = append(constraint, "le="+view.High)
+	}
+	switch {
+	case view.Min != "" && view.Digits > 0:
+		constraint = append(constraint, fmt.Sprintf("ge=Decimal(%q)", view.Min))
 	case view.Min != "":
 		constraint = append(constraint, "ge="+view.Min)
+	}
+	if field.Type == "float" { // o JSON do Python aceita NaN e Infinity
+		constraint = append(constraint, "allow_inf_nan=False")
 	}
 	declare := func(optional bool) string {
 		annotation, args := view.Type, slices.Clone(constraint)

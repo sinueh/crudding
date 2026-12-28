@@ -56,7 +56,13 @@ type FieldView struct {
 	IsOwner   bool   // vem do usuário autenticado, não do corpo
 	MaxLen    int    // tamanho máximo de str (0 = sem limite)
 	Min       string // menor valor aceito ("" = sem limite)
-	Unique    bool   // não se repete (por dono, se houver owner)
+	// Low e High são a faixa que a coluna aceita (int, decimal e ref; "" nos
+	// demais), e Digits e Scale, os dígitos e as casas de um decimal. Min, se
+	// houver, fica sempre dentro dela.
+	Low, High     string
+	Digits, Scale int
+	Text          bool // str ou text: o Postgres recusa o caractere NUL
+	Unique        bool // não se repete (por dono, se houver owner)
 
 	sample, update string // valores de exemplo em JSON
 }
@@ -175,6 +181,10 @@ func newFieldView(lang language, field fields.Field) FieldView {
 	if field.Type == "str" {
 		view.MaxLen = 255
 	}
+	if limits, ok := field.Range(); ok {
+		view.Low, view.High, view.Digits, view.Scale = limits.Low, limits.High, limits.Digits, limits.Scale
+	}
+	view.Text = field.Type == "str" || field.Type == "text"
 	lang.completeField(field, &view)
 	return view
 }
