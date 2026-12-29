@@ -158,16 +158,71 @@ func runUpdateAll(root string, m manifest.Manifest, base template.UpdateOptions,
 	if len(targets) == 0 {
 		return errors.New("este projeto não tem template nem pacotes registrados no project.crud para atualizar")
 	}
+
+	// Sem --dry-run e sem --force, simula todos os alvos primeiro para detectar
+	// conflitos em qualquer um deles antes de gravar algo no disco.
+	if !base.DryRun && !base.Force {
+		var previews []template.ProjectUpdate
+		hasConflicts := false
+		for _, opt := range targets {
+			dry := opt
+			dry.DryRun = true
+			preview, err := template.UpdateProject(root, dry)
+			if err != nil {
+				return updateFailed("update", root, err, preview, opt, stdout, asJSON)
+			}
+			if len(preview.Conflicts) > 0 {
+				hasConflicts = true
+			}
+			previews = append(previews, preview)
+		}
+		if hasConflicts {
+			return updateAllConflicts(root, previews, targets, stdout, asJSON)
+		}
+	}
+
 	var results []updateSummary
+	applied := 0
+	rollbackApplied := func() error {
+		var errs []error
+		for ; applied > 0; applied-- {
+			if _, err := template.RollbackProject(root, false, true); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}
 	for index, opt := range targets {
 		update, err := template.UpdateProject(root, opt)
 		if err != nil {
+			if rbErr := rollbackApplied(); rbErr != nil {
+				err = errors.Join(err, fmt.Errorf("desfazer updates anteriores do lote: %w", rbErr))
+			}
+			if errors.Is(err, template.ErrConflicts) {
+				// Coleta também o status dos alvos restantes em dry-run para o resumo.
+				previews := make([]template.ProjectUpdate, 0, len(targets))
+				for _, prev := range targets[:index] {
+					dry := prev
+					dry.DryRun = true
+					p, _ := template.UpdateProject(root, dry)
+					previews = append(previews, p)
+				}
+				previews = append(previews, update)
+				for _, nextOpt := range targets[index+1:] {
+					dry := nextOpt
+					dry.DryRun = true
+					p, _ := template.UpdateProject(root, dry)
+					previews = append(previews, p)
+				}
+				return updateAllConflicts(root, previews, targets, stdout, asJSON)
+			}
 			return updateFailed("update", root, err, update, opt, stdout, asJSON)
 		}
+		if !base.DryRun && !update.UpToDate {
+			applied++
+		}
 		if asJSON {
-			edited := conflictEdits("update", update, opt)
-			s := newSummary("update", root, edited.Result)
-			results = append(results, updateSummary{s, edited.Template, edited.Pack, edited.From, edited.To, edited.UpToDate, opt.DryRun, append([]template.Conflict{}, edited.Conflicts...), ""})
+			results = append(results, buildUpdateSummary("update", root, update, opt, ""))
 			continue
 		}
 		if index > 0 {
@@ -183,6 +238,31 @@ func runUpdateAll(root string, m manifest.Manifest, base template.UpdateOptions,
 	return nil
 }
 
+func updateAllConflicts(root string, previews []template.ProjectUpdate, targets []template.UpdateOptions, stdout io.Writer, asJSON bool) error {
+	var allConflicts []template.Conflict
+	var results []updateSummary
+	for i, preview := range previews {
+		allConflicts = append(allConflicts, preview.Conflicts...)
+		failure := ""
+		if len(preview.Conflicts) > 0 {
+			failure = fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force", template.ErrConflicts, otherSide("update"))
+		}
+		s := buildUpdateSummary("update", root, preview, targets[i], failure)
+		// Nada foi gravado no disco.
+		s.Created, s.Modified, s.Removed = []string{}, []string{}, []string{}
+		results = append(results, s)
+	}
+	err := updateError("update", template.ErrConflicts, template.ProjectUpdate{Conflicts: allConflicts})
+	if !asJSON {
+		return err
+	}
+	failure := fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force", template.ErrConflicts, otherSide("update"))
+	if werr := writeJSON(stdout, map[string]any{"command": "update", "updates": results, "error": failure}); werr != nil {
+		return werr
+	}
+	return reportedError{err}
+}
+
 // updateFailed é o erro de um update. Parado por conflitos, com --json, o resumo
 // sai como num --dry-run, com o erro e os trechos, para quem lê o stdout.
 func updateFailed(name, root string, err error, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, asJSON bool) error {
@@ -190,6 +270,7 @@ func updateFailed(name, root string, err error, update template.ProjectUpdate, o
 		return updateError(name, err, update)
 	}
 	failure := fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force", err, otherSide(name))
+	update.Created, update.Modified, update.Removed = nil, nil, nil
 	if werr := writeUpdateJSON(name, root, update, options, stdout, failure); werr != nil {
 		return werr
 	}
@@ -261,7 +342,7 @@ func conflictsText(name string, conflicts []template.Conflict) string {
 // updateSummary é a saída de "crudding update --json".
 type updateSummary struct {
 	summary
-	Template  string              `json:"template"`
+	Template  string              `json:"template,omitempty"`
 	Pack      string              `json:"pack,omitempty"`
 	From      string              `json:"from"`
 	To        string              `json:"to"`
@@ -269,6 +350,16 @@ type updateSummary struct {
 	DryRun    bool                `json:"dry_run"`
 	Conflicts []template.Conflict `json:"conflicts"`
 	Error     string              `json:"error,omitempty"`
+}
+
+func buildUpdateSummary(name, root string, update template.ProjectUpdate, options template.UpdateOptions, failure string) updateSummary {
+	edited := conflictEdits(name, update, options)
+	s := newSummary(name, root, edited.Result)
+	tpl := edited.Template
+	if edited.Pack != "" {
+		tpl = ""
+	}
+	return updateSummary{s, tpl, edited.Pack, edited.From, edited.To, edited.UpToDate, options.DryRun, append([]template.Conflict{}, edited.Conflicts...), failure}
 }
 
 // conflictEdits põe os arquivos com conflitos em Edit, para o usuário conferir.
@@ -288,9 +379,7 @@ func conflictEdits(name string, update template.ProjectUpdate, options template.
 
 // writeUpdateJSON imprime o resultado em JSON; failure é o erro, se o update parou.
 func writeUpdateJSON(name, root string, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, failure string) error {
-	update = conflictEdits(name, update, options)
-	s := newSummary(name, root, update.Result)
-	return writeJSON(stdout, updateSummary{s, update.Template, update.Pack, update.From, update.To, update.UpToDate, options.DryRun, append([]template.Conflict{}, update.Conflicts...), failure})
+	return writeJSON(stdout, buildUpdateSummary(name, root, update, options, failure))
 }
 
 func writeUpdate(name, root string, update template.ProjectUpdate, options template.UpdateOptions, stdout io.Writer, asJSON bool) error {
