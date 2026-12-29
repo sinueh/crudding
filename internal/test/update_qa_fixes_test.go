@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -126,6 +127,49 @@ func TestTemplateNamedNamePreservesLayoutPlaceholders(t *testing.T) {
 	mustAdd(t, root, "note hello")
 	if !exists(root, "notes/hello.txt") {
 		t.Errorf("notes/hello.txt não foi criado")
+	}
+}
+
+// Um template chamado "postgres" mantém "db postgres" no project.crud para que
+// novos CRUDs continuem usando Postgres e gerando migrações SQL.
+func TestTemplateNamedPostgresPreservesDBCommand(t *testing.T) {
+	templatesDir(t)
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "new", "n:postgres", "l:python", "f:fastapi", "a:layered", "--", "db", "postgres", "orm:sqlalchemy", "--", "crud", "item", "title:str")
+	source := filepath.Join(work, "postgres")
+	runOK(t, "add", "template", source, "postgres")
+
+	out := runOK(t, "template", "use", "postgres", "billing_pg", "--json")
+	var used struct {
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(out), &used); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(used.Warnings, func(w string) bool { return strings.Contains(w, "identificador comum") }) {
+		t.Errorf("esperado aviso de nome reservado, got %v", used.Warnings)
+	}
+	root := filepath.Join(work, "billing_pg")
+	t.Chdir(root)
+
+	cfg := readFile(t, root, "project.crud")
+	if !strings.Contains(cfg, `"db postgres orm:sqlalchemy"`) {
+		t.Fatalf("db postgres foi alterado no project.crud:\n%s", cfg)
+	}
+	res := mustAdd(t, root, "crud order qty:int")
+	if !slices.ContainsFunc(res.Created, func(p string) bool { return strings.HasPrefix(p, "migrations/") && strings.Contains(p, "order") }) {
+		t.Errorf("order não gerou migração SQL: %v", res.Created)
+	}
+
+	// Flag sem hífen duplo (ex.: "protected") também não é renomeada num template chamado "protected".
+	work2 := t.TempDir()
+	t.Chdir(work2)
+	runOK(t, "new", "n:protected", "l:python", "f:fastapi", "a:layered", "--", "auth", "--", "crud", "item", "title:str", "protected")
+	runOK(t, "add", "template", filepath.Join(work2, "protected"), "protected")
+	runOK(t, "template", "use", "protected", "target_protected")
+	if cfg2 := readFile(t, filepath.Join(work2, "target_protected"), "project.crud"); !strings.Contains(cfg2, `"crud item title:str protected"`) {
+		t.Errorf("flag protected sem -- foi alterada no project.crud:\n%s", cfg2)
 	}
 }
 
