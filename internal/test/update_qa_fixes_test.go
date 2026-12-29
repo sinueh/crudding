@@ -238,3 +238,45 @@ func TestUpdateRespectsCustomProjectLayout(t *testing.T) {
 	}
 }
 
+// Remover todos os comandos de um pacote remove a entrada dele de packs no
+// project.crud; adicionar comando de um pacote já registrado com outra versão
+// no cache local emite aviso.
+func TestPackRemovePrunesManifestAndAddWarnsVersionDrift(t *testing.T) {
+	_, packsDir := iacPackRepo(t)
+	// Garante os templates de sqs no cache local (v1) para testar segundo add com versão antiga.
+	writeFile(t, filepath.Join(packsDir, "iac"), "terraform/sqs/main.tf.tmpl", "resource \"aws_sqs_queue\" \"{{.Project.Slug}}\" {}\n")
+	writeFile(t, filepath.Join(packsDir, "iac"), "terraform/sqs/block.tf.tmpl", "module \"sqs\" {\n  source = \"./modules/sqs\"\n}\n")
+	root := apiTemplateWithInfra(t)
+
+	runOK(t, "add", "terraform", "lambda")
+	runUpdate(t, "--pack", "iac", "v2")
+	if m := loadProject(t, root); m.Packs["iac"].Ref != "v2" {
+		t.Fatalf("packs = %+v", m.Packs)
+	}
+
+	// Adiciona outro comando do pack iac enquanto o cache local segue em v1: deve avisar.
+	addOut := runOK(t, "add", "terraform", "sqs", "--json")
+	var added struct {
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(addOut), &added); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(added.Warnings, func(w string) bool { return strings.Contains(w, "versão local") && strings.Contains(w, "--from v1") }) {
+		t.Errorf("esperado aviso de divergência de versão local com --from, got %v", added.Warnings)
+	}
+
+	// Remove ambos os comandos: packs["iac"] deve sair do project.crud.
+	runOK(t, "remove", "terraform", "sqs")
+	runOK(t, "remove", "terraform", "lambda")
+	if m := loadProject(t, root); len(m.Packs) != 0 {
+		t.Errorf("packs órfão após remover tudo: %+v", m.Packs)
+	}
+
+	// Re-adicionar registra novamente v1 (a versão realmente usada do cache local).
+	runOK(t, "add", "terraform", "lambda")
+	if m := loadProject(t, root); m.Packs["iac"].Ref != "v1" {
+		t.Errorf("esperado ref v1 após re-adicionar, got %+v", m.Packs)
+	}
+}
+

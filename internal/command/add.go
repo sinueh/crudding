@@ -237,12 +237,18 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 		return nil
 	}
 	if recipe.source != "" && recipe.source != ProjectLabel && recipe.source != BuiltinLabel {
-		if _, exists := s.m.Packs[recipe.source]; !exists {
-			if origin, ok := PackOrigin(recipe.source); ok {
+		if origin, ok := PackOrigin(recipe.source); ok {
+			if recorded, exists := s.m.Packs[recipe.source]; !exists {
 				if s.m.Packs == nil {
 					s.m.Packs = map[string]manifest.Template{}
 				}
 				s.m.Packs[recipe.source] = origin
+			} else if recorded.Commit != "" && origin.Commit != "" && recorded.Commit != origin.Commit {
+				fromArg := origin.Ref
+				if fromArg == "" {
+					fromArg = origin.Commit
+				}
+				appendNew(&s.result.Warnings, fmt.Sprintf("pacote %s: %s foi gerado da versão local %s, mas o %s registra %s; rode crudding commands update %s ou crudding update --pack %s --from %s", recipe.source, recipe.Name, origin.Version(), manifest.FileName, recorded.Version(), recipe.source, recipe.source, fromArg))
 			}
 		}
 	}

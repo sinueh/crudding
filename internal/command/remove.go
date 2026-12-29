@@ -98,6 +98,7 @@ func Remove(root, command, name string) (Result, error) {
 			run := &s.m.Commands[index]
 			run.Uses = slices.DeleteFunc(slices.Clone(run.Uses), func(key string) bool { return slices.Contains(targets, key) })
 		}
+		pruneUnusedPacks(&s.m, s.catalog)
 		for _, run := range s.m.Commands {
 			if run.Err != nil {
 				appendNew(&s.result.Warnings, fmt.Sprintf("%s: a receita não pôde ser lida, então não deu para conferir se ele depende do que saiu", run.Key()))
@@ -105,6 +106,34 @@ func Remove(root, command, name string) (Result, error) {
 		}
 		return nil
 	})
+}
+
+// pruneUnusedPacks remove de m.Packs os pacotes que não têm mais nenhum comando
+// em m.Commands. Se algum comando restante não pôde ser lido, mantém os pacotes
+// por segurança, porque ele pode pertencer a um deles.
+func pruneUnusedPacks(m *manifest.Manifest, catalog *Catalog) {
+	if len(m.Packs) == 0 {
+		return
+	}
+	used := map[string]bool{}
+	for _, run := range m.Commands {
+		if run.Err != nil {
+			return
+		}
+		if src, ok := catalog.SourceOf(m.Language, run.Command); ok {
+			used[src] = true
+		} else {
+			return
+		}
+	}
+	for name := range m.Packs {
+		if !used[name] {
+			delete(m.Packs, name)
+		}
+	}
+	if len(m.Packs) == 0 {
+		m.Packs = nil
+	}
 }
 
 // dependent é a execução que o usuário deve remover para tirar key: a que a usou
