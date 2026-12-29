@@ -720,3 +720,23 @@ func TestInsertCreateRendersGoTemplate(t *testing.T) {
 	}
 }
 
+// Uma receita de pacote restrita a outra linguagem ("languages": ["python"])
+// não sombreia nem quebra o comando embutido de mesmo nome em Go.
+func TestPackWithOtherLanguageDoesNotShadowBuiltin(t *testing.T) {
+	packsDir := t.TempDir()
+	t.Setenv(command.UserDirEnv, packsDir)
+	repo, _ := gitRepo(t, map[string]string{
+		"service.crud": `{"languages":["python"],"files":[{"from":"s.py","to":"s.py"}]}`,
+		"service/s.py": "pass\n",
+	})
+	gitTag(t, repo, "v1")
+	runOK(t, "commands", "pull", "file://"+repo, "pypack", "--ref", "v1")
+
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "new", "n:goproj", "l:go", "f:gin", "a:flat", "--", "crud", "product", "name:str")
+	if !exists(filepath.Join(work, "goproj"), "product_service.go") {
+		t.Fatalf("product_service.go não foi criado pelo builtin de Go")
+	}
+}
+
