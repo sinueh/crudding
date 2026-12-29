@@ -266,6 +266,7 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	keepMigrations(&changes)
 	renames := renumberMigrations(root, &changes)
 	merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, incompatible)
+	preserveSharedInserts(&changes, m, theirsManifest, merged)
 	merged.Template = &next
 	renamePaths(&merged, changes.renamed)
 	renamePaths(&merged, renames)
@@ -900,6 +901,106 @@ func alignMigrations(root string, base, theirs tree) map[string]string {
 		}
 	}
 	return aligned
+}
+
+// preserveSharedInserts mantém linhas avulsas (Each: true, como imports Go
+// compartilhados por várias cópias de um comando) quando o template removeu a
+// receita/exemplo, mas um comando que continua no projeto ainda é dono da linha.
+func preserveSharedInserts(result *merge, ours, theirs, merged manifest.Manifest) {
+	kept := map[string]bool{}
+	for _, run := range merged.Commands {
+		kept[run.Key()] = true
+	}
+	needed := map[string][]manifest.Insert{}
+	for _, run := range ours.Commands {
+		if !kept[run.Key()] || theirs.Has(run.Key()) {
+			continue
+		}
+		for _, ins := range run.Inserts {
+			if ins.Each {
+				needed[ins.Path] = append(needed[ins.Path], ins)
+			}
+		}
+	}
+	if len(needed) == 0 {
+		return
+	}
+	for index := range result.changes {
+		item := &result.changes[index]
+		inserts := needed[item.Path]
+		if len(inserts) == 0 || item.Before == nil || item.After == nil {
+			continue
+		}
+		after := item.After.Content
+		changed := false
+		for _, ins := range inserts {
+			if _, at := patch.FindMarked(after, ins.Count, ins.Mark); at >= 0 {
+				continue
+			}
+			beforeLines, at := patch.FindMarked(item.Before.Content, ins.Count, ins.Mark)
+			if at < 0 {
+				continue
+			}
+			after = restoreLines(item.Before.Content, after, beforeLines, at)
+			changed = true
+		}
+		if changed {
+			item.After = &file{Content: after, Exec: item.After.Exec}
+		}
+	}
+}
+
+// restoreLines recoloca block (que estava na linha at de before) em after, junto
+// à linha vizinha mais próxima de before que ainda existe em after.
+func restoreLines(before, after []byte, block []string, at int) []byte {
+	eol := "\n"
+	if isCRLF(after) {
+		eol = "\r\n"
+	}
+	norm := func(raw []byte) ([]string, bool) {
+		s := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		trailing := strings.HasSuffix(s, "\n")
+		s = strings.TrimSuffix(s, "\n")
+		if s == "" {
+			return nil, trailing
+		}
+		return strings.Split(s, "\n"), trailing
+	}
+	beforeLines, _ := norm(before)
+	afterLines, trailing := norm(after)
+	insertAt := len(afterLines)
+	found := false
+	for i := at - 1; i >= 0; i-- {
+		if strings.TrimSpace(beforeLines[i]) == "" {
+			continue
+		}
+		if idx := slices.Index(afterLines, beforeLines[i]); idx >= 0 {
+			insertAt = idx + 1
+			found = true
+			break
+		}
+	}
+	if !found {
+		for i := at + len(block); i < len(beforeLines); i++ {
+			if strings.TrimSpace(beforeLines[i]) == "" {
+				continue
+			}
+			if idx := slices.Index(afterLines, beforeLines[i]); idx >= 0 {
+				insertAt = idx
+				break
+			}
+		}
+	}
+	cleaned := make([]string, len(block))
+	for i, line := range block {
+		cleaned[i] = strings.TrimSuffix(line, "\r")
+	}
+	afterLines = slices.Insert(afterLines, insertAt, cleaned...)
+	out := strings.Join(afterLines, eol)
+	if trailing || len(afterLines) > 0 {
+		out += eol
+	}
+	return []byte(out)
 }
 
 // migrationsDir é a pasta das migrações, como na receita migration.

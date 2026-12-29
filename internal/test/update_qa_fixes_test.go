@@ -592,3 +592,51 @@ func TestUpdatePackCreatesNewKeepMigration(t *testing.T) {
 	}
 }
 
+// Quando o template remove o exemplo e a receita de um comando criado com
+// commands create, o import compartilhado ("unique": true) em main.go continua
+// presente enquanto houver outra cópia do comando no projeto.
+func TestUpdatePreservesSharedUniqueInsertWhenRecipeDropped(t *testing.T) {
+	templatesDir(t)
+	source := newProject(t, command.Config{Language: "go", Framework: "raw", Architecture: "flat"}, "")
+	writeFile(t, source, "workers/ping_job.go", "package workers\n\nfunc StartPingJob() {}\n")
+	mainGo := readFile(t, source, "main.go")
+	mainGo = strings.Replace(mainGo, "import (\n", "import (\n\t\"example.com/demo/workers\"\n", 1)
+	mainGo = strings.Replace(mainGo, "func main() {\n", "func main() {\n\tworkers.StartPingJob()\n", 1)
+	writeFile(t, source, "main.go", mainGo)
+	t.Chdir(source)
+	runOK(t, "commands", "create", "worker", "ping_job", "workers/ping_job.go", "--register", "main.go")
+
+	v1Files := readTree(t, source)
+	maps.DeleteFunc(v1Files, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, v1Files)
+	gitTag(t, repo, "v1")
+
+	t.Chdir(repo)
+	runOK(t, "remove", "worker", "ping_job")
+	if err := os.RemoveAll(filepath.Join(repo, ".crudding/commands/worker.crud")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(repo, ".crudding/commands/worker")); err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "tpl-worker", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-worker", "appu5")
+	root := filepath.Join(work, "appu5")
+	t.Chdir(root)
+	runOK(t, "add", "worker", "sync_bank")
+
+	runUpdate(t, "v2")
+	gotMain := readFile(t, root, "main.go")
+	if !strings.Contains(gotMain, `"example.com/appu5/workers"`) || !strings.Contains(gotMain, "workers.StartSyncBank()") {
+		t.Fatalf("import compartilhado foi removido de main.go:\n%s", gotMain)
+	}
+	if strings.Contains(gotMain, "workers.StartPingJob()") {
+		t.Errorf("StartPingJob do template deveria ter saído:\n%s", gotMain)
+	}
+}
+

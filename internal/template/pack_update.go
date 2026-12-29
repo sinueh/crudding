@@ -159,6 +159,7 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 	keepMigrations(&changes)
 	renames := renumberMigrations(root, &changes)
 	merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, incompatible)
+	preserveSharedInserts(&changes, m, theirsManifest, merged)
 	if merged.Packs == nil {
 		merged.Packs = map[string]manifest.Template{}
 	}
