@@ -640,3 +640,54 @@ func TestUpdatePreservesSharedUniqueInsertWhenRecipeDropped(t *testing.T) {
 	}
 }
 
+// Quando o template remove uma migração anterior (ex.: auth) e desloca o número
+// da migração seguinte (000002_create_activity -> 000001_create_activity), o
+// update alinha a migração sem duplicar (quando mantida) nem ressuscitar (quando
+// o CRUD foi removido no projeto).
+func TestUpdateAlignsShiftedMigrationWithoutDuplicatingOrResurrecting(t *testing.T) {
+	for _, removedInProject := range []bool{false, true} {
+		name := "kept"
+		if removedInProject {
+			name = "removed"
+		}
+		t.Run(name, func(t *testing.T) {
+			templatesDir(t)
+			v1Tree := readTree(t, newProject(t, goLayered, "db postgres -- auth -- crud activity note:text"))
+			maps.DeleteFunc(v1Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+			repo, commit := gitRepo(t, v1Tree)
+			gitTag(t, repo, "v1")
+
+			v2Tree := readTree(t, newProject(t, goLayered, "db postgres -- crud activity note:text"))
+			maps.DeleteFunc(v2Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+			replaceWorktree(t, repo, v2Tree)
+			commit()
+			gitTag(t, repo, "v2")
+
+			runOK(t, "template", "pull", repo, "tpl-shift", "--ref", "v1")
+			work := t.TempDir()
+			t.Chdir(work)
+			runOK(t, "template", "use", "tpl-shift", "app-shift", "--", "crud", "deal", "amount:decimal")
+			root := filepath.Join(work, "app-shift")
+			t.Chdir(root)
+			if removedInProject {
+				mustRemove(t, root, "crud activity")
+			}
+
+			runUpdate(t, "v2")
+			entries, err := os.ReadDir(filepath.Join(root, "migrations"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var activityMigs []string
+			for _, e := range entries {
+				if strings.Contains(e.Name(), "create_activity.up.sql") {
+					activityMigs = append(activityMigs, e.Name())
+				}
+			}
+			if len(activityMigs) != 1 || activityMigs[0] != "000002_create_activity.up.sql" {
+				t.Errorf("migrações de activity = %v, esperado apenas [000002_create_activity.up.sql]", activityMigs)
+			}
+		})
+	}
+}
+

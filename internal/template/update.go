@@ -255,9 +255,9 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	aligned := alignMigrations(root, baseTree, theirsTree)
-	renamePaths(&baseManifest, aligned)
-	renamePaths(&theirsManifest, aligned)
+	alignedBase, alignedTheirs := alignMigrations(root, baseTree, theirsTree)
+	renamePaths(&baseManifest, alignedBase)
+	renamePaths(&theirsManifest, alignedTheirs)
 	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest)
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -863,11 +863,10 @@ func migrationName(rel string) (string, bool) {
 
 // alignMigrations dá às migrações das duas versões do template o caminho que elas
 // têm no projeto: um update anterior pode tê-las renumerado (renumberMigrations),
-// e com o número do template o update não as acharia (voltar a uma versão sem ela
-// a esqueceria sem aviso, e ir de novo a criaria outra vez). Só quando o projeto
-// tem uma só com o mesmo nome e nenhuma com o caminho do template. Muda base e
-// theirs e devolve os caminhos trocados, do template para o do projeto.
-func alignMigrations(root string, base, theirs tree) map[string]string {
+// ou a versão nova do template pode ter deslocado o número de uma migração ao
+// remover outra anterior. Sem alinhar por lado, a migração deslocada pareceria
+// removida e recriada (duplicada). Devolve os caminhos trocados em base e theirs.
+func alignMigrations(root string, base, theirs tree) (map[string]string, map[string]string) {
 	entries, _ := os.ReadDir(filepath.Join(root, migrationsDir))
 	project := map[string][]string{} // o nome sem o número -> os caminhos
 	for _, entry := range entries {
@@ -880,27 +879,50 @@ func alignMigrations(root string, base, theirs tree) map[string]string {
 		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 		return err == nil
 	}
-	aligned := map[string]string{}
-	for _, side := range []tree{base, theirs} {
+	alignSide := func(side tree) map[string]string {
+		aligned := map[string]string{}
 		for rel := range side {
 			name, ok := migrationName(rel)
 			if !ok || has(rel) || len(project[name]) != 1 {
 				continue
 			}
-			if to := project[name][0]; base[to] == nil && theirs[to] == nil {
+			if to := project[name][0]; side[to] == nil {
 				aligned[rel] = to
 			}
 		}
+		for from, to := range aligned {
+			side[to] = side[from]
+			delete(side, from)
+		}
+		return aligned
 	}
-	for from, to := range aligned {
-		for _, side := range []tree{base, theirs} {
-			if f, ok := side[from]; ok {
-				side[to] = f
-				delete(side, from)
-			}
+	alignedBase := alignSide(base)
+	alignedTheirs := alignSide(theirs)
+
+	// Se o projeto não tem o arquivo no disco (ex.: apagou após remover o CRUD),
+	// ainda alinha theirs com base quando o mesmo nome só mudou de número.
+	baseByName := map[string][]string{}
+	for rel := range base {
+		if name, ok := migrationName(rel); ok {
+			baseByName[name] = append(baseByName[name], rel)
 		}
 	}
-	return aligned
+	extraTheirs := map[string]string{}
+	for rel := range theirs {
+		name, ok := migrationName(rel)
+		if !ok || base[rel] != nil || len(baseByName[name]) != 1 {
+			continue
+		}
+		if to := baseByName[name][0]; theirs[to] == nil {
+			extraTheirs[rel] = to
+		}
+	}
+	for from, to := range extraTheirs {
+		theirs[to] = theirs[from]
+		delete(theirs, from)
+		alignedTheirs[from] = to
+	}
+	return alignedBase, alignedTheirs
 }
 
 // preserveSharedInserts mantém linhas avulsas (Each: true, como imports Go

@@ -148,9 +148,9 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	aligned := alignMigrations(root, baseTree, theirsTree)
-	renamePaths(&baseManifest, aligned)
-	renamePaths(&theirsManifest, aligned)
+	alignedBase, alignedTheirs := alignMigrations(root, baseTree, theirsTree)
+	renamePaths(&baseManifest, alignedBase)
+	renamePaths(&theirsManifest, alignedTheirs)
 	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest)
 	if err != nil {
 		return ProjectUpdate{}, err
