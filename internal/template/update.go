@@ -353,6 +353,13 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 		} else {
 			merged.Template = saved.From
 		}
+		if merged.Stack() != m.Stack() {
+			for _, run := range m.Commands {
+				if run.Line != "" && !baseManifest.Has(run.Key()) {
+					changes.warnings = append(changes.warnings, fmt.Sprintf("%s: foi adicionado depois do update (%s), mas o rollback voltou para %s; confira o código ou refaça com crudding remove/add", run.Key(), m.Stack(), merged.Stack()))
+				}
+			}
+		}
 		renamePaths(&merged, changes.renamed)
 		if restored, err = manifest.Encode(merged); err != nil {
 			return ProjectUpdate{}, err

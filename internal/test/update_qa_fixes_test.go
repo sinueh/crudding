@@ -280,3 +280,35 @@ func TestPackRemovePrunesManifestAndAddWarnsVersionDrift(t *testing.T) {
 	}
 }
 
+// Rollback que muda de framework/arquitetura avisa sobre comandos adicionados
+// depois do update.
+func TestRollbackWarnsPostUpdateCommandsOnStackChange(t *testing.T) {
+	templatesDir(t)
+	v1Tree := readTree(t, newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "layered"}, ""))
+	maps.DeleteFunc(v1Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, v1Tree)
+	gitTag(t, repo, "v1")
+
+	v2Tree := readTree(t, newProject(t, command.Config{Language: "go", Framework: "chi", Architecture: "layered"}, ""))
+	maps.DeleteFunc(v2Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	replaceWorktree(t, repo, v2Tree)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "baseapi", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "baseapi", "loja")
+	root := filepath.Join(work, "loja")
+	t.Chdir(root)
+
+	runUpdate(t, "v2")
+	mustAdd(t, root, "crud review rating:int")
+	rb := runUpdate(t, "rollback")
+	if !slices.ContainsFunc(rb.Warnings, func(w string) bool {
+		return strings.Contains(w, "crud review") && strings.Contains(w, "depois do update")
+	}) {
+		t.Errorf("esperado aviso sobre crud review após rollback de stack, got %v", rb.Warnings)
+	}
+}
+
