@@ -3,11 +3,33 @@ package test
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sinueh/crudding/internal/command"
 )
+
+func replaceWorktree(t *testing.T, repo string, files map[string]string) {
+	t.Helper()
+	entries, err := os.ReadDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == ".git" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(repo, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, content := range files {
+		writeFile(t, repo, rel, content)
+	}
+}
 
 // Se qualquer alvo do --all tem conflito, nada é gravado no disco (nem os alvos
 // anteriores que não tinham conflito), e o --json mantém o formato {"updates": [...]}.
@@ -170,6 +192,49 @@ func TestTemplateNamedPostgresPreservesDBCommand(t *testing.T) {
 	runOK(t, "template", "use", "protected", "target_protected")
 	if cfg2 := readFile(t, filepath.Join(work2, "target_protected"), "project.crud"); !strings.Contains(cfg2, `"crud item title:str protected"`) {
 		t.Errorf("flag protected sem -- foi alterada no project.crud:\n%s", cfg2)
+	}
+}
+
+// Se o projeto customizou layout.handler, o replay de comandos próprios no
+// crudding update respeita o caminho customizado e migra o arquivo junto.
+func TestUpdateRespectsCustomProjectLayout(t *testing.T) {
+	templatesDir(t)
+	v1Tree := readTree(t, newProject(t, goLayered, "db postgres"))
+	maps.DeleteFunc(v1Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, v1Tree)
+	gitTag(t, repo, "v1")
+
+	// v2 troca a arquitetura para hexagonal.
+	v2Tree := readTree(t, newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "hexagonal"}, "db postgres"))
+	maps.DeleteFunc(v2Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	replaceWorktree(t, repo, v2Tree)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "baseapi", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "baseapi", "loja")
+	root := filepath.Join(work, "loja")
+	t.Chdir(root)
+
+	// Customiza layout.handler antes de adicionar crud task.
+	cfg := readFile(t, root, "project.crud")
+	writeFile(t, root, "project.crud", strings.Replace(cfg, `"internal/handlers/{{.name}}.go"`, `"internal/api/{{.name}}.go"`, 1))
+	mustAdd(t, root, "crud task title:str")
+	if !exists(root, "internal/api/task.go") {
+		t.Fatal("esperado internal/api/task.go")
+	}
+
+	got := runUpdate(t, "v2", "--force")
+	for _, w := range got.Warnings {
+		if strings.Contains(w, "internal/handlers/task.go") && strings.Contains(w, "apagado") {
+			t.Errorf("aviso falso de arquivo apagado: %s", w)
+		}
+	}
+	handler := readFile(t, root, "internal/api/task.go")
+	if !strings.Contains(handler, "internal/domain") || !strings.Contains(handler, "internal/ports") {
+		t.Errorf("internal/api/task.go não foi migrado para hexagonal:\n%s", handler)
 	}
 }
 
