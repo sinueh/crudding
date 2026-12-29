@@ -7,7 +7,7 @@
     { "name": "read", "inherit": "handler" },
     { "name": "fields", "type": "fields", "inherit": "model" }
   ],
-  "requires": ["handler {{.name}}", "test-base", "{{if include \"protected\" .}}test-auth{{end}}"],
+  "requires": ["handler {{.name}}", "test-base", "{{if .fields.Dialect}}test-db{{end}}", "{{if include \"protected\" .}}test-auth{{end}}"],
   "use": [
     { "command": "test-base" },
     { "when": "{{.fields.Dialect}}", "command": "test-db" },

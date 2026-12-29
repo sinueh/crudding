@@ -2,6 +2,8 @@ package test
 
 import (
 	"encoding/json"
+	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -58,5 +60,41 @@ func TestUpdateAllAtomicOnPackConflict(t *testing.T) {
 			t.Errorf("não gravou nada, mas reportou mudanças: %+v", u)
 		}
 	}
+}
+
+// Remover o último CRUD do template (que remove test-db) e atualizar para uma
+// versão que adiciona outro CRUD restaura test-db, e remover test-db à mão com
+// CRUDs instalados é recusado.
+func TestUpdatePreservesTestDBAfterRemovingTemplateCRUD(t *testing.T) {
+	templatesDir(t)
+	tree := readTree(t, newProject(t, goLayered, "db postgres -- crud category name:str"))
+	maps.DeleteFunc(tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, tree)
+	gitTag(t, repo, "v1")
+
+	mustAdd(t, repo, "crud coupon code:str:unique")
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "baseapi", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "baseapi", "loja")
+	root := filepath.Join(work, "loja")
+	t.Chdir(root)
+
+	mustRemove(t, root, "crud category")
+	if exists(root, "internal/routes/api_database_test.go") {
+		t.Fatal("api_database_test.go deveria ter saído ao remover o único crud")
+	}
+
+	runUpdate(t, "v2")
+	if !exists(root, "internal/routes/api_database_test.go") {
+		t.Fatalf("api_database_test.go não foi restaurado no update")
+	}
+	if lock := readFile(t, root, ".crudding/lock.json"); !strings.Contains(lock, "test-db") {
+		t.Errorf("lock perdeu test-db:\n%s", lock)
+	}
+	runFail(t, "test-db é usado por", "remove", "test-db")
 }
 
