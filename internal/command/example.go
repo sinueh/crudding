@@ -14,7 +14,6 @@ import (
 
 	"github.com/sinueh/crudding/internal/manifest"
 	"github.com/sinueh/crudding/internal/patch"
-	"github.com/sinueh/crudding/internal/project"
 )
 
 // Example é algo que já existe no projeto e serve de molde para um comando novo:
@@ -250,38 +249,133 @@ func nameForms(name NameValue) []string {
 }
 
 func mentions(text string, name NameValue) bool {
-	return slices.ContainsFunc(nameForms(name), func(form string) bool { return strings.Contains(text, form) })
-}
-
-// formPairs liga cada forma de name a um texto novo. Num nome de uma palavra só,
-// snake_case e camelCase coincidem (user); seguido de maiúscula (userRepo), é
-// camelCase.
-func formPairs(name NameValue, to [4]string) [][2]string {
-	var pairs [][2]string
-	for index, form := range nameForms(name) {
-		pairs = append(pairs, [2]string{form, to[index]})
-	}
-	if name.Camel == name.Snake {
-		for letter := 'A'; letter <= 'Z'; letter++ {
-			pairs = append(pairs, [2]string{name.Camel + string(letter), to[3] + string(letter)})
-		}
-	}
-	return pairs
+	return hasExampleForm(text, name)
 }
 
 func renameExample(text string, from, to NameValue) string {
-	return project.NewReplacer(formPairs(from, [4]string(nameForms(to)))).Replace(text)
+	return replaceExampleForms(text, from, [4]string(nameForms(to)), false)
 }
 
 // toTemplate troca as formas de name pelas ações do text/template que as
 // produzem. As chaves que já estão no texto são protegidas, inclusive a que
 // encosta num nome ("${item}" viraria "${{{.name}}}", que não é um template).
 func toTemplate(text string, name NameValue) string {
-	pairs := formPairs(name, [4]string{"{{.name}}", "{{.name.Kebab}}", "{{.name.Pascal}}", "{{.name.Camel}}"})
-	for _, pair := range slices.Clone(pairs) {
-		pairs = append(pairs, [2]string{"{" + pair[0], `{{"{"}}` + pair[1]})
+	return replaceExampleForms(text, name, [4]string{"{{.name}}", "{{.name.Kebab}}", "{{.name.Pascal}}", "{{.name.Camel}}"}, true)
+}
+
+type exampleForm struct {
+	text  string
+	to    string
+	camel bool // true quando Snake == Camel e seguido de maiúscula vira Camel
+}
+
+func exampleFormsFor(name NameValue, to [4]string) []exampleForm {
+	raw := nameForms(name)
+	forms := make([]exampleForm, 0, 4)
+	for i, form := range raw {
+		if form == "" || slices.ContainsFunc(forms, func(other exampleForm) bool { return other.text == form }) {
+			continue
+		}
+		forms = append(forms, exampleForm{
+			text:  form,
+			to:    to[i],
+			camel: i == 0 && name.Snake == name.Camel,
+		})
 	}
-	return project.NewReplacer(append(pairs, [2]string{"{{", `{{"{{"}}`})).Replace(text)
+	slices.SortStableFunc(forms, func(a, b exampleForm) int { return len(b.text) - len(a.text) })
+	return forms
+}
+
+func isIdentByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= 0x80
+}
+
+func isUpperASCII(b byte) bool { return b >= 'A' && b <= 'Z' }
+
+func isLowerASCII(b byte) bool { return b >= 'a' && b <= 'z' }
+
+// matchExampleForm verifica se alguma forma de name casa em text[at:] com
+// fronteiras válidas de identificador (evitando trocar "ping" dentro de "typing"
+// ou "mapping", mas preservando "run_ping", "userJob", "UserRepo" e "getUser").
+func matchExampleForm(text string, at int, forms []exampleForm, camelTo string) (int, string, bool) {
+	for _, f := range forms {
+		end := at + len(f.text)
+		if !strings.HasPrefix(text[at:], f.text) {
+			continue
+		}
+		if at > 0 {
+			prev := text[at-1]
+			if isUpperASCII(f.text[0]) {
+				if len(f.text) == 1 && isIdentByte(prev) {
+					continue
+				}
+				if len(f.text) > 1 && !isLowerASCII(f.text[1]) && isIdentByte(prev) {
+					continue
+				}
+			} else if isIdentByte(prev) {
+				continue
+			}
+		}
+		if end < len(text) {
+			next := text[end]
+			if isIdentByte(next) && !isUpperASCII(next) {
+				continue
+			}
+		}
+		rep := f.to
+		if f.camel && end < len(text) && isUpperASCII(text[end]) {
+			rep = camelTo
+		}
+		return len(f.text), rep, true
+	}
+	return 0, "", false
+}
+
+func hasExampleForm(text string, name NameValue) bool {
+	forms := exampleFormsFor(name, [4]string{"", "", "", ""})
+	for at := 0; at < len(text); at++ {
+		if _, _, ok := matchExampleForm(text, at, forms, ""); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func replaceExampleForms(text string, name NameValue, to [4]string, escapeBraces bool) string {
+	forms := exampleFormsFor(name, to)
+	var out strings.Builder
+	last := 0
+	for at := 0; at < len(text); {
+		if escapeBraces && strings.HasPrefix(text[at:], "{{") {
+			out.WriteString(text[last:at])
+			out.WriteString(`{{"{{"}}`)
+			at += 2
+			last = at
+			continue
+		}
+		if escapeBraces && text[at] == '{' {
+			if _, _, ok := matchExampleForm(text, at+1, forms, to[3]); ok {
+				out.WriteString(text[last:at])
+				out.WriteString(`{{"{"}}`)
+				at++
+				last = at
+				continue
+			}
+		}
+		if n, rep, ok := matchExampleForm(text, at, forms, to[3]); ok {
+			out.WriteString(text[last:at])
+			out.WriteString(rep)
+			at += n
+			last = at
+			continue
+		}
+		at++
+	}
+	if last == 0 {
+		return text
+	}
+	out.WriteString(text[last:])
+	return out.String()
 }
 
 // registerBlock são linhas seguidas de um arquivo que citam o exemplo, sem a

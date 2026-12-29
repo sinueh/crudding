@@ -384,3 +384,32 @@ func TestUpdateJSONPackAndMigrationConflictUX(t *testing.T) {
 	}
 }
 
+// commands create respeita fronteiras de identificador: exemplo "ping" não
+// corrompe "typing" nem "mapping", mas continua trocando "run_ping" e "pingJob".
+func TestCommandsCreateRespectsIdentifierBoundaries(t *testing.T) {
+	root := customProject(t, nil)
+	src := "from typing import Dict\n\ndef run_ping(mapping: Dict[str, str]) -> str:\n    return \"ping\"\n\ndef pingJob(PingRepo): return ping_handler\n"
+	writeFile(t, root, "src/jobs/ping/task.py", src)
+	writeFile(t, root, "src/main.py", "from typing import Dict\nfrom src.jobs.ping.task import run_ping\n")
+	t.Chdir(root)
+
+	runOK(t, "commands", "create", "pingcmd", "ping", "src/jobs/ping", "--register", "src/main.py")
+	tmpl := readFile(t, root, ".crudding/commands/pingcmd/task.py.tmpl")
+	if strings.Contains(tmpl, "ty{{") || strings.Contains(tmpl, "map{{") {
+		t.Fatalf("template corrompeu typing/mapping:\n%s", tmpl)
+	}
+	runOK(t, "add", "pingcmd", "health_check")
+	got := readFile(t, root, "src/jobs/health_check/task.py")
+	want := "from typing import Dict\n\ndef run_health_check(mapping: Dict[str, str]) -> str:\n    return \"health_check\"\n\ndef healthCheckJob(HealthCheckRepo): return health_check_handler\n"
+	if got != want {
+		t.Errorf("health_check/task.py =\n%s\nesperado:\n%s", got, want)
+	}
+	mainPy := readFile(t, root, "src/main.py")
+	if strings.Count(mainPy, "from typing import Dict") != 1 {
+		t.Errorf("from typing import Dict foi duplicado no --register:\n%s", mainPy)
+	}
+	if !strings.Contains(mainPy, "from src.jobs.health_check.task import run_health_check") {
+		t.Errorf("registro não inseriu health_check:\n%s", mainPy)
+	}
+}
+
