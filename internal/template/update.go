@@ -452,6 +452,7 @@ type replayPlan struct {
 	skipRem   map[string]bool
 	skipAdd   map[string]bool
 	keepLines map[string]bool // comandos do template base mantidos em theirs porque um comando de ours depende deles
+	reapply   map[string]bool // nomes de comando do pacote a remover do template e reaplicar em base/theirs
 }
 
 type replayTried struct {
@@ -490,6 +491,10 @@ func generateBoth(repo *remote.Repo, base, theirs, templateName string, ours man
 }
 
 func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest, history targetSnapshotHistory, basePacks, theirsPacks map[string]string) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
+	return generateBothWithPacksAndReapply(repo, base, theirs, templateName, ours, history, basePacks, theirsPacks, nil)
+}
+
+func generateBothWithPacksAndReapply(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest, history targetSnapshotHistory, basePacks, theirsPacks map[string]string, reapply map[string]bool) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
 	skipRem, skipBaseAdd, skipTheirsAdd := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	keepLines, keepFailed := map[string]bool{}, map[string]bool{}
 	keptNotices := map[string]bool{}
@@ -499,11 +504,11 @@ func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string,
 		var own replayTried
 		var baseName string
 		var customLayout map[string]string
-		basePlan := replayPlan{skipRem: skipRem, skipAdd: skipBaseAdd}
+		basePlan := replayPlan{skipRem: skipRem, skipAdd: skipBaseAdd, reapply: reapply}
 		if baseTree, baseManifest, baseName, customLayout, own, baseFailed, err = generateWithPacks(repo, base, templateName, ours, basePlan, basePacks, nil); err != nil {
 			return
 		}
-		theirsPlan := replayPlan{allow: &own, history: history, skipRem: skipRem, skipAdd: skipTheirsAdd, keepLines: keepLines}
+		theirsPlan := replayPlan{allow: &own, history: history, skipRem: skipRem, skipAdd: skipTheirsAdd, keepLines: keepLines, reapply: reapply}
 		if theirsTree, theirsManifest, _, _, _, theirsFailed, err = generateWithPacks(repo, theirs, templateName, ours, theirsPlan, theirsPacks, customLayout, baseName); err != nil {
 			return
 		}
@@ -689,7 +694,7 @@ func replayWithPacks(root string, ours manifest.Manifest, plan replayPlan, packO
 func replayWithPacksAndLayout(root string, ours manifest.Manifest, plan replayPlan, packOverrides, customLayout map[string]string) (manifest.Manifest, map[string]string, replayTried, replayFailures, error) {
 	tried := replayTried{removed: map[string]bool{}, added: map[string]bool{}}
 	failed := replayFailures{removed: map[string]error{}, added: map[string]error{}}
-	m, err := replayRemovals(root, ours, plan, &tried, &failed)
+	m, err := replayRemovals(root, ours, plan, packOverrides, &tried, &failed)
 	if err != nil {
 		return manifest.Manifest{}, nil, replayTried{}, replayFailures{}, err
 	}
@@ -721,30 +726,38 @@ func replayWithPacksAndLayout(root string, ours manifest.Manifest, plan replayPl
 	return m, customLayout, tried, failed, nil
 }
 
-func replayRemovals(root string, ours manifest.Manifest, plan replayPlan, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {
-	m, err := command.Load(root)
+func replayRemovals(root string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {
+	catalog, err := command.OpenCatalogWithPacks(root, packOverrides)
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+	defer catalog.Close()
+	m, err := command.LoadWithCatalog(root, catalog)
 	if err != nil {
 		return manifest.Manifest{}, err
 	}
 	for index := len(m.Commands) - 1; index >= 0; index-- {
 		run := m.Commands[index]
 		key := run.Key()
-		if ours.Has(key) || !plan.allowsRemove(key) {
+		shouldReapply := run.Line != "" && plan.reapply[run.Command] && ours.Has(key)
+		if !shouldReapply && (ours.Has(key) || !plan.allowsRemove(key)) {
 			continue
 		}
-		tried.removed[key] = true
-		if plan.skipRem[key] {
-			continue
+		if !shouldReapply {
+			tried.removed[key] = true
+			if plan.skipRem[key] {
+				continue
+			}
 		}
-		current, loadErr := command.Load(root)
+		current, loadErr := command.LoadWithCatalog(root, catalog)
 		if loadErr == nil && !current.Has(key) {
 			continue
 		}
-		if _, removeErr := command.Remove(root, run.Command, run.Name); removeErr != nil {
+		if _, removeErr := command.RemoveWithCatalog(root, catalog, run.Command, run.Name); removeErr != nil && !shouldReapply {
 			failed.removed[key] = removeErr
 		}
 	}
-	return command.Load(root)
+	return command.LoadWithCatalog(root, catalog)
 }
 
 func replayAdditions(root string, m, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {

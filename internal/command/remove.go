@@ -22,6 +22,12 @@ func Remove(root, command, name string) (Result, error) {
 		return Result{}, err
 	}
 	defer catalog.Close()
+	return RemoveWithCatalog(root, catalog, command, name)
+}
+
+// RemoveWithCatalog é o Remove usando um catálogo já aberto (ex.: com pacotes
+// temporários durante o crudding update).
+func RemoveWithCatalog(root string, catalog *Catalog, command, name string) (Result, error) {
 	m, err := load(root, catalog)
 	if err != nil {
 		return Result{}, err

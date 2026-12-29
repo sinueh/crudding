@@ -518,3 +518,37 @@ func TestUpdateTemplateWithoutLocalPackCache(t *testing.T) {
 	}
 }
 
+// Quando o próprio template já trazia um comando de pacote instalado na v1,
+// crudding update --pack aplica o diff v1 -> v2 nos arquivos (e não só no
+// project.crud).
+func TestUpdatePackIncludedInTemplate(t *testing.T) {
+	_, _ = iacPackRepo(t)
+	templatesDir(t)
+
+	tplSrc := t.TempDir()
+	writeFile(t, tplSrc, "project.crud", `{"version": 3, "name": "api-pack", "layout": {}, "commands": []}`)
+	writeFile(t, tplSrc, "infra/main.tf", "terraform {}\n\n# crudding:modules\n")
+	t.Chdir(tplSrc)
+	runOK(t, "add", "terraform", "lambda")
+
+	files := readTree(t, tplSrc)
+	maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, _ := gitRepo(t, files)
+	gitTag(t, repo, "v1")
+
+	runOK(t, "template", "pull", "file://"+repo, "api-pack", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "api-pack", "minha-api")
+	root := filepath.Join(work, "minha-api")
+	t.Chdir(root)
+
+	got := runUpdate(t, "--pack", "iac", "v2")
+	if got.UpToDate || !slices.Contains(got.Created, "infra/modules/lambda/outputs.tf") {
+		t.Fatalf("esperado outputs.tf criado, got %+v", got)
+	}
+	if mainTF := readFile(t, root, "infra/modules/lambda/main.tf"); !strings.Contains(mainTF, "nodejs22.x") {
+		t.Errorf("lambda/main.tf não atualizou para v2:\n%s", mainTF)
+	}
+}
+

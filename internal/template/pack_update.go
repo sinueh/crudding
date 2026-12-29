@@ -264,10 +264,15 @@ func checkoutProjectPacks(m manifest.Manifest, skipPack string) (map[string]stri
 
 // generatePackBoth gera o projeto nas versões basePacks e theirsPacks do
 // pacote packName. Se o projeto veio de um template, usa o template na versão
-// atual; se nasceu de "crudding new", recria a base com New; se nasceu de
-// "crudding init", parte de uma cópia do projeto sem os comandos do pacote.
+// atual (reaplicando também comandos do pacote que já vieram no template); se
+// nasceu de "crudding new", recria a base com New; se nasceu de "crudding init",
+// parte de uma cópia do projeto sem os comandos do pacote.
 func generatePackBoth(root string, ours manifest.Manifest, packName string, basePacks, theirsPacks map[string]string) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
 	if ours.Template != nil {
+		packCmds, err := packCommandSet(root, ours, packName, basePacks)
+		if err != nil {
+			return nil, manifest.Manifest{}, nil, manifest.Manifest{}, nil, nil, err
+		}
 		origin, current, err := originOf(ours, "")
 		if err != nil {
 			return nil, manifest.Manifest{}, nil, manifest.Manifest{}, nil, nil, err
@@ -277,7 +282,7 @@ func generatePackBoth(root string, ours manifest.Manifest, packName string, base
 			return nil, manifest.Manifest{}, nil, manifest.Manifest{}, nil, nil, err
 		}
 		defer repo.Close()
-		return generateBothWithPacks(repo, current.Commit, current.Commit, current.Name, ours, targetSnapshotHistory{}, basePacks, theirsPacks)
+		return generateBothWithPacksAndReapply(repo, current.Commit, current.Commit, current.Name, ours, targetSnapshotHistory{}, basePacks, theirsPacks, packCmds)
 	}
 	if ours.Has(command.BaseCommand) {
 		return generateNewBothWithPacks(root, ours, packName, basePacks, theirsPacks)
