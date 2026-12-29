@@ -104,6 +104,10 @@ func originOf(m manifest.Manifest, name string) (remote.Remote, manifest.Templat
 		return origin, current, nil
 	}
 	if m.Template == nil {
+		if len(m.Packs) > 0 {
+			packs := slices.Sorted(maps.Keys(m.Packs))
+			return remote.Remote{}, manifest.Template{}, fmt.Errorf("o project.crud não diz de qual template este projeto veio; para pacotes registrados (%s), use --pack <pacote>, ou informe o template: crudding update --template <template> --from <versão>", strings.Join(packs, ", "))
+		}
 		return remote.Remote{}, manifest.Template{}, errors.New("o project.crud não diz de qual template este projeto veio; informe o template, baixado com crudding template pull, e a versão em que o projeto está: crudding update --template <template> --from <versão>")
 	}
 	origin := remote.Remote{URL: current.URL, Path: current.Path}
@@ -825,6 +829,9 @@ func alignMigrations(root string, base, theirs tree) map[string]string {
 
 // migrationsDir é a pasta das migrações, como na receita migration.
 const migrationsDir = "migrations"
+
+// IsMigration diz se rel é um arquivo na pasta de migrações.
+func IsMigration(rel string) bool { return isMigration(rel) }
 
 func isMigration(rel string) bool { return path.Dir(rel) == migrationsDir }
 

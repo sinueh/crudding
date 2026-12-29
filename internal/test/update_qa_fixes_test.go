@@ -312,3 +312,75 @@ func TestRollbackWarnsPostUpdateCommandsOnStackChange(t *testing.T) {
 	}
 }
 
+// Detalhes de saída JSON/UX: --pack não emite "template" redundante, projeto sem
+// template mas com packs sugere --pack, e conflito exclusivo de migração não
+// afirma que --force aplicará o lado "template".
+func TestUpdateJSONPackAndMigrationConflictUX(t *testing.T) {
+	_, _ = iacPackRepo(t)
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "new", "n:shop", "l:go", "f:gin", "a:layered")
+	root := filepath.Join(work, "shop")
+	t.Chdir(root)
+	writeFile(t, root, "infra/main.tf", "terraform {}\n\n# crudding:modules\n")
+	runOK(t, "add", "terraform", "lambda")
+
+	// Sem template mas com pack: update list sugere --pack.
+	runFail(t, "--pack", "update", "list")
+
+	// update list --pack e update --pack --dry-run não devem emitir "template".
+	listOut := runOK(t, "update", "list", "--pack", "iac", "--json")
+	var listMap map[string]any
+	if err := json.Unmarshal([]byte(listOut), &listMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasTemplate := listMap["template"]; hasTemplate {
+		t.Errorf("list --pack --json não deveria emitir template: %s", listOut)
+	}
+	dryOut := runOK(t, "update", "--pack", "iac", "--dry-run", "--json")
+	var dryMap map[string]any
+	if err := json.Unmarshal([]byte(dryOut), &dryMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasTemplate := dryMap["template"]; hasTemplate {
+		t.Errorf("update --pack --dry-run --json não deveria emitir template: %s", dryOut)
+	}
+
+	// Conflito exclusivo de migração: mensagem esclarece que migração fica a do projeto.
+	templatesDir(t)
+	tree := readTree(t, newProject(t, goLayered, "db postgres -- crud item title:str"))
+	maps.DeleteFunc(tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, tree)
+	gitTag(t, repo, "v1")
+	mig := "migrations/000001_create_item.up.sql"
+	orig := readFile(t, repo, mig)
+	writeFile(t, repo, mig, strings.Replace(orig, "NOT NULL", "NOT NULL DEFAULT ''", 1))
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "t-mig", "--ref", "v1")
+	work2 := t.TempDir()
+	t.Chdir(work2)
+	runOK(t, "template", "use", "t-mig", "app-mig")
+	root2 := filepath.Join(work2, "app-mig")
+	t.Chdir(root2)
+	writeFile(t, root2, mig, strings.Replace(readFile(t, root2, mig), "NOT NULL", "NOT NULL DEFAULT 'x'", 1))
+
+	code, stdout, stderr := runCLI("update", "v2", "--json")
+	if code == 0 {
+		t.Fatalf("esperado conflito de migração")
+	}
+	if strings.Contains(stderr, `lado "template"`) || !strings.Contains(stderr, "migrações continuam as") {
+		t.Errorf("stderr contraditório para conflito exclusivo de migração:\n%s", stderr)
+	}
+	var migErr struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &migErr); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(migErr.Error, `lado "template"`) || !strings.Contains(migErr.Error, "migrações continuam as") {
+		t.Errorf("json error = %q", migErr.Error)
+	}
+}
+

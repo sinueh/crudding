@@ -181,6 +181,9 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 					conflict.Path = rel
 					result.conflicts = append(result.conflicts, conflict)
 				}
+				if created && len(text.conflicts) > 0 {
+					warn("%s: não tinha versão em comum entre o projeto e o template; com --force, fica inteiro o do template", rel)
+				}
 				if text.joined {
 					warn("%s: o projeto e o template acrescentaram linhas no mesmo ponto; ficaram as dos dois, confira a ordem", rel)
 				}

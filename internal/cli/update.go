@@ -245,7 +245,7 @@ func updateAllConflicts(root string, previews []template.ProjectUpdate, targets 
 		allConflicts = append(allConflicts, preview.Conflicts...)
 		failure := ""
 		if len(preview.Conflicts) > 0 {
-			failure = fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force", template.ErrConflicts, otherSide("update"))
+			failure = conflictFailureMessage("update", template.ErrConflicts, preview.Conflicts)
 		}
 		s := buildUpdateSummary("update", root, preview, targets[i], failure)
 		// Nada foi gravado no disco.
@@ -256,11 +256,40 @@ func updateAllConflicts(root string, previews []template.ProjectUpdate, targets 
 	if !asJSON {
 		return err
 	}
-	failure := fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force", template.ErrConflicts, otherSide("update"))
+	failure := conflictFailureMessage("update", template.ErrConflicts, allConflicts)
 	if werr := writeJSON(stdout, map[string]any{"command": "update", "updates": results, "error": failure}); werr != nil {
 		return werr
 	}
 	return reportedError{err}
+}
+
+func conflictFailureMessage(name string, err error, conflicts []template.Conflict) string {
+	if name != "update rollback" && len(conflicts) > 0 && allMigrationConflicts(conflicts) {
+		return fmt.Sprintf("%v; nada foi gravado. Para continuar mesmo assim, repita o comando com --force (as migrações continuam as do projeto; crie uma migração nova com o que mudou na tabela)", err)
+	}
+	note := ""
+	if name != "update rollback" && hasMigrationConflict(conflicts) {
+		note = " (migrações continuam as do projeto mesmo com --force)"
+	}
+	return fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force%s", err, otherSide(name), note)
+}
+
+func allMigrationConflicts(conflicts []template.Conflict) bool {
+	for _, c := range conflicts {
+		if !template.IsMigration(c.Path) {
+			return false
+		}
+	}
+	return len(conflicts) > 0
+}
+
+func hasMigrationConflict(conflicts []template.Conflict) bool {
+	for _, c := range conflicts {
+		if template.IsMigration(c.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 // updateFailed é o erro de um update. Parado por conflitos, com --json, o resumo
@@ -269,7 +298,7 @@ func updateFailed(name, root string, err error, update template.ProjectUpdate, o
 	if !asJSON || !errors.Is(err, template.ErrConflicts) {
 		return updateError(name, err, update)
 	}
-	failure := fmt.Sprintf("%v; nada foi gravado. Para ficar com o lado %q nesses trechos, repita o comando com --force", err, otherSide(name))
+	failure := conflictFailureMessage(name, err, update.Conflicts)
 	update.Created, update.Modified, update.Removed = nil, nil, nil
 	if werr := writeUpdateJSON(name, root, update, options, stdout, failure); werr != nil {
 		return werr
@@ -283,8 +312,16 @@ func updateError(name string, err error, update template.ProjectUpdate) error {
 	if !errors.Is(err, template.ErrConflicts) {
 		return err
 	}
-	return fmt.Errorf("%w; nada foi gravado\n\n%s\nPara ficar com o lado %q nesses trechos, repita o comando com --force. O resto do\nque você mudou continua; depois, refaça neles o que ainda precisar",
-		err, conflictsText(name, update.Conflicts), otherSide(name))
+	if name != "update rollback" && allMigrationConflicts(update.Conflicts) {
+		return fmt.Errorf("%w; nada foi gravado\n\n%s\nPara continuar mesmo assim, repita o comando com --force. As migrações continuam as\ndo projeto; crie uma migração nova com o que mudou na tabela",
+			err, conflictsText(name, update.Conflicts))
+	}
+	note := ""
+	if name != "update rollback" && hasMigrationConflict(update.Conflicts) {
+		note = " (migrações continuam as do projeto mesmo com --force)"
+	}
+	return fmt.Errorf("%w; nada foi gravado\n\n%s\nPara ficar com o lado %q nesses trechos, repita o comando com --force%s. O resto do\nque você mudou continua; depois, refaça neles o que ainda precisar",
+		err, conflictsText(name, update.Conflicts), otherSide(name), note)
 }
 
 // otherSide é o lado que não é o do projeto, nos conflitos do comando name.
@@ -368,7 +405,11 @@ func conflictEdits(name string, update template.ProjectUpdate, options template.
 	for _, conflict := range update.Conflicts {
 		edit := command.Edit{Path: conflict.Path, Reason: "conflito"}
 		if options.Force {
-			edit.Reason = fmt.Sprintf("conflito: ficou o lado %q; confira", otherSide(name))
+			if name != "update rollback" && template.IsMigration(conflict.Path) {
+				edit.Reason = "conflito em migração: ficou a do projeto; crie uma migração nova com o que mudou"
+			} else {
+				edit.Reason = fmt.Sprintf("conflito: ficou o lado %q; confira", otherSide(name))
+			}
 		}
 		if !slices.Contains(update.Edit, edit) {
 			update.Edit = append(update.Edit, edit)
@@ -388,14 +429,18 @@ func writeUpdate(name, root string, update template.ProjectUpdate, options templ
 	}
 	update = conflictEdits(name, update, options)
 	s := newSummary(name, root, update.Result)
+	label := update.Template
+	if update.Pack != "" {
+		label = update.Pack
+	}
 	if update.UpToDate {
-		fmt.Fprintf(stdout, "%s: já está na versão mais nova ou na pedida, %s; nada mudou\n", update.Template, update.To)
+		fmt.Fprintf(stdout, "%s: já está na versão mais nova ou na pedida, %s; nada mudou\n", label, update.To)
 		return nil
 	}
 	if options.DryRun {
 		fmt.Fprintln(stdout, "Simulação: nada foi gravado.")
 	}
-	fmt.Fprintf(stdout, "%s: %s -> %s\n", update.Template, update.From, update.To)
+	fmt.Fprintf(stdout, "%s: %s -> %s\n", label, update.From, update.To)
 	fmt.Fprint(stdout, s.text())
 	if len(update.Conflicts) > 0 {
 		fmt.Fprintf(stdout, "\nMudaram nos dois lados:\n\n%s", conflictsText(name, update.Conflicts))
@@ -422,9 +467,11 @@ func listVersions(root, templateName, packName string, stdout io.Writer, asJSON 
 		return err
 	}
 	if asJSON {
-		out := map[string]any{"template": current.Name, "url": current.URL, "current": current.Commit, "versions": versions}
+		out := map[string]any{"url": current.URL, "current": current.Commit, "versions": versions}
 		if packName != "" {
 			out["pack"] = current.Name
+		} else {
+			out["template"] = current.Name
 		}
 		return writeJSON(stdout, out)
 	}
