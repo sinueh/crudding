@@ -180,11 +180,11 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	m, err := command.Load(root)
+	raw, err := manifest.Read(root)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	origin, current, err := originOf(m, options.Template)
+	origin, current, err := originOf(raw, options.Template)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
@@ -223,12 +223,35 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	next := current
 	next.Ref, next.Commit = target.Name, target.Commit
 	update := ProjectUpdate{Template: current.Name, From: current.Version(), To: next.Version()}
-	if m.Template != nil && *m.Template == current && (current.Commit == next.Commit || isLatest && repo.Contains(current.Commit, next.Commit)) {
+	if raw.Template != nil && *raw.Template == current && (current.Commit == next.Commit || isLatest && repo.Contains(current.Commit, next.Commit)) {
 		update.UpToDate, update.To = true, update.From
 		return update, nil
 	}
 
-	baseTree, baseManifest, theirsTree, theirsManifest, incompatible, outdated, err := generateBoth(repo, base.Commit, target.Commit, current.Name, m, readTargetHistory(root, target.Commit, m))
+	packDirs, cleanupPacks, err := checkoutProjectPacks(raw, "")
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	defer cleanupPacks()
+	var m manifest.Manifest
+	if len(packDirs) > 0 {
+		cat, err := command.OpenCatalogWithPacks(root, packDirs)
+		if err != nil {
+			return ProjectUpdate{}, err
+		}
+		m, err = command.LoadWithCatalog(root, cat)
+		cat.Close()
+		if err != nil {
+			return ProjectUpdate{}, err
+		}
+	} else {
+		m, err = command.Load(root)
+		if err != nil {
+			return ProjectUpdate{}, err
+		}
+	}
+
+	baseTree, baseManifest, theirsTree, theirsManifest, incompatible, outdated, err := generateBothWithPacks(repo, base.Commit, target.Commit, current.Name, m, readTargetHistory(root, target.Commit, m), packDirs, packDirs)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}

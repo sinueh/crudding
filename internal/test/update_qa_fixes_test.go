@@ -464,3 +464,57 @@ func TestUpdateKeepsRemovedTemplateDependencyRequiredByProject(t *testing.T) {
 	}
 }
 
+// Sem cache local em CRUDDING_COMMANDS_DIR (ex.: CI ou outra máquina), o update
+// do template usa os packs registrados em project.crud para reexecutar os
+// comandos dos pacotes na versão nova do template.
+func TestUpdateTemplateWithoutLocalPackCache(t *testing.T) {
+	_, packsDir := iacPackRepo(t)
+	dir := templatesDir(t)
+	repo, commit := gitRepo(t, map[string]string{
+		"project.crud":  `{"version": 3, "name": "api-padrao", "layout": {}, "commands": []}`,
+		"Dockerfile":    "FROM golang:1.26\n",
+		"infra/main.tf": "terraform {}\n\n# crudding:modules\n",
+	})
+	gitTag(t, repo, "v1")
+	writeFile(t, repo, "Dockerfile", "FROM golang:1.27\n")
+	writeFile(t, repo, "infra/main.tf", "terraform {\n  required_version = \">= 1.8\"\n}\n\n# crudding:modules\n")
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", "file://"+repo, "api-padrao", "--ref", "v1")
+	_ = dir
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "api-padrao", "pagamentos")
+	root := filepath.Join(work, "pagamentos")
+	t.Chdir(root)
+	runOK(t, "add", "terraform", "lambda")
+
+	// Simula máquina/CI sem cache local de pacotes.
+	if err := os.RemoveAll(packsDir); err != nil {
+		t.Fatal(err)
+	}
+
+	out := runOK(t, "update", "--all", "--json")
+	var all struct {
+		Updates []struct {
+			Warnings []string `json:"warnings"`
+		} `json:"updates"`
+	}
+	if err := json.Unmarshal([]byte(out), &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Updates) != 2 {
+		t.Fatalf("updates = %+v", all.Updates)
+	}
+	if docker := readFile(t, root, "Dockerfile"); !strings.Contains(docker, "1.27") {
+		t.Errorf("Dockerfile não atualizou: %s", docker)
+	}
+	if mainTF := readFile(t, root, "infra/main.tf"); !strings.Contains(mainTF, "required_version") || !strings.Contains(mainTF, "memory  = 256") {
+		t.Errorf("infra/main.tf perdeu mudanças do template ou do pack:\n%s", mainTF)
+	}
+	if lambda := readFile(t, root, "infra/modules/lambda/main.tf"); !strings.Contains(lambda, "nodejs22.x") {
+		t.Errorf("lambda/main.tf não atualizou: %s", lambda)
+	}
+}
+

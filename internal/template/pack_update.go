@@ -113,9 +113,28 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 		return ProjectUpdate{}, err
 	}
 
+	// Carrega outros pacotes registrados no projeto (além do pacote em update)
+	// para que funcione mesmo sem cache local em CRUDDING_COMMANDS_DIR.
+	otherPacks, cleanupPacks, err := checkoutProjectPacks(raw, current.Name)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	defer cleanupPacks()
+
+	basePacks := maps.Clone(otherPacks)
+	if basePacks == nil {
+		basePacks = map[string]string{}
+	}
+	basePacks[current.Name] = basePackDir
+	theirsPacks := maps.Clone(otherPacks)
+	if theirsPacks == nil {
+		theirsPacks = map[string]string{}
+	}
+	theirsPacks[current.Name] = theirsPackDir
+
 	// Carrega o projeto com o pacote na versão base, para funcionar mesmo em
 	// máquinas onde o pacote ainda não foi baixado com commands pull.
-	baseCat, err := command.OpenCatalogWithPacks(root, map[string]string{current.Name: basePackDir})
+	baseCat, err := command.OpenCatalogWithPacks(root, basePacks)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
@@ -125,7 +144,7 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 		return ProjectUpdate{}, err
 	}
 
-	baseTree, baseManifest, theirsTree, theirsManifest, incompatible, outdated, err := generatePackBoth(root, m, current.Name, basePackDir, theirsPackDir)
+	baseTree, baseManifest, theirsTree, theirsManifest, incompatible, outdated, err := generatePackBoth(root, m, current.Name, basePacks, theirsPacks)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
@@ -174,13 +193,80 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 	return update, applyChanges(root, changes.changes, p)
 }
 
-// generatePackBoth gera o projeto nas versões basePackDir e theirsPackDir do
+// checkoutProjectPacks devolve um mapa pacote -> pasta para os pacotes
+// registrados em m.Packs (exceto skipPack). Reaproveita o cache local quando
+// ele já está no mesmo commit; senão, faz checkout do commit registrado para
+// funcionar em CI ou máquinas sem commands pull prévio.
+func checkoutProjectPacks(m manifest.Manifest, skipPack string) (map[string]string, func(), error) {
+	if len(m.Packs) == 0 {
+		return nil, func() {}, nil
+	}
+	remotes, err := command.PackRemotes()
+	if err != nil {
+		return nil, func() {}, err
+	}
+	userDir, err := command.UserDir()
+	if err != nil {
+		return nil, func() {}, err
+	}
+	dirs := map[string]string{}
+	var repos []*remote.Repo
+	cleanup := func() {
+		for _, r := range repos {
+			r.Close()
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(m.Packs)) {
+		if name == skipPack {
+			continue
+		}
+		recorded := m.Packs[name]
+		if saved, ok := remotes[name]; ok && recorded.Commit != "" && saved.Commit == recorded.Commit {
+			localDir := filepath.Join(userDir, name)
+			if info, err := os.Stat(localDir); err == nil && info.IsDir() {
+				dirs[name] = localDir
+				continue
+			}
+		}
+		origin, _, err := packOriginOf(m, name)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+		repo, err := remote.Open(origin)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+		repos = append(repos, repo)
+		ref := recorded.Commit
+		if ref == "" {
+			ref = recorded.Ref
+		}
+		if ref == "" {
+			cleanup()
+			return nil, func() {}, fmt.Errorf("o pacote %q no %s não informa commit nem ref", name, manifest.FileName)
+		}
+		resolved, err := repo.Resolve(ref)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+		dir, err := repo.Checkout(resolved.Commit)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+		dirs[name] = dir
+	}
+	return dirs, cleanup, nil
+}
+
+// generatePackBoth gera o projeto nas versões basePacks e theirsPacks do
 // pacote packName. Se o projeto veio de um template, usa o template na versão
 // atual; se nasceu de "crudding new", recria a base com New; se nasceu de
 // "crudding init", parte de uma cópia do projeto sem os comandos do pacote.
-func generatePackBoth(root string, ours manifest.Manifest, packName, basePackDir, theirsPackDir string) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
-	basePacks := map[string]string{packName: basePackDir}
-	theirsPacks := map[string]string{packName: theirsPackDir}
+func generatePackBoth(root string, ours manifest.Manifest, packName string, basePacks, theirsPacks map[string]string) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
 	if ours.Template != nil {
 		origin, current, err := originOf(ours, "")
 		if err != nil {
