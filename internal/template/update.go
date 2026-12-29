@@ -424,10 +424,11 @@ func readTargetHistory(root, targetCommit string, ours manifest.Manifest) target
 // replayPlan controla quais remoções e adições do projeto ours são refeitas numa
 // versão do template.
 type replayPlan struct {
-	allow   *replayTried // nil em base (permite todas); em theirs restringe ao que base tentou
-	history targetSnapshotHistory
-	skipRem map[string]bool
-	skipAdd map[string]bool
+	allow     *replayTried // nil em base (permite todas); em theirs restringe ao que base tentou
+	history   targetSnapshotHistory
+	skipRem   map[string]bool
+	skipAdd   map[string]bool
+	keepLines map[string]bool // comandos do template base mantidos em theirs porque um comando de ours depende deles
 }
 
 type replayTried struct {
@@ -452,7 +453,7 @@ func (p replayPlan) allowsRemove(key string) bool {
 }
 
 func (p replayPlan) allowsAdd(line string) bool {
-	return p.allow == nil || p.allow.added[line]
+	return p.allow == nil || p.allow.added[line] || p.keepLines[line]
 }
 
 // generateBoth gera o projeto nas versões base e theirs do template, cada uma
@@ -467,6 +468,8 @@ func generateBoth(repo *remote.Repo, base, theirs, templateName string, ours man
 
 func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest, history targetSnapshotHistory, basePacks, theirsPacks map[string]string) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
 	skipRem, skipBaseAdd, skipTheirsAdd := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	keepLines, keepFailed := map[string]bool{}, map[string]bool{}
+	keptNotices := map[string]bool{}
 	incompatible = map[string]string{}
 	for {
 		var baseFailed, theirsFailed replayFailures
@@ -477,7 +480,7 @@ func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string,
 		if baseTree, baseManifest, baseName, customLayout, own, baseFailed, err = generateWithPacks(repo, base, templateName, ours, basePlan, basePacks, nil); err != nil {
 			return
 		}
-		theirsPlan := replayPlan{allow: &own, history: history, skipRem: skipRem, skipAdd: skipTheirsAdd}
+		theirsPlan := replayPlan{allow: &own, history: history, skipRem: skipRem, skipAdd: skipTheirsAdd, keepLines: keepLines}
 		if theirsTree, theirsManifest, _, _, _, theirsFailed, err = generateWithPacks(repo, theirs, templateName, ours, theirsPlan, theirsPacks, customLayout, baseName); err != nil {
 			return
 		}
@@ -485,11 +488,27 @@ func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string,
 			return
 		}
 		for line, failure := range theirsFailed.added {
+			if keepLines[line] {
+				delete(keepLines, line)
+				keepFailed[line] = true
+				continue
+			}
 			_, failedInBase := baseFailed.added[line]
 			if !failedInBase {
 				if theirsKey, ok := conflictingTemplateCommand(failure, theirsManifest); ok {
 					incompatible[line] = theirsKey
 					skipTheirsAdd[line] = true
+					continue
+				}
+				if dep, ok := removedTemplateDependency(failure, baseManifest, ours, theirsManifest); ok && !keepFailed[dep.Line] {
+					if !keepLines[dep.Line] {
+						keepLines[dep.Line] = true
+						notice := fmt.Sprintf("%s: saiu do template, mas foi mantido no projeto porque %s depende dele", dep.Key(), line)
+						if !keptNotices[notice] {
+							keptNotices[notice] = true
+							outdated = append(outdated, notice)
+						}
+					}
 					continue
 				}
 				outdated = append(outdated, fmt.Sprintf("%s: não roda na versão nova do template (%v); o código dele ficou como estava", line, failure))
@@ -507,6 +526,38 @@ func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string,
 		}
 		slices.Sort(outdated)
 	}
+}
+
+// removedTemplateDependency verifica se failure ocorreu porque um comando que
+// existia no template base (e em ours) saiu em theirs, devolvendo o comando
+// raiz correspondente para mantê-lo no projeto.
+func removedTemplateDependency(failure error, base, ours, theirs manifest.Manifest) (manifest.Run, bool) {
+	var missing *command.MissingRequirementError
+	if !errors.As(failure, &missing) || theirs.Has(missing.Required) {
+		return manifest.Run{}, false
+	}
+	root := rootTemplateCommand(base, missing.Required)
+	if root.Line == "" || !ours.Has(root.Key()) || theirs.Has(root.Key()) {
+		return manifest.Run{}, false
+	}
+	return root, true
+}
+
+func rootTemplateCommand(m manifest.Manifest, key string) manifest.Run {
+	if idx := m.Find(key); idx >= 0 && m.Commands[idx].Line != "" && !m.Commands[idx].Replayed {
+		return m.Commands[idx]
+	}
+	for _, run := range m.Commands {
+		if !run.Replayed && slices.Contains(run.Uses, key) {
+			if run.Line != "" {
+				return run
+			}
+			if parent := rootTemplateCommand(m, run.Key()); parent.Line != "" {
+				return parent
+			}
+		}
+	}
+	return manifest.Run{}
 }
 
 func conflictingTemplateCommand(failure error, theirs manifest.Manifest) (string, bool) {

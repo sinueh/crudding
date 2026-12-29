@@ -413,3 +413,54 @@ func TestCommandsCreateRespectsIdentifierBoundaries(t *testing.T) {
 	}
 }
 
+// Se o template remove um comando (ex.: auth) do qual um comando próprio do
+// projeto depende (ex.: crud com :owner), o update mantém a dependência no
+// projeto com aviso, sem quebrar o código.
+func TestUpdateKeepsRemovedTemplateDependencyRequiredByProject(t *testing.T) {
+	templatesDir(t)
+	v1Tree := readTree(t, newProject(t, command.Config{Language: "go", Framework: "raw", Architecture: "flat"}, "db postgres -- auth -- crud category name:str"))
+	maps.DeleteFunc(v1Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, v1Tree)
+	gitTag(t, repo, "v1")
+
+	// v2 remove auth e adiciona crud tag.
+	v2Tree := readTree(t, newProject(t, command.Config{Language: "go", Framework: "raw", Architecture: "flat"}, "db postgres -- crud category name:str -- crud tag label:str"))
+	maps.DeleteFunc(v2Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	replaceWorktree(t, repo, v2Tree)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "edge-api", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "edge-api", "derived_owner", "--", "crud", "favorite", "user:owner", "category:ref")
+	root := filepath.Join(work, "derived_owner")
+	t.Chdir(root)
+
+	got := runUpdate(t, "v2", "--force")
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool {
+		return strings.Contains(w, "auth") && strings.Contains(w, "mantido no projeto") && strings.Contains(w, "favorite")
+	}) {
+		t.Errorf("esperado aviso mantendo auth, got %v", got.Warnings)
+	}
+	if !exists(root, "auth/middlewares/auth.go") {
+		t.Errorf("auth/middlewares/auth.go foi apagado mesmo com favorite dependendo de auth")
+	}
+	if !exists(root, "tag_handler.go") {
+		t.Errorf("tag_handler.go da v2 não foi criado")
+	}
+	routes := readFile(t, root, "routes.go")
+	if !strings.Contains(routes, "authMiddleware") {
+		t.Errorf("routes.go perdeu authMiddleware:\n%s", routes)
+	}
+	if m := loadProject(t, root); !m.Has("auth") || !m.Has("crud favorite") {
+		t.Errorf("manifesto perdeu auth ou favorite: %+v", m.Commands)
+	}
+	// Depois, o projeto ainda consegue remover favorite e auth limpos.
+	mustRemove(t, root, "crud favorite")
+	mustRemove(t, root, "auth")
+	if exists(root, "auth/middlewares/auth.go") {
+		t.Errorf("auth/middlewares/auth.go ficou após remove auth")
+	}
+}
+

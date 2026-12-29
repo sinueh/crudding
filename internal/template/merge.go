@@ -1354,10 +1354,12 @@ func mergeManifest(base, ours, theirs manifest.Manifest, incompatible map[string
 			continue
 		}
 		if before := find(base, run.Key()); before != nil {
-			if sameRun(*before, run) { // saiu do template
+			if sameRun(*before, run) && !theirs.Has(run.Key()) { // saiu do template
 				continue
 			}
-			changed(run.Key())
+			if !sameRun(*before, run) {
+				changed(run.Key())
+			}
 		}
 		merged.Commands = append(merged.Commands, run)
 	}

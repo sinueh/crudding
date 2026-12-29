@@ -30,6 +30,16 @@ type IncompatibleCommandError struct {
 
 func (e *IncompatibleCommandError) Error() string { return e.Message }
 
+// MissingRequirementError indica que um comando depende de outro (requires) que
+// ainda não está executado no projeto.
+type MissingRequirementError struct {
+	Required string
+	Provider string
+	Message  string
+}
+
+func (e *MissingRequirementError) Error() string { return e.Message }
+
 // Result é o que uma sequência de comandos mudou.
 type Result struct {
 	// Keys são as execuções, na ordem, incluindo as disparadas por use.
@@ -349,7 +359,12 @@ func (s *session) requires(recipe Recipe, scope *scope, values map[string]string
 	}
 	for _, key := range keys {
 		if !s.replay && !s.m.Has(key) {
-			return nil, fmt.Errorf("precisa de %q, que ainda não foi executado; rode antes: crudding add %s", key, s.provider(key))
+			provider := s.provider(key)
+			return nil, &MissingRequirementError{
+				Required: key,
+				Provider: provider,
+				Message:  fmt.Sprintf("precisa de %q, que ainda não foi executado; rode antes: crudding add %s", key, provider),
+			}
 		}
 	}
 	return keys, nil
