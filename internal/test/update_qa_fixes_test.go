@@ -740,3 +740,18 @@ func TestPackWithOtherLanguageDoesNotShadowBuiltin(t *testing.T) {
 	}
 }
 
+// use[i].when enxerga vars publicados por use[j] anterior (j < i) na mesma receita.
+func TestUseChainSeesVarsPublishedByEarlierUse(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"u1.crud":    `{"vars":{"HasU1":"yes"},"files":[{"from":"a.txt","to":"a.txt"}]}`,
+		"u1/a.txt":   "a\n",
+		"u2.crud":    `{"files":[{"from":"b.txt","to":"b.txt"}]}`,
+		"u2/b.txt":   "b\n",
+		"combo.crud": `{"use":[{"command":"u1"},{"when":"{{eq .Project.HasU1 \"yes\"}}","command":"u2"}]}`,
+	})
+	mustAdd(t, root, "combo")
+	if !exists(root, "a.txt") || !exists(root, "b.txt") {
+		t.Fatalf("combo não executou u2 a partir do var de u1: a=%v b=%v", exists(root, "a.txt"), exists(root, "b.txt"))
+	}
+}
+

@@ -191,7 +191,7 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 		}
 	}
 
-	if run.Uses, err = s.use(recipe, scope, key); err != nil {
+	if run.Uses, err = s.use(recipe, values, scope, key); err != nil {
 		return err
 	}
 	if len(run.Uses) > 0 {
@@ -280,7 +280,7 @@ func (s *session) scope(recipe Recipe, values map[string]string) (*scope, error)
 // passam a ter mais de um dono. Os que o usuário rodou à parte são só dele. No
 // replay, não executa os que o lock de owner não tem: foram removidos à parte, ou a
 // receita só passou a usá-los depois.
-func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string, err error) {
+func (s *session) use(recipe Recipe, recipeValues map[string]string, scope *scope, owner string) (used []string, err error) {
 	for index, use := range recipe.Use {
 		label := fmt.Sprintf("use[%d]", index)
 		if ok, err := scope.when(label, use.When); err != nil || !ok {
@@ -321,6 +321,11 @@ func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string,
 			return nil, fmt.Errorf("%s: %w", other.Name, err)
 		}
 		appendNew(&used, key)
+		// Atualiza o scope para que os próximos itens de use enxerguem vars
+		// publicados pelos comandos que acabaram de executar.
+		if scope, err = s.scope(recipe, recipeValues); err != nil {
+			return nil, err
+		}
 	}
 	return used, nil
 }
