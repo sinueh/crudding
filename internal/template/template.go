@@ -311,6 +311,8 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 		if !isBinary(content) {
 			if inCommands && strings.HasSuffix(rel, command.Ext) {
 				content = renameRecipe(rename, content)
+			} else if inCommands && strings.HasSuffix(rel, ".tmpl") {
+				content = []byte(replaceOutsideTemplates(rename, string(content)))
 			} else {
 				content = []byte(rename.Replace(string(content)))
 			}
@@ -333,7 +335,15 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 	// A stack e as origens remotas não são trocadas: um template chamado "go" não
 	// muda a linguagem nem a URL de um pacote.
 	for key, value := range config {
-		if !slices.Contains([]string{"version", "language", "runtime", "framework", "architecture", "ignore", "template", "packs"}, key) {
+		switch key {
+		case "version", "language", "runtime", "framework", "architecture", "ignore", "template", "packs":
+		case "layout":
+			config[key] = renameTemplateValue(rename, value)
+		case "commands":
+			if old {
+				config[key] = renameValue(rename, value)
+			}
+		default:
 			config[key] = renameValue(rename, value)
 		}
 	}
@@ -486,6 +496,49 @@ func renameValue(rename *project.WordReplacer, value any) any {
 	return value
 }
 
+func renameTemplateValue(rename *project.WordReplacer, value any) any {
+	switch typed := value.(type) {
+	case string:
+		return replaceOutsideTemplates(rename, typed)
+	case []any:
+		for index := range typed {
+			typed[index] = renameTemplateValue(rename, typed[index])
+		}
+	case map[string]any:
+		for key := range typed {
+			typed[key] = renameTemplateValue(rename, typed[key])
+		}
+	}
+	return value
+}
+
+// replaceOutsideTemplates aplica rename.Replace apenas fora de diretivas Go
+// template ({{...}}), para que um template chamado "name" não estrague
+// placeholders como {{.name}} em layout ou receitas.
+func replaceOutsideTemplates(rename *project.WordReplacer, text string) string {
+	if !strings.Contains(text, "{{") {
+		return rename.Replace(text)
+	}
+	var out strings.Builder
+	for len(text) > 0 {
+		open := strings.Index(text, "{{")
+		if open < 0 {
+			out.WriteString(rename.Replace(text))
+			break
+		}
+		out.WriteString(rename.Replace(text[:open]))
+		rest := text[open:]
+		close := strings.Index(rest, "}}")
+		if close < 0 {
+			out.WriteString(rest)
+			break
+		}
+		out.WriteString(rest[:close+2])
+		text = rest[close+2:]
+	}
+	return out.String()
+}
+
 // readProjectName devolve o nome do projeto em source (do project.crud ou da pasta).
 func readProjectName(source string) string {
 	config, _, _, err := readConfig(source)
@@ -540,7 +593,7 @@ type recipeRenamer struct {
 }
 
 func (r *recipeRenamer) text(text string) string {
-	next := r.rename.Replace(text)
+	next := replaceOutsideTemplates(r.rename, text)
 	if next != text {
 		r.changed = true
 	}

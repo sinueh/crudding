@@ -98,3 +98,34 @@ func TestUpdatePreservesTestDBAfterRemovingTemplateCRUD(t *testing.T) {
 	runFail(t, "test-db é usado por", "remove", "test-db")
 }
 
+// Um template chamado "name" não corrompe {{.name}} no layout do project.crud
+// nem em receitas/templates de .crudding/commands/.
+func TestTemplateNamedNamePreservesLayoutPlaceholders(t *testing.T) {
+	templatesDir(t)
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "new", "n:name", "l:python", "f:fastapi", "a:layered", "--", "crud", "item", "title:str")
+	source := filepath.Join(work, "name")
+	writeFile(t, source, ".crudding/commands/note.crud", `{"args":[{"name":"name","type":"name"}],"files":[{"from":"note.tmpl","to":"notes/{{.name}}.txt"}]}`)
+	writeFile(t, source, ".crudding/commands/note/note.tmpl", "name={{.name}}\n")
+
+	runOK(t, "add", "template", source, "name")
+	runOK(t, "template", "use", "name", "billing_name")
+	root := filepath.Join(work, "billing_name")
+	t.Chdir(root)
+
+	cfg := readFile(t, root, "project.crud")
+	if strings.Contains(cfg, "{{.billing_name}}") || !strings.Contains(cfg, "{{.name}}") {
+		t.Fatalf("project.crud corrompido:\n%s", cfg)
+	}
+	tmpl := readFile(t, root, ".crudding/commands/note/note.tmpl")
+	if !strings.Contains(tmpl, "{{.name}}") {
+		t.Fatalf("note.tmpl corrompido:\n%s", tmpl)
+	}
+	mustAdd(t, root, "crud order qty:int")
+	mustAdd(t, root, "note hello")
+	if !exists(root, "notes/hello.txt") {
+		t.Errorf("notes/hello.txt não foi criado")
+	}
+}
+
