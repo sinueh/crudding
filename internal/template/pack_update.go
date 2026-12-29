@@ -525,13 +525,31 @@ func preserveKeptMigrations(m *manifest.Manifest, ours manifest.Manifest) map[st
 		if !run.Replayed {
 			continue
 		}
-		for _, rel := range run.Kept {
-			kept[rel] = true
-		}
-		run.Kept = nil
+		var ownKept []string
 		if own := ours.Find(run.Key()); own >= 0 {
-			run.Kept = ours.Commands[own].Kept
+			ownKept = ours.Commands[own].Kept
 		}
+		hasOwn := func(rel string) bool {
+			if slices.Contains(ownKept, rel) {
+				return true
+			}
+			if name, ok := migrationName(rel); ok {
+				return slices.ContainsFunc(ownKept, func(existing string) bool {
+					other, ok := migrationName(existing)
+					return ok && other == name
+				})
+			}
+			return false
+		}
+		var fresh []string
+		for _, rel := range run.Kept {
+			if hasOwn(rel) {
+				kept[rel] = true
+			} else {
+				fresh = append(fresh, rel)
+			}
+		}
+		run.Kept = slices.Concat(slices.Clone(ownKept), fresh)
 	}
 	return kept
 }

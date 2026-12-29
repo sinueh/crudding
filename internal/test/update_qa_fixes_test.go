@@ -552,3 +552,43 @@ func TestUpdatePackIncludedInTemplate(t *testing.T) {
 	}
 }
 
+// Uma migração nova (keep: true) introduzida na v2 de uma receita de pacote é
+// criada no projeto e renumerada após as migrações existentes.
+func TestUpdatePackCreatesNewKeepMigration(t *testing.T) {
+	packsDir := t.TempDir()
+	t.Setenv(command.UserDirEnv, packsDir)
+
+	recipeV1 := `{"summary":"audit","files":[{"from":"audit.txt","to":"audit.txt"}]}`
+	recipeV2 := `{"summary":"audit","files":[{"from":"audit.txt","to":"audit.txt"},{"from":"mig.up.sql","to":"migrations/{{.Migration}}_create_audit.up.sql","keep":true}]}`
+	repo, commit := gitRepo(t, map[string]string{
+		"audit.crud":      recipeV1,
+		"audit/audit.txt": "v1\n",
+	})
+	gitTag(t, repo, "v1")
+	writeFile(t, repo, "audit.crud", recipeV2)
+	writeFile(t, repo, "audit/audit.txt", "v2\n")
+	writeFile(t, repo, "audit/mig.up.sql", "CREATE TABLE audit (id INT);\n")
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "commands", "pull", "file://"+repo, "obs", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "new", "n:shop", "l:go", "f:raw", "a:flat", "--", "db", "postgres", "--", "crud", "product", "name:str")
+	root := filepath.Join(work, "shop")
+	t.Chdir(root)
+	runOK(t, "add", "audit")
+
+	got := runUpdate(t, "--pack", "obs", "v2")
+	if !slices.Contains(got.Created, "migrations/000002_create_audit.up.sql") {
+		t.Fatalf("migração nova da v2 do pacote não foi criada; created=%v warnings=%v", got.Created, got.Warnings)
+	}
+	if !exists(root, "migrations/000002_create_audit.up.sql") {
+		t.Fatalf("migrations/000002_create_audit.up.sql ausente no disco")
+	}
+	// Num update futuro (ou re-execução), a migração já existente não é duplicada.
+	if lock := readFile(t, root, ".crudding/lock.json"); !strings.Contains(lock, "migrations/000002_create_audit.up.sql") {
+		t.Errorf("lock não registrou a nova migração:\n%s", lock)
+	}
+}
+

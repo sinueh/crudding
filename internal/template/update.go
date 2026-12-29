@@ -642,22 +642,10 @@ func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Ma
 	if err != nil {
 		return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, err
 	}
-	// O que os comandos do projeto guardam (migrações) não muda: fica de fora das
-	// duas versões, e o registro é o do projeto.
-	kept := map[string]bool{}
-	for index := range m.Commands {
-		run := &m.Commands[index]
-		if !run.Replayed {
-			continue
-		}
-		for _, rel := range run.Kept {
-			kept[rel] = true
-		}
-		run.Kept = nil
-		if own := ours.Find(run.Key()); own >= 0 {
-			run.Kept = ours.Commands[own].Kept
-		}
-	}
+	// O que os comandos do projeto já guardam (migrações existentes) não muda:
+	// fica de fora das duas versões, e o registro é o do projeto. Migrações novas
+	// trazidas pela versão nova da receita entram normalmente.
+	kept := preserveKeptMigrations(&m, ours)
 	files, err := readTreeFiltered(target, kept)
 	return files, m, sourceName, computedLayout, tried, failed, err
 }
