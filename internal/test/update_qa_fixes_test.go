@@ -691,3 +691,32 @@ func TestUpdateAlignsShiftedMigrationWithoutDuplicatingOrResurrecting(t *testing
 	}
 }
 
+// Um arquivo que já existia antes do comando (ex.: .env.example) não é apagado
+// pelo remove mesmo quando inserts[].create coincide com o conteúdo inicial.
+func TestRemovePreservesPreexistingFileWithInsertCreate(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "new", "n:p6b", "l:go", "f:gin", "a:flat")
+	root := filepath.Join(work, "p6b")
+	t.Chdir(root)
+
+	writeFile(t, root, ".env.example", "# crudding:env\n")
+	runOK(t, "add", "db", "postgres")
+	runOK(t, "remove", "db")
+	if !exists(root, ".env.example") {
+		t.Fatalf(".env.example pré-existente do usuário foi apagado no remove")
+	}
+}
+
+// inserts[].create passa por text/template antes de criar o arquivo.
+func TestInsertCreateRendersGoTemplate(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"envcmd.crud": `{"inserts":[{"into":"templated.env","marker":"# crudding:env","create":"# For {{.Project.Slug}}\n# crudding:env\n","lines":["A=1"]}]}`,
+	})
+	mustAdd(t, root, "envcmd")
+	got := readFile(t, root, "templated.env")
+	if !strings.Contains(got, "# For demo\n") || strings.Contains(got, "{{.Project.Slug}}") {
+		t.Errorf("templated.env não renderizou create:\n%s", got)
+	}
+}
+

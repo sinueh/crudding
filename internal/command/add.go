@@ -461,7 +461,13 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 			return p, fmt.Errorf("%s: %w", label, err)
 		}
 		if insert.Create != "" && !slices.ContainsFunc(run.Shared, func(file manifest.Shared) bool { return file.Path == into }) {
-			share(into, insert.Create)
+			if s.replay || !s.exists(into) || s.owned(into) {
+				created, err := scope.render(label+".create", insert.Create)
+				if err != nil {
+					return p, err
+				}
+				share(into, created)
+			}
 		}
 		lines, err := scope.lines(label, insert.From, insert.Lines)
 		if err != nil {
