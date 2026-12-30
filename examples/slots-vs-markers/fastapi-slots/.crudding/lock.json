@@ -1,0 +1,114 @@
+{
+  "auth": [
+    "src/app/auth/security.py",
+    "src/app/auth/service.py",
+    "src/app/auth/handlers.py",
+    "src/app/auth/middlewares.py",
+    "src/app/auth/schemas.py",
+    {"src/app/auth/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"},
+    {"requirements.txt": "avulsa 4e67a0cd"},
+    {"requirements.txt": "avulsa dab3d214"},
+    {"usa": ["auth-migration"]}
+  ],
+  "auth-migration": [
+    {"migrations/000001_create_auth.up.sql": "mantido"},
+    {"migrations/000001_create_auth.down.sql": "mantido"}
+  ],
+  "base": [
+    "src/app/main.py",
+    "src/app/config/config.py",
+    ".env.example",
+    "requirements.txt",
+    "README.md",
+    ".gitignore",
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/config/__init__.py": "compartilhado 01ba4719"}
+  ],
+  "crud category": [
+    {"usa": ["model category", "migration category", "repository category", "service category", "handler category", "test category"]}
+  ],
+  "handler category": [
+    "src/app/controllers/category_controller.py",
+    {"src/app/controllers/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"}
+  ],
+  "migration category": [
+    {"migrations/000002_create_category.up.sql": "mantido"},
+    {"migrations/000002_create_category.down.sql": "mantido"}
+  ],
+  "model category": [
+    "src/app/models/category.py",
+    {"src/app/models/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"},
+    {"requirements.txt": "avulsa e2da6b2f"}
+  ],
+  "repository category": [
+    "src/app/repositories/category_repository.py",
+    {"src/app/repositories/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"}
+  ],
+  "service category": [
+    "src/app/services/category_service.py",
+    {"src/app/services/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"}
+  ],
+  "test category": [
+    "tests/test_category.py",
+    {"tests/__init__.py": "compartilhado 01ba4719"},
+    {"requirements.txt": "avulsa 7976e5b8"},
+    {"requirements.txt": "avulsa 5e001466"}
+  ],
+  "compose postgres": [
+    "docker-compose.yml"
+  ],
+  "db postgres": [
+    "src/app/config/postgres.py",
+    {"requirements.txt": "avulsa 5b58e2c2"},
+    {"usa": ["compose postgres"]}
+  ],
+  "crud product": [
+    {"usa": ["model product", "migration product", "repository product", "service product", "handler product", "test product"]}
+  ],
+  "handler product": [
+    "src/app/controllers/product_controller.py",
+    {"src/app/controllers/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"}
+  ],
+  "migration product": [
+    {"migrations/000003_create_product.up.sql": "mantido"},
+    {"migrations/000003_create_product.down.sql": "mantido"}
+  ],
+  "model product": [
+    "src/app/models/product.py",
+    {"src/app/models/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"},
+    {"requirements.txt": "avulsa e2da6b2f"}
+  ],
+  "repository product": [
+    "src/app/repositories/product_repository.py",
+    {"src/app/repositories/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"}
+  ],
+  "service product": [
+    "src/app/services/product_service.py",
+    {"src/app/services/__init__.py": "compartilhado 01ba4719"},
+    {"src/app/__init__.py": "compartilhado 01ba4719"},
+    {"src/__init__.py": "compartilhado 01ba4719"}
+  ],
+  "test product": [
+    "tests/test_product.py",
+    {"tests/__init__.py": "compartilhado 01ba4719"},
+    {"requirements.txt": "avulsa 7976e5b8"},
+    {"requirements.txt": "avulsa 5e001466"}
+  ]
+}

@@ -243,6 +243,8 @@ func templateFuncs(root string, m manifest.Manifest, layout Layout, module strin
 			}
 			return layout[key].Package + "."
 		},
+		// slot marca o ponto de um template preenchido por comandos que declaram slots.
+		"slot": func(name string) string { return slotSentinel(name) },
 	}
 }
 
