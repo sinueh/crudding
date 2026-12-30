@@ -85,12 +85,9 @@ func TestUpgradeTurnsExampleIntoCommand(t *testing.T) {
 	assertSameTree(t, before, readTree(t, root))
 
 	// O exemplo e a cópia que já existia também podem sair, e o exemplo, voltar.
-	result := mustRemove(t, root, "item pedido")
-	if got := readFile(t, root, "src/routes.ts"); strings.Contains(got, "import { Pedido }") || exists(root, "src/pedido") {
+	mustRemove(t, root, "item pedido")
+	if got := readFile(t, root, "src/routes.ts"); strings.Contains(got, "import { Pedido }") || strings.Contains(got, "pedido: Pedido") || strings.Contains(got, "'pedido': Pedido") || exists(root, "src/pedido") {
 		t.Errorf("remove pedido deixou:\n%s", got)
-	}
-	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "src/routes.ts") { // a linha foi editada: sem aspas em pedido
-		t.Errorf("remove pedido: avisos = %q", result.Warnings)
 	}
 	view := readFile(t, root, "src/item-exemplo/view.tsx")
 	mustRemove(t, root, "item item_exemplo")
@@ -117,7 +114,7 @@ func TestUpgradeWithRemovedExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustAdd(t, root, "tarefa limpar")
-	want := "import os\nfrom jobs.limpar import limpar\n# crudding:tarefa-1\n\nJOBS = [\n    limpar,\n    # crudding:tarefa-2\n]\n"
+	want := "import os\nfrom jobs.limpar import limpar\n\nJOBS = [\n    limpar,\n]\n"
 	if got := readFile(t, root, "jobs/__init__.py"); got != want {
 		t.Errorf("__init__.py = %s", got)
 	}

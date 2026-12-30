@@ -86,12 +86,14 @@ func TestUpdateKeepsMoreLockfiles(t *testing.T) {
 // novo, o remove o acha, e a ordem dos comandos fica a mesma.
 func TestUpdateRenameCarriesRecords(t *testing.T) {
 	repo, commit, root := updateProject(t)
-	config := "import os\n\n# crudding:env\nDEBUG = False\nPORT = 8000\nHOST = '0.0.0.0'\n"
+	config := "import os\n\nDEBUG = False\nPORT = 8000\nHOST = '0.0.0.0'\n"
+	configTmpl := "import os\n\n{{slot \"env\"}}\nDEBUG = False\nPORT = 8000\nHOST = '0.0.0.0'\n"
 	release(t, repo, commit, "v5", map[string]string{
-		"project.crud":                  `{"version": 2, "name": "base-api", "layout": {"a": "a", "b": "b", "config": "config.py"}, "ignore": ["*.log"], "commands": [{"command": "ola", "files": ["ola.txt"]}, {"command": "extra", "files": ["novo/base-api.txt"]}]}`,
-		"config.py":                     config,
-		".crudding/commands/env.crud":   `{"summary": "env", "args": [{"name": "name", "type": "name"}], "inserts": [{"into": "{{.Layout.config}}", "marker": "# crudding:env", "lines": ["{{.name}} = os.environ['{{.name}}']"]}]}`,
-		".crudding/commands/hello.crud": helloRecipe,
+		"project.crud":                        `{"version": 2, "name": "base-api", "layout": {"a": "a", "b": "b", "config": "config.py"}, "ignore": ["*.log"], "commands": [{"command": "ola", "files": ["ola.txt"]}, {"command": "extra", "files": ["novo/base-api.txt"]}]}`,
+		"config.py":                           config,
+		".crudding/commands/env.crud":         `{"summary": "env", "args": [{"name": "name", "type": "name"}], "files": [{"from": "config.py.tmpl", "to": "{{.Layout.config}}", "existing": true}], "slots": {"env": {"lines": ["{{.name}} = os.environ['{{.name}}']"]}}}`,
+		".crudding/commands/env/config.py.tmpl": configTmpl,
+		".crudding/commands/hello.crud":       helloRecipe,
 	})
 	runUpdate(t, "v5")
 	runOK(t, "add", "env", "banco")

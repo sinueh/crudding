@@ -17,15 +17,12 @@ const terraformPackRecipeV1 = `{
     { "name": "module", "type": "name", "choices": ["api_gateway", "lambda", "sqs"] }
   ],
   "files": [
-    { "from": "{{.module}}/main.tf.tmpl", "to": "infra/modules/{{.module.Kebab}}/main.tf" }
+    { "from": "{{.module}}/main.tf.tmpl", "to": "infra/modules/{{.module.Kebab}}/main.tf" },
+    { "from": "root.tf.tmpl", "to": "infra/main.tf", "shared": true }
   ],
-  "inserts": [
-    {
-      "into": "infra/main.tf",
-      "marker": "# crudding:modules",
-      "from": "{{.module}}/block.tf.tmpl"
-    }
-  ]
+  "slots": {
+    "modules": { "from": "{{.module}}/block.tf.tmpl" }
+  }
 }`
 
 const terraformPackRecipeV2 = `{
@@ -35,15 +32,12 @@ const terraformPackRecipeV2 = `{
   ],
   "files": [
     { "from": "{{.module}}/main.tf.tmpl", "to": "infra/modules/{{.module.Kebab}}/main.tf" },
-    { "from": "{{.module}}/outputs.tf.tmpl", "to": "infra/modules/{{.module.Kebab}}/outputs.tf" }
+    { "from": "{{.module}}/outputs.tf.tmpl", "to": "infra/modules/{{.module.Kebab}}/outputs.tf" },
+    { "from": "root.tf.tmpl", "to": "infra/main.tf", "shared": true }
   ],
-  "inserts": [
-    {
-      "into": "infra/main.tf",
-      "marker": "# crudding:modules",
-      "from": "{{.module}}/block.tf.tmpl"
-    }
-  ]
+  "slots": {
+    "modules": { "from": "{{.module}}/block.tf.tmpl" }
+  }
 }`
 
 // iacPackRepo cria um repositório git de pacote de comandos (Terraform) com as
@@ -55,6 +49,7 @@ func iacPackRepo(t *testing.T) (string, string) {
 
 	repo, commit := gitRepo(t, map[string]string{
 		"terraform.crud":                 terraformPackRecipeV1,
+		"terraform/root.tf.tmpl":         "terraform {}\n\n{{slot \"modules\"}}\n",
 		"terraform/lambda/main.tf.tmpl":  "resource \"aws_lambda_function\" \"{{.Project.Slug}}\" {\n  runtime = \"nodejs18.x\"\n  handler = \"index.handler\"\n}\n",
 		"terraform/lambda/block.tf.tmpl": "module \"lambda\" {\n  source  = \"./modules/lambda\"\n  service = \"{{.Project.Slug}}\"\n}\n",
 	})
@@ -79,7 +74,7 @@ func apiTemplateWithInfra(t *testing.T) string {
 	repo, commit := gitRepo(t, map[string]string{
 		"project.crud":  `{"version": 3, "name": "api-padrao", "layout": {}, "commands": []}`,
 		"Dockerfile":    "FROM golang:1.26\nWORKDIR /app\n",
-		"infra/main.tf": "terraform {}\n\n# crudding:modules\n",
+		"infra/main.tf": "terraform {}\n",
 	})
 	gitTag(t, repo, "v1")
 
@@ -263,7 +258,7 @@ func TestUpdatePackOnNewProjectWithoutTemplate(t *testing.T) {
 	root := filepath.Join(work, "shop")
 	t.Chdir(root)
 
-	writeFile(t, root, "infra/main.tf", "terraform {}\n\n# crudding:modules\n")
+	writeFile(t, root, "infra/main.tf", "terraform {}\n")
 	runOK(t, "add", "terraform", "lambda")
 	writeFile(t, root, "infra/modules/lambda/main.tf", readFile(t, root, "infra/modules/lambda/main.tf")+"# kept\n")
 
@@ -287,7 +282,7 @@ func TestUpdatePackOnInitProjectWithoutLocalPackInstalled(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	runOK(t, "init")
-	writeFile(t, root, "infra/main.tf", "terraform {}\n\n# crudding:modules\n")
+	writeFile(t, root, "infra/main.tf", "terraform {}\n")
 	runOK(t, "add", "terraform", "lambda")
 
 	// Simula outra máquina onde o pacote nunca foi baixado com commands pull.

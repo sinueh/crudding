@@ -16,17 +16,22 @@ func TestCustomRecipeRoundTrip(t *testing.T) {
 	root := customProject(t, map[string]string{
 		"worker.crud": `{
 			"args": [{"name": "name", "type": "name"}, {"name": "queue", "default": "padrao"}],
-			"files": [{"from": "w.txt.tmpl", "to": "workers/{{.name.Kebab}}/w.txt"}, {"from": "raw.txt", "to": "workers/{{.name}}/raw.txt", "raw": true}],
-			"inserts": [{"marker": "# workers", "lines": ["start {{.name.Pascal}}", "  on {{.queue}}"]}],
+			"files": [
+				{"from": "w.txt.tmpl", "to": "workers/{{.name.Kebab}}/w.txt"},
+				{"from": "raw.txt", "to": "workers/{{.name}}/raw.txt", "raw": true},
+				{"from": "main.txt.tmpl", "to": "main.txt", "existing": true}
+			],
+			"slots": {"workers": {"lines": ["start {{.name.Pascal}}", "  on {{.queue}}"]}},
 			"append": [{"into": "deps.txt", "lines": ["redis", "{{.queue}}"]}],
 			"merge": [{"into": "conf.json", "value": {"workers": {"{{.name}}": true}}}],
 			"routes": ["GET /{{.name.Kebab}}"], "next": ["make run"],
 			"warnings": ["cuidado"], "edit": [{"path": "workers/{{.name.Kebab}}/w.txt", "reason": "lógica"}]
 		}`,
-		"worker/w.txt.tmpl": "{{.name.Camel}} {{.name.Snake}} {{.Project.Name}} {{.queue}}\n",
-		"worker/raw.txt":    "{{intacto}}\n",
+		"worker/w.txt.tmpl":    "{{.name.Camel}} {{.name.Snake}} {{.Project.Name}} {{.queue}}\n",
+		"worker/raw.txt":       "{{intacto}}\n",
+		"worker/main.txt.tmpl": "a\n  {{slot \"workers\"}}\nb\n",
 	})
-	writeFile(t, root, "main.txt", "a\n  # workers\nb\n")
+	writeFile(t, root, "main.txt", "a\nb\n")
 	writeFile(t, root, "deps.txt", "flask\n")
 	writeFile(t, root, "conf.json", `{"a": "x & y"}`)
 	before := readTree(t, root)
@@ -38,7 +43,7 @@ func TestCustomRecipeRoundTrip(t *testing.T) {
 	if got := readFile(t, root, "workers/send_mail/raw.txt"); got != "{{intacto}}\n" {
 		t.Errorf("raw.txt = %q", got)
 	}
-	if got := readFile(t, root, "main.txt"); got != "a\n  start SendMail\n    on fila\n  # workers\nb\n" {
+	if got := readFile(t, root, "main.txt"); got != "a\n  start SendMail\n    on fila\nb\n" {
 		t.Errorf("main.txt = %q", got)
 	}
 	if got := readFile(t, root, "deps.txt"); got != "flask\nredis\nfila\n" {
@@ -205,24 +210,14 @@ func TestBatchRollsBackEverything(t *testing.T) {
 	failAdd(t, root, "crud a x:str", "internal/handlers/a.go já existe")
 }
 
-func TestRemoveKeepsUserChanges(t *testing.T) {
+func TestRemoveReRendersSlottedFiles(t *testing.T) {
 	root := newProject(t, command.Config{Language: "go", Framework: "gin", Architecture: "layered"}, "crud product name:str")
 	const routes = "internal/routes/routes.go"
 	content := readFile(t, root, routes)
-	line := ""
-	for _, candidate := range strings.Split(content, "\n") {
-		if strings.Contains(candidate, "product") && strings.Contains(candidate, "POST") {
-			line = candidate
-		}
-	}
-	writeFile(t, root, routes, strings.Replace(content, line, line+" // meu", 1))
-	changed := readFile(t, root, routes)
-	result := mustRemove(t, root, "crud product")
-	if !strings.Contains(strings.Join(result.Warnings, "\n"), routes) {
-		t.Errorf("avisos = %q, esperado um sobre %s", result.Warnings, routes)
-	}
-	if got := readFile(t, root, routes); !strings.Contains(got, "// meu") {
-		t.Errorf("o bloco alterado foi apagado:\nantes %s\ndepois %s", changed, got)
+	writeFile(t, root, routes, content+"\n// edição avulsa em arquivo com slot\n")
+	mustRemove(t, root, "crud product")
+	if got := readFile(t, root, routes); strings.Contains(got, "product") || strings.Contains(got, "edição avulsa") {
+		t.Errorf("routes.go não voltou ao template limpo:\n%s", got)
 	}
 }
 
@@ -230,7 +225,7 @@ func TestUnsafeRecipesAreRefused(t *testing.T) {
 	for name, tc := range map[string]struct{ recipe, args, want string }{
 		"fora":          {recipe: `{"files": [{"from": "f", "to": "../fora.txt"}]}`, want: "inválido"},
 		"absoluto":      {recipe: `{"files": [{"from": "f", "to": "/tmp/fora.txt"}]}`, want: "inválido"},
-		"project.crud":  {recipe: `{"inserts": [{"into": "project.crud", "marker": "x", "lines": ["y"]}]}`, want: "não pode ser alterado"},
+		"project.crud":  {recipe: `{"files": [{"from": "f", "to": "project.crud", "existing": true}]}`, want: "não pode ser alterado"},
 		"append":        {recipe: `{"append": [{"into": "../x", "lines": ["y"]}]}`, want: "inválido"},
 		"merge":         {recipe: `{"merge": [{"into": "project.crud", "value": {"a": 1}}]}`, want: "não pode ser alterado"},
 		"comandos":      {recipe: `{"files": [{"from": "f", "to": ".crudding/commands/x.crud"}]}`, want: "não pode ser alterado"},
@@ -239,7 +234,7 @@ func TestUnsafeRecipesAreRefused(t *testing.T) {
 		"packages":      {recipe: `{"packages": ["../x"], "files": [{"from": "f", "to": "x"}]}`, want: "inválido"},
 		"desconhecido":  {recipe: `{"filez": []}`, want: `unknown field "filez"`},
 		"vazia":         {recipe: `{"summary": "x"}`, want: "não faz nada"},
-		"sem marker":    {recipe: `{"files": [{"from": "f", "to": "novo"}], "inserts": [{"into": "a.txt", "marker": "# nao", "lines": ["x"]}]}`, want: "não encontrado"},
+		"sem slot":      {recipe: `{"files": [{"from": "f", "to": "novo"}], "slots": {"nao": {"lines": ["x"]}}}`, want: "não encontrado"},
 		"chave errada":  {recipe: `{"files": [{"from": "f", "to": "{{.nada}}"}]}`, want: "nada"},
 		"layout errado": {recipe: `{"files": [{"from": "f", "to": "{{.Layout.nada}}"}]}`, want: `acrescente a chave em "layout"`},
 	} {

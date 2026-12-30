@@ -55,7 +55,7 @@ func oldRecord(t *testing.T, root string, run manifest.Run) map[string]any {
 	}
 	var shared, inserts []map[string]any
 	for _, file := range run.Shared {
-		initial := map[string]string{"docker-compose.yml": "services:\n  # crudding:compose-services\n\nvolumes:\n  # crudding:compose-volumes\n", ".env.example": "# crudding:env\n"}[file.Path]
+		initial := map[string]string{"docker-compose.yml": "services:\n\nvolumes:\n", ".env.example": ""}[file.Path]
 		if !file.IsInitial(initial) {
 			t.Fatalf("conteúdo inicial de %s desconhecido", file.Path)
 		}
@@ -318,14 +318,16 @@ func TestPieceRunBeforeIsNotAdopted(t *testing.T) {
 // O remove não depende da receita: ela pode ter sumido ou mudado.
 func TestRemoveWithoutRecipe(t *testing.T) {
 	recipes := map[string]string{
-		"page.crud": `{"args": [{"name": "name", "type": "name"}], "files": [{"from": "f", "to": "{{.name}}"}], "inserts": [{"into": "a.txt", "marker": "# m", "lines": ["{{.name}}", "{"]}]}`, "page/f": "p",
-		"lib.crud": `{"append": [{"into": "deps.txt", "lines": ["shared", "lib"]}]}`,
-		"top.crud": `{"use": [{"command": "page", "args": {"name": "inner"}}], "files": [{"from": "f", "to": "top"}]}`, "top/f": "t",
+		"page.crud":       `{"args": [{"name": "name", "type": "name"}], "files": [{"from": "f", "to": "{{.name}}"}, {"from": "a.txt.tmpl", "to": "a.txt", "existing": true}], "slots": {"m": {"lines": ["{{.name}}", "{"]}}}`,
+		"page/f":          "p",
+		"page/a.txt.tmpl": "{{slot \"m\"}}\n",
+		"lib.crud":        `{"append": [{"into": "deps.txt", "lines": ["shared", "lib"]}]}`,
+		"top.crud":        `{"use": [{"command": "page", "args": {"name": "inner"}}], "files": [{"from": "f", "to": "top"}]}`, "top/f": "t",
 	}
 	for name, change := range map[string]map[string]string{
 		"apagada": {"page.crud": "", "lib.crud": "", "top.crud": ""},
 		"trocada": {
-			"page.crud": `{"args": [{"name": "name", "type": "name"}], "files": [{"from": "f", "to": "new/{{.name}}"}], "inserts": [{"into": "a.txt", "marker": "# m", "lines": ["new"]}]}`,
+			"page.crud": `{"args": [{"name": "name", "type": "name"}], "files": [{"from": "f", "to": "new/{{.name}}"}, {"from": "a.txt.tmpl", "to": "a.txt", "existing": true}], "slots": {"m": {"lines": ["new"]}}}`,
 			"lib.crud":  `{"append": [{"into": "deps.txt", "lines": ["new"]}]}`,
 			"top.crud":  `{"use": [{"command": "lib"}], "files": [{"from": "f", "to": "new/top"}]}`,
 		},
@@ -334,7 +336,7 @@ func TestRemoveWithoutRecipe(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := customProject(t, recipes)
 			writeFile(t, root, "deps.txt", "shared\n")
-			writeFile(t, root, "a.txt", "# m\n")
+			writeFile(t, root, "a.txt", "")
 			before := readTree(t, root)
 			mustAdd(t, root, "page a -- page name:b -- top -- lib")
 			for rel, content := range change {

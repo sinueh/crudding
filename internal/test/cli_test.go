@@ -118,9 +118,7 @@ func TestCLIInit(t *testing.T) {
 	runOK(t, "init") // os templates antigos mandavam rodar de novo
 	assertSameTree(t, before, readTree(t, root))
 	runOK(t, "add", "model", "item", "name:str")
-	runFail(t, "internal/routes/routes.go não existe", "add", "crud", "other", "name:str")
-	writeFile(t, root, "internal/routes/routes.go", "package routes\n")
-	runFail(t, `marker "// crudding:imports" não encontrado`, "add", "crud", "other", "name:str")
+	runFail(t, `slot "imports" não encontrado`, "add", "crud", "other", "name:str")
 }
 
 func TestCLIErrorsAndHelp(t *testing.T) {
