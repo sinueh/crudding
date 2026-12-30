@@ -1,8 +1,8 @@
 import type { Route } from "{{importPath .Layout.routes .Layout.http}}";
-// crudding:imports
+{{slot "imports"}}
 
 // Todas as rotas da API. Aqui cada peça recebe as de que depende.
 export const routes: Route[] = [
   { method: "GET", path: "/health", handler: () => ({ status: 200, body: { status: "ok" } }) },
-  // crudding:routes
+  {{slot "routes"}}
 ];

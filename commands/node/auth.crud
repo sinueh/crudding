@@ -20,13 +20,14 @@
     { "from": "users.tmpl", "to": "{{.Layout.auth}}/users.{{.Project.Runtime}}" },
     { "from": "service.tmpl", "to": "{{.Layout.auth}}/service.{{.Project.Runtime}}" },
     { "from": "routes.tmpl", "to": "{{.Layout.auth}}/routes.{{.Project.Runtime}}" },
-    { "from": "middleware.tmpl", "to": "{{.Layout.auth}}/middleware.{{.Project.Runtime}}" }
+    { "from": "middleware.tmpl", "to": "{{.Layout.auth}}/middleware.{{.Project.Runtime}}" },
+    { "from": "env.example.tmpl", "to": ".env.example", "shared": true }
   ],
-  "inserts": [
-    { "into": "{{.Layout.routes}}", "marker": "// crudding:imports", "unique": true, "lines": ["import { authRoutes } from \"{{importPath .Layout.routes (printf \"%s/routes\" .Layout.auth)}}\";"] },
-    { "into": "{{.Layout.routes}}", "marker": "// crudding:routes", "lines": ["...authRoutes,"] },
-    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "lines": ["JWT_SECRET=troque-por-um-segredo-com-pelo-menos-32-caracteres"] }
-  ],
+  "slots": {
+    "imports": { "unique": true, "lines": ["import { authRoutes } from \"{{importPath .Layout.routes (printf \"%s/routes\" .Layout.auth)}}\";"] },
+    "routes": { "lines": ["...authRoutes,"] },
+    "env": { "lines": ["JWT_SECRET=troque-por-um-segredo-com-pelo-menos-32-caracteres"] }
+  },
   "merge": [{ "into": "package.json", "value": { "dependencies": { "jose": "^6.0.0" } } }],
   "routes": ["POST /auth/register", "POST /auth/login", "{{if .refresh}}POST /auth/refresh{{end}}", "GET /auth/me"],
   "next": ["npm install"],

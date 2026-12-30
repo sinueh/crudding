@@ -21,14 +21,15 @@
     { "from": "service.py.tmpl", "to": "{{.Layout.auth}}/service.py" },
     { "from": "handlers.py.tmpl", "to": "{{.Layout.auth}}/handlers.py" },
     { "from": "middlewares.py.tmpl", "to": "{{.Layout.auth}}/middlewares.py" },
-    { "when": "{{eq .Project.Framework \"fastapi\"}}", "from": "schemas.py.tmpl", "to": "{{.Layout.auth}}/schemas.py" }
+    { "when": "{{eq .Project.Framework \"fastapi\"}}", "from": "schemas.py.tmpl", "to": "{{.Layout.auth}}/schemas.py" },
+    { "from": "env.example.tmpl", "to": ".env.example", "shared": true }
   ],
   "packages": ["{{.Layout.auth}}"],
-  "inserts": [
-    { "into": "{{.Layout.main}}", "marker": "# crudding:imports", "unique": true, "from": "import.tmpl" },
-    { "into": "{{.Layout.main}}", "marker": "# crudding:routes", "from": "route.tmpl" },
-    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "lines": ["JWT_SECRET=troque-por-um-segredo-com-pelo-menos-32-caracteres"] }
-  ],
+  "slots": {
+    "imports": { "unique": true, "from": "import.tmpl" },
+    "routes": { "from": "route.tmpl" },
+    "env": { "lines": ["JWT_SECRET=troque-por-um-segredo-com-pelo-menos-32-caracteres"] }
+  },
   "append": [{ "into": "requirements.txt", "from": "requirements.txt.tmpl" }],
   "routes": ["POST /auth/register", "POST /auth/login", "{{if .refresh}}POST /auth/refresh{{end}}", "GET /auth/me"],
   "next": ["python -m pip install -r requirements.txt"],
