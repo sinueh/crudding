@@ -530,7 +530,7 @@ func TestUpdateRegeneratesProjectCommands(t *testing.T) {
 	const recipe = ".crudding/commands/health"
 	files[recipe+".crud"] = `{"args": [{"name": "name", "type": "name"}],
   "files": [{"from": "h.tmpl", "to": "internal/handlers/{{.name}}_health.go"}],
-  "inserts": [{"into": "{{.Layout.routes}}", "marker": "// crudding:routes", "lines": ["api.GET(\"/{{.name}}/health\", handlers.{{.name.Pascal}}Health)"]}]}`
+  "slots": {"routes": {"lines": ["api.GET(\"/{{.name}}/health\", handlers.{{.name.Pascal}}Health)"]}}}`
 	health := "package handlers\n\nimport \"github.com/gin-gonic/gin\"\n\n// {{.name}}\nfunc {{.name.Pascal}}Health(c *gin.Context) {\n\tc.JSON(200, gin.H{\"ok\": true})\n}\n"
 	files[recipe+"/h.tmpl"] = health
 	repo, commit := gitRepo(t, files)
@@ -760,8 +760,8 @@ func TestUpdateRetiredExampleRecipeAndChangedName(t *testing.T) {
 	source := newProject(t, goLayered, "")
 	writeFile(t, source, "internal/webhooks/sample_webhook.go", "package webhooks\n\nfunc RegisterSampleWebhook() {}\n")
 	routes := readFile(t, source, "internal/routes/routes.go")
-	routes = strings.Replace(routes, "// crudding:imports", "\"example.com/demo/internal/webhooks\"\n\t// crudding:imports", 1)
-	routes = strings.Replace(routes, "// crudding:routes", "webhooks.RegisterSampleWebhook()\n\t// crudding:routes", 1)
+	routes = strings.Replace(routes, "\"github.com/gin-gonic/gin\"", "\"github.com/gin-gonic/gin\"\n\t\"example.com/demo/internal/webhooks\"", 1)
+	routes = strings.Replace(routes, "api.GET(\"/health\"", "webhooks.RegisterSampleWebhook()\n\t\tapi.GET(\"/health\"", 1)
 	writeFile(t, source, "internal/routes/routes.go", routes)
 	t.Chdir(source)
 	runOK(t, "commands", "create", "webhook", "sample_webhook", "internal/webhooks/sample_webhook.go", "--register", "internal/routes/routes.go")
@@ -938,7 +938,7 @@ func TestUpdateIncompatibleOnceAndConflictingCommands(t *testing.T) {
   "once": true,
   "args": [{ "name": "driver", "type": "name" }],
   "files": [{ "from": "cache.go.tmpl", "to": "cache_{{.driver}}.go" }],
-  "inserts": [{ "into": "{{.Layout.routes}}", "marker": "// crudding:middlewares", "lines": ["var cacheDriver = \"{{.driver}}\""] }]
+  "slots": { "middlewares": { "lines": ["var cacheDriver = \"{{.driver}}\""] } }
 }
 `)
 	writeFile(t, source, ".crudding/commands/cache/cache.go.tmpl", "package main\n\nfunc InitCache() string { return \"{{.driver}}\" }\n")
