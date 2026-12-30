@@ -304,7 +304,7 @@ func TestRollbackWarnsPostUpdateCommandsOnStackChange(t *testing.T) {
 
 	runUpdate(t, "v2")
 	mustAdd(t, root, "crud review rating:int")
-	rb := runUpdate(t, "rollback")
+	rb := runUpdate(t, "rollback", "--force")
 	if !slices.ContainsFunc(rb.Warnings, func(w string) bool {
 		return strings.Contains(w, "crud review") && strings.Contains(w, "depois do update")
 	}) {
@@ -322,7 +322,7 @@ func TestUpdateJSONPackAndMigrationConflictUX(t *testing.T) {
 	runOK(t, "new", "n:shop", "l:go", "f:gin", "a:layered")
 	root := filepath.Join(work, "shop")
 	t.Chdir(root)
-	writeFile(t, root, "infra/main.tf", "terraform {}\n\n# crudding:modules\n")
+	writeFile(t, root, "infra/main.tf", "terraform {}\n")
 	runOK(t, "add", "terraform", "lambda")
 
 	// Sem template mas com pack: update list sugere --pack.
@@ -471,13 +471,16 @@ func TestUpdateTemplateWithoutLocalPackCache(t *testing.T) {
 	_, packsDir := iacPackRepo(t)
 	dir := templatesDir(t)
 	repo, commit := gitRepo(t, map[string]string{
-		"project.crud":  `{"version": 3, "name": "api-padrao", "layout": {}, "commands": []}`,
-		"Dockerfile":    "FROM golang:1.26\n",
-		"infra/main.tf": "terraform {}\n\n# crudding:modules\n",
+		"project.crud":                         `{"version": 3, "name": "api-padrao", "layout": {}, "commands": ["base"]}`,
+		"Dockerfile":                           "FROM golang:1.26\n",
+		"infra/main.tf":                        "terraform {}\n",
+		".crudding/commands/base.crud":         `{"once": true, "files": [{"from": "main.tf.tmpl", "to": "infra/main.tf"}]}`,
+		".crudding/commands/base/main.tf.tmpl": "terraform {}\n\n{{slot \"modules\"}}\n",
 	})
 	gitTag(t, repo, "v1")
 	writeFile(t, repo, "Dockerfile", "FROM golang:1.27\n")
-	writeFile(t, repo, "infra/main.tf", "terraform {\n  required_version = \">= 1.8\"\n}\n\n# crudding:modules\n")
+	writeFile(t, repo, "infra/main.tf", "terraform {\n  required_version = \">= 1.8\"\n}\n")
+	writeFile(t, repo, ".crudding/commands/base/main.tf.tmpl", "terraform {\n  required_version = \">= 1.8\"\n}\n\n{{slot \"modules\"}}\n")
 	commit()
 	gitTag(t, repo, "v2")
 
@@ -527,7 +530,7 @@ func TestUpdatePackIncludedInTemplate(t *testing.T) {
 
 	tplSrc := t.TempDir()
 	writeFile(t, tplSrc, "project.crud", `{"version": 3, "name": "api-pack", "layout": {}, "commands": []}`)
-	writeFile(t, tplSrc, "infra/main.tf", "terraform {}\n\n# crudding:modules\n")
+	writeFile(t, tplSrc, "infra/main.tf", "terraform {}\n")
 	t.Chdir(tplSrc)
 	runOK(t, "add", "terraform", "lambda")
 
@@ -692,15 +695,15 @@ func TestUpdateAlignsShiftedMigrationWithoutDuplicatingOrResurrecting(t *testing
 }
 
 // Um arquivo que já existia antes do comando (ex.: .env.example) não é apagado
-// pelo remove mesmo quando inserts[].create coincide com o conteúdo inicial.
-func TestRemovePreservesPreexistingFileWithInsertCreate(t *testing.T) {
+// pelo remove mesmo quando usado como arquivo shared.
+func TestRemovePreservesPreexistingFileWithSharedFile(t *testing.T) {
 	work := t.TempDir()
 	t.Chdir(work)
 	runOK(t, "new", "n:p6b", "l:go", "f:gin", "a:flat")
 	root := filepath.Join(work, "p6b")
 	t.Chdir(root)
 
-	writeFile(t, root, ".env.example", "# crudding:env\n")
+	writeFile(t, root, ".env.example", "CUSTOM=1\n")
 	runOK(t, "add", "db", "postgres")
 	runOK(t, "remove", "db")
 	if !exists(root, ".env.example") {
@@ -708,10 +711,11 @@ func TestRemovePreservesPreexistingFileWithInsertCreate(t *testing.T) {
 	}
 }
 
-// inserts[].create passa por text/template antes de criar o arquivo.
-func TestInsertCreateRendersGoTemplate(t *testing.T) {
+// Um arquivo shared com slots renderiza text/template ao ser criado.
+func TestSharedFileRendersGoTemplate(t *testing.T) {
 	root := customProject(t, map[string]string{
-		"envcmd.crud": `{"inserts":[{"into":"templated.env","marker":"# crudding:env","create":"# For {{.Project.Slug}}\n# crudding:env\n","lines":["A=1"]}]}`,
+		"envcmd.crud":     `{"files":[{"from":"env.tmpl","to":"templated.env","shared":true}],"slots":{"env":{"lines":["A=1"]}}}`,
+		"envcmd/env.tmpl": "# For {{.Project.Slug}}\n{{slot \"env\"}}\n",
 	})
 	mustAdd(t, root, "envcmd")
 	got := readFile(t, root, "templated.env")
@@ -1070,11 +1074,12 @@ func TestUpdatePackInitEditedInsertAndJSONKeyNoDuplication(t *testing.T) {
 	t.Setenv(command.UserDirEnv, packsDir)
 
 	packA, commitA := gitRepo(t, map[string]string{
-		"add-tf-a.crud":       `{"args":[{"name":"name","type":"name"}],"inserts":[{"into":"infra/main.tf","marker":"# crudding:resources","from":"block.tf.tmpl"}],"merge":[{"into":"package.json","value":{"dependencies":{"pkg-a":"^1.0.0"}}}]}`,
+		"add-tf-a.crud":         `{"args":[{"name":"name","type":"name"}],"files":[{"from":"root.tf.tmpl","to":"infra/main.tf","shared":true}],"slots":{"resources":{"from":"block.tf.tmpl"}},"merge":[{"into":"package.json","value":{"dependencies":{"pkg-a":"^1.0.0"}}}]}`,
+		"add-tf-a/root.tf.tmpl": "terraform {}\n\n{{slot \"resources\"}}\n",
 		"add-tf-a/block.tf.tmpl": "module \"{{.name}}_a\" {\n  source = \"./modules/a\"\n  ver    = \"v1\"\n}\n",
 	})
 	gitTag(t, packA, "v1")
-	writeFile(t, packA, "add-tf-a.crud", `{"args":[{"name":"name","type":"name"}],"inserts":[{"into":"infra/main.tf","marker":"# crudding:resources","from":"block.tf.tmpl"}],"merge":[{"into":"package.json","value":{"dependencies":{"pkg-a":"^2.0.0"}}}]}`)
+	writeFile(t, packA, "add-tf-a.crud", `{"args":[{"name":"name","type":"name"}],"files":[{"from":"root.tf.tmpl","to":"infra/main.tf","shared":true}],"slots":{"resources":{"from":"block.tf.tmpl"}},"merge":[{"into":"package.json","value":{"dependencies":{"pkg-a":"^2.0.0"}}}]}`)
 	writeFile(t, packA, "add-tf-a/block.tf.tmpl", "module \"{{.name}}_a\" {\n  source = \"./modules/a\"\n  ver    = \"v2\"\n}\n")
 	commitA()
 	gitTag(t, packA, "v2")
@@ -1082,7 +1087,7 @@ func TestUpdatePackInitEditedInsertAndJSONKeyNoDuplication(t *testing.T) {
 
 	root := t.TempDir()
 	t.Chdir(root)
-	writeFile(t, root, "infra/main.tf", "terraform {}\n\n# crudding:resources\n")
+	writeFile(t, root, "infra/main.tf", "terraform {}\n")
 	writeFile(t, root, "package.json", "{\n  \"name\": \"init-proj\",\n  \"dependencies\": {}\n}\n")
 	runOK(t, "init")
 	runOK(t, "add", "add-tf-a", "web")
