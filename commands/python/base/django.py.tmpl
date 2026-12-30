@@ -18,7 +18,7 @@ django.setup()
 # As views só podem ser importadas depois do django.setup().
 from django.http import JsonResponse  # noqa: E402
 from django.urls import include, path  # noqa: E402, F401
-# crudding:imports
+{{slot "imports"}}
 
 
 def health(request):
@@ -27,7 +27,7 @@ def health(request):
 
 urlpatterns = [
     path("health", health),
-    # crudding:routes
+    {{slot "routes"}}
 ]
 
 if __name__ == "__main__":

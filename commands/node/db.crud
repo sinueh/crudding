@@ -8,10 +8,10 @@
   "use": [{ "command": "compose", "args": { "engine": "{{.engine}}" } }],
   "vars": { "Database": "{{if or (ne .engine.Snake \"mongo\") (not .Project.Database)}}{{.engine}}{{end}}" },
   "files": [{ "from": "{{.engine}}/database.tmpl", "to": "{{if eq .engine.Snake \"mongo\"}}{{.Layout.mongo}}{{else}}{{.Layout.database}}{{end}}" }],
-  "inserts": [
-    { "when": "{{ne .engine.Snake \"mongo\"}}", "into": "{{.Layout.main}}", "marker": "// crudding:db-imports", "lines": ["import { runMigrations } from \"{{importPath .Layout.main .Layout.database}}\";"] },
-    { "when": "{{ne .engine.Snake \"mongo\"}}", "into": "{{.Layout.main}}", "marker": "// crudding:db-init", "lines": ["await runMigrations();"] }
-  ],
+  "slots": {
+    "db-imports": { "when": "{{ne .engine.Snake \"mongo\"}}", "lines": ["import { runMigrations } from \"{{importPath .Layout.main .Layout.database}}\";"] },
+    "db-init": { "when": "{{ne .engine.Snake \"mongo\"}}", "lines": ["await runMigrations();"] }
+  },
   "merge": [{ "into": "package.json", "from": "{{.engine}}/package.json.tmpl" }],
   "next": ["npm install"],
   "warnings": ["{{template \"late-db\" .}}"],

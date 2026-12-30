@@ -4,8 +4,8 @@
   "requires": ["db {{or .Project.Database \"postgres\"}}", "test-base"],
   "use": [{ "command": "test-base" }],
   "files": [{ "from": "{{.Project.Database}}.tmpl", "to": "{{.Layout.tests}}/database.{{.Project.Runtime}}" }],
-  "inserts": [
-    { "into": "{{.Layout.tests}}/api.{{.Project.Runtime}}", "marker": "// crudding:test-database", "lines": ["import \"./database.js\";"] }
-  ],
+  "slots": {
+    "test-database": { "lines": ["import \"./database.js\";"] }
+  },
   "next": ["docker compose up -d --wait"]
 }
