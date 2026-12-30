@@ -17,19 +17,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 {{- end}}
-	// crudding:imports
+	{{slot "imports"}}
 )
 
 // SetupRouter monta as rotas. Sem banco em dbs, os dados ficam em memória.
 {{- if eq $fw "gin"}}
 func SetupRouter(dbs ...*sql.DB) *gin.Engine {
 	r := gin.Default()
-	// crudding:middlewares
+	{{slot "middlewares"}}
 
 	api := r.Group("/api/v1")
 	{
 		api.GET("/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
-		// crudding:routes
+		{{slot "routes"}}
 	}
 
 	return r
@@ -37,22 +37,22 @@ func SetupRouter(dbs ...*sql.DB) *gin.Engine {
 {{- else if eq $fw "fiber"}}
 func SetupRouter(dbs ...*sql.DB) *fiber.App {
 	app := fiber.New()
-	// crudding:middlewares
+	{{slot "middlewares"}}
 
 	api := app.Group("/api/v1")
 	api.Get("/health", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status": "ok"}) })
-	// crudding:routes
+	{{slot "routes"}}
 
 	return app
 }
 {{- else if eq $fw "chi"}}
 func SetupRouter(dbs ...*sql.DB) chi.Router {
 	r := chi.NewRouter()
-	// crudding:middlewares
+	{{slot "middlewares"}}
 
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Get("/health", health)
-		// crudding:routes
+		{{slot "routes"}}
 	})
 
 	return r
@@ -62,10 +62,10 @@ func SetupRouter(dbs ...*sql.DB) chi.Router {
 {{- else}}
 func SetupRouter(dbs ...*sql.DB) *http.ServeMux {
 	mux := http.NewServeMux()
-	// crudding:middlewares
+	{{slot "middlewares"}}
 
 	mux.HandleFunc("GET /api/v1/health", health)
-	// crudding:routes
+	{{slot "routes"}}
 
 	return mux
 }
