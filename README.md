@@ -27,7 +27,7 @@ Run `crudding` with no arguments for an interactive menu.
 
 | Command | Adds |
 | :--- | :--- |
-| `base` | the skeleton: HTTP server, config and the markers where other commands plug in. `crudding new` runs it |
+| `base` | the skeleton: HTTP server, config and the `{{slot "..."}}` templates where other commands plug in. `crudding new` runs it |
 | `db <postgres\|mysql\|mongo>` | connection, migration runner and (through `compose`) the database container |
 | `compose <engine>` | only the `docker-compose.yml` service and its `.env.example` variables |
 | `auth [--refresh]` | sign up, JWT login and route protection; `auth-migration` creates its tables |
@@ -72,7 +72,7 @@ crudding add crud category name:str -- crud product name:str category:ref
 
 Commands separated by `--` run in order, all or nothing: if one fails, the project is left untouched. Existing files are never overwritten.
 
-`project.crud`, at the project root, lists the commands you ran, exactly as you typed them. `.crudding/lock.json` lists, for each command, the files it created and where it inserted code, without a copy of the code: commit it with the project. `crudding remove` uses it to delete what a command added, so it works even if the recipe changed or is gone. It refuses to remove something another command still needs, leaves lines you have edited (with a warning) and keeps migrations, since they may already have been applied. If the lock is lost, it is rebuilt from the recipes.
+`project.crud`, at the project root, lists the commands you ran, exactly as you typed them. `.crudding/lock.json` lists, for each command, the files it created and where its slots/merges landed, without a copy of the code: commit it with the project. `crudding remove` undoes what a command added and re-renders slotted files cleanly without leaving comment markers behind. It refuses to remove something another command still needs, leaves JSON values you have edited (with a warning) and keeps migrations, since they may already have been applied. If the lock is lost, it is rebuilt from the recipes.
 
 `project.crud` also has `layout`: where each kind of file goes. Edit it to match your own folders:
 
@@ -80,7 +80,7 @@ Commands separated by `--` run in order, all or nothing: if one fails, the proje
 "layout": { "model": "internal/models/{{.name}}.go", "handler": "internal/handlers/{{.name}}.go" }
 ```
 
-To use crudding in a project it did not create, run `crudding init l:go f:gin a:layered`, adjust `layout` and put the markers (`// crudding:imports`, `// crudding:routes`...) in your files.
+To use crudding in a project it did not create, run `crudding init l:go f:gin a:layered`, adjust `layout` and define `.crudding/commands/` templates with `{{slot "..."}}` (or generate recipes from existing examples via `crudding commands create ... --register`).
 
 ## Your own commands
 
@@ -92,12 +92,12 @@ A command is a recipe, `<command>.crud`, plus a folder with its templates. The b
   "args": [{ "name": "name", "type": "name" }, { "name": "queue", "default": "default" }],
   "requires": ["base"],
   "files": [{ "from": "worker.go.tmpl", "to": "internal/workers/{{.name}}.go" }],
-  "inserts": [{ "into": "{{.Layout.main}}", "marker": "// crudding:workers", "lines": ["go workers.Start{{.name.Pascal}}(\"{{.queue}}\")"] }],
+  "slots": { "workers": { "lines": ["go workers.Start{{.name.Pascal}}(\"{{.queue}}\")"] } },
   "next": ["go mod tidy"]
 }
 ```
 
-Here `// crudding:workers` is a marker of your own: put that comment line in `main.go`, where the calls should go.
+Here `{{slot "workers"}}` is a slot of your own: copy `base` (`crudding commands copy base`) and put `{{slot "workers"}}` in `.crudding/commands/base/main.go.tmpl`, where the calls should go — no marker comments appear in the generated `main.go`.
 
 Commands are looked up in this order:
 
@@ -157,7 +157,7 @@ crudding update list [--pack iac]
 crudding update rollback             # undo the last update (template or pack)
 ```
 
-Only what changed in the template between the two versions is applied, as a three-way merge: your edits stay. The commands you ran in the project are run again on both versions, so the code they generated follows the new recipes, framework or architecture, with your edits; their migrations never change. Lines you added are kept even next to lines the template changed, between lines it bumped, or at the same spot where it added others (dependencies, routes; outside a crudding marker you get a warning to check for duplicates); changes to different lines stay even when the lines are neighbours; JSON files (`package.json`) are merged key by key; a file the template renamed takes your edits, the commands' records and the `layout` with it; new template migrations are renumbered after yours, and migrations you already have never change or go away, not even with `--force` or when going back to an older version (you get a warning instead, and a conflict when both sides changed it); lockfiles changed on both sides keep your version, to be regenerated. If both sides changed the same lines, the command shows them and fails without writing anything; `--force` takes the template's version of those lines and keeps the lines you only added. `project.crud` records the template and version when the project is created with `template use` from a template downloaded with `template pull`; for older projects, say it once: `crudding update v3 --template base-api --from v2`.
+Only what changed in the template between the two versions is applied, as a three-way merge: your edits stay. The commands you ran in the project are run again on both versions, so the code they generated follows the new recipes, framework or architecture, with your edits; their migrations never change. Lines you added are kept even next to lines the template changed, between lines it bumped, or at the same spot where it added others (dependencies, routes, with a warning to check for duplicates); changes to different lines stay even when the lines are neighbours; JSON files (`package.json`) are merged key by key; a file the template renamed takes your edits, the commands' records and the `layout` with it; new template migrations are renumbered after yours, and migrations you already have never change or go away, not even with `--force` or when going back to an older version (you get a warning instead, and a conflict when both sides changed it); lockfiles changed on both sides keep your version, to be regenerated. If both sides changed the same lines, the command shows them and fails without writing anything; `--force` takes the template's version of those lines and keeps the lines you only added. `project.crud` records the template and version when the project is created with `template use` from a template downloaded with `template pull`; for older projects, say it once: `crudding update v3 --template base-api --from v2`.
 
 ## Scripts and AI agents
 

@@ -22,9 +22,9 @@ Em cada lugar, uma receita em `<linguagem>/<comando>.crud` (`go/`, `python/`, `n
   ],
   "requires": ["base"],
   "files": [{ "from": "worker.go.tmpl", "to": "internal/workers/{{.name}}.go" }],
-  "inserts": [
-    { "into": "{{.Layout.main}}", "marker": "// crudding:workers", "lines": ["go workers.Start{{.name.Pascal}}(\"{{.queue}}\")"] }
-  ],
+  "slots": {
+    "workers": { "lines": ["go workers.Start{{.name.Pascal}}(\"{{.queue}}\")"] }
+  },
   "append": [{ "into": "go.mod", "lines": ["require github.com/hibiken/asynq v0.24.1"] }],
   "next": ["go mod tidy"]
 }
@@ -35,7 +35,7 @@ crudding add worker send_mail queue:emails
 crudding remove worker send_mail
 ```
 
-Antes, ponha a linha `// crudding:workers` no `main`, onde as chamadas devem entrar: ela não existe nos projetos gerados.
+Antes, copie o `base` (`crudding commands copy base`) e ponha `{{slot "workers"}}` em `.crudding/commands/base/main.go.tmpl`, onde as chamadas devem entrar (ou declare em `files` um template com `"existing": true` para um arquivo que já existe no projeto).
 
 (O arquivo de verdade é JSON puro, sem comentários. Campos desconhecidos são erro.)
 
@@ -50,9 +50,9 @@ Antes, ponha a linha `// crudding:workers` no `main`, onde as chamadas devem ent
 | `requires` | execuções que precisam existir (`"base"`, `"model {{.name}}"`) e que não poderão ser removidas antes desta |
 | `conflicts` | execuções que não podem existir |
 | `use` | outros comandos a executar antes: `{ "when", "command", "args": {...} }`. Pula os já executados com o mesmo nome. É assim que se compõem peças |
-| `files` | arquivos novos: `{ "when", "from", "to", "raw", "keep" }`. `from` é relativo à pasta da receita; se for uma pasta, copia a árvore, renderizando só os `.tmpl`. `raw` copia sem renderizar. `keep` faz o `remove` deixar o arquivo |
+| `files` | arquivos gerados ou gerenciados: `{ "when", "from", "to", "raw", "keep", "shared", "existing" }`. `from` é relativo à pasta da receita; se for uma pasta, copia a árvore, renderizando só os `.tmpl`. `raw` copia sem renderizar. `keep` faz o `remove` deixar o arquivo (migrações). `shared` cria o arquivo na primeira execução que o usa e o apaga quando a última sai (`docker-compose.yml`, `.env.example`). `existing` re-renderiza os `{{slot "..."}}` de um arquivo que já existia no projeto, sem criá-lo nem apagá-lo |
 | `packages` | pastas Python que precisam de `__init__.py` (e as de cima) |
-| `inserts` | linhas logo acima de um marker, com a indentação dele: `{ "when", "into", "marker", "lines" ou "from", "unique", "create" }`. Sem `into`, procura o único arquivo do projeto com o marker. `unique` pula as linhas que já existem (imports). `create` é o conteúdo inicial se o arquivo não existir |
+| `slots` | linhas entregues a um `{{slot "<nome>"}}` declarado num `.tmpl` ativo, herdando a indentação da linha do slot: `{ "<nome>": { "when", "lines" ou "from", "unique" } }`. Slots vazios somem sem deixar linha em branco. `unique` evita repetir linhas iguais entregues por vários comandos (imports) |
 | `append` | acrescenta ao fim as linhas que faltam: `{ "when", "into", "lines" ou "from" }` (dependências) |
 | `merge` | mescla num JSON, sem mexer no resto do arquivo: `{ "when", "into", "value" ou "from" }`. O `remove` tira as chaves acrescentadas; um valor que já existia e foi trocado não volta (a CLI avisa) |
 | `vars` | dados publicados para os outros comandos, em `.Project` |
@@ -85,35 +85,35 @@ Todo texto da receita e os arquivos de `from` passam pelo `text/template` do Go.
 | `{{.Migration}}` | número da próxima migração |
 | `{{.fields}}` | num argumento `fields`: `.List` (cada campo com `.Name`, `.Column`, `.Kind`, `.Type`, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL`, `.CreateTable`, `.DropTable`, `.ModelImports`, `.SamplePayload` |
 
-Funções: `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `exists "caminho"` (se um arquivo do projeto existe), `glob "migrations/*.sql"` (os arquivos do projeto que casam, em ordem), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+Funções: `slot "nome"` (declara um ponto de encaixe preenchido por `slots` de outros comandos), `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `exists "caminho"` (se um arquivo do projeto existe), `glob "migrations/*.sql"` (os arquivos do projeto que casam, em ordem), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
 
 Arquivos `.go` gerados passam pelo gofmt.
 
-## `layout` e markers
+## `layout` e slots
 
 Prefira `{{.Layout.main}}` a um caminho fixo: a receita passa a servir para qualquer arquitetura. O projeto pode ter entradas próprias: acrescente `"worker": "internal/workers/{{.name}}.go"` ao `layout` do `project.crud` e use `{{.Layout.worker}}`.
 
 Chaves dos projetos gerados: `main`, `config`, `auth`, `model`, `repository`, `service`, `handler`, `test`; em Go também `routes` e `types`; em `hexagonal` e `clean_arch`, `repository_port` (e `service_port` em Go). Em Node também `routes`, `env`, `http` (tipos e erros HTTP), `server`, `database`, `mongo` e `tests`.
 
-| Marker (`//` em Go e Node, `#` nos demais) | Onde |
+| Slot (`{{slot "<nome>"}}` nos `.tmpl`) | Onde é declarado |
 | :--- | :--- |
-| `crudding:imports`, `crudding:routes` | `routes` em Go e Node, `main` em Python |
-| `crudding:middlewares` | `routes`, em Go |
-| `crudding:db-struct`, `db-load` (Go); `db-config` (Python) | `config`; a conexão fica num arquivo ao lado, com o nome do banco |
-| `crudding:db-init` | `main`, em Go e Node (que também tem `db-imports` ali) |
-| `crudding:test-database` | `tests/api`, em Node |
-| `crudding:compose-services`, `crudding:compose-volumes` | `docker-compose.yml` |
-| `crudding:env` | `.env.example` |
+| `imports`, `routes` | `routes` em Go e Node, `main` em Python (`base`) |
+| `middlewares` | `routes`, em Go (`base`) |
+| `db-struct`, `db-load` (Go); `db-config` (Python) | `config` (`base`); a conexão fica num arquivo ao lado, com o nome do banco |
+| `db-init` | `main`, em Go e Node (`base`, que em Node também tem `db-imports`) |
+| `test-database` | `tests/api`, em Node (`test-base`) |
+| `compose-services`, `compose-volumes` | `docker-compose.yml` (`compose`, `shared: true`) |
+| `env` | `.env.example` (`compose`, `auth`, `test-db`, `shared: true`) |
 
-Crie os seus à vontade: um marker é só uma linha de comentário única no arquivo.
+Crie os seus à vontade: basta pôr `{{slot "meu-slot"}}` num `.tmpl` de `files` e entregar linhas em `"slots": { "meu-slot": ... }`. Nenhum comentário de marcação vai para o código gerado.
 
 ## Garantias
 
-- Tudo é validado antes de gravar e nada é sobrescrito. Se algo falhar, inclusive no meio de um lote com `--`, o projeto volta ao que era.
+- Tudo é validado antes de gravar (incluindo se todo slot preenchido existe em algum template ativo) e nenhum arquivo novo sobrescreve um existente. Se algo falhar, inclusive no meio de um lote com `--`, o projeto volta ao que era.
 - Os caminhos precisam ficar dentro do projeto e fora do `project.crud` e de `.crudding/lock.json`, `commands/` e `updates/`. Symlinks não saem da pasta das receitas.
-- O que cada comando criou fica anotado em `.crudding/lock.json`, sem cópia do código, e o `remove` usa só isso: funciona mesmo que a receita tenha mudado ou sido apagada. Se o arquivo se perder, é refeito pelas receitas.
+- O que cada comando criou fica anotado em `.crudding/lock.json`, sem cópia do código. Arquivos com `{{slot "..."}}` são re-renderizados a partir de seus `.tmpl` a cada `add`/`remove`; se a receita for apagada, o `remove` ainda desfaz as linhas pelo código registrado no lock. Se o lock se perder, é refeito pelas receitas.
 - Se um `when` ou um template depende de outro comando (`installed`, `.Project.Database`), declare esse comando em `requires`: assim ele não sai antes.
-- Uma linha avulsa (`unique`, `append`) ou uma chave de `merge` usada por dois comandos só sai com o último, e a que já era sua fica. Um bloco que você alterou também fica, com aviso.
+- Uma linha avulsa (`unique`, `append`) ou uma chave de `merge` usada por dois comandos só sai com o último, e a que já era sua fica.
 
 ## Compartilhar
 
