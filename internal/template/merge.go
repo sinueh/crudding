@@ -781,6 +781,7 @@ func (h hunk) force() string {
 		return h.theirs
 	}
 	result := lines(h.theirs)
+	fromUnit, toUnit := indentUnit(ours), indentUnit(result)
 	ops := diffLinesBy(base, ours, sameCode)
 	var previous string     // a última linha original mantida por ours
 	var previousOurs string // ela como está em ours
@@ -814,7 +815,7 @@ func (h hunk) force() string {
 			if chunk.first > 0 {
 				before = added[chunk.first-1]
 			}
-			at, inserted := placeExtraChunk(result, cursor, chunk, previous, previousOurs, nextKept, nextOurs, end == len(ops))
+			at, inserted := placeExtraChunk(result, cursor, chunk, previous, previousOurs, nextKept, nextOurs, fromUnit, toUnit, end == len(ops))
 			result = slices.Insert(result, at, inserted...)
 			commaBefore(result, at+len(inserted)-1)
 			commaAfter(result, at-1, hasComma(before))
@@ -827,25 +828,25 @@ func (h hunk) force() string {
 
 // placeExtraChunk escolhe onde encaixar chunk em result a partir de cursor e
 // devolve as linhas de chunk com a indentação ajustada à âncora encontrada.
-func placeExtraChunk(result []string, cursor int, chunk extraChunk, previous, previousOurs, nextKept, nextOurs string, atEnd bool) (int, []string) {
+func placeExtraChunk(result []string, cursor int, chunk extraChunk, previous, previousOurs, nextKept, nextOurs, fromUnit, toUnit string, atEnd bool) (int, []string) {
 	if chunk.beforeKey != "" {
 		if idx := findLineKey(result, cursor, chunk.beforeKey); idx >= 0 {
-			return idx, reindentExtraLines(chunk.lines, chunk.beforeLine, result[idx])
+			return idx, reindentExtraLines(chunk.lines, chunk.beforeLine, result[idx], fromUnit, toUnit)
 		}
 	}
 	if chunk.afterKey != "" {
 		if idx := findLineKey(result, cursor, chunk.afterKey); idx >= 0 {
-			return idx + 1, reindentExtraLines(chunk.lines, chunk.afterLine, result[idx])
+			return idx + 1, reindentExtraLines(chunk.lines, chunk.afterLine, result[idx], fromUnit, toUnit)
 		}
 	}
 	if nextKept != "" {
 		if idx := findCodeLine(result, cursor, nextKept); idx >= 0 {
-			return idx, reindentExtraLines(chunk.lines, nextOurs, result[idx])
+			return idx, reindentExtraLines(chunk.lines, nextOurs, result[idx], fromUnit, toUnit)
 		}
 	}
 	if previous != "" {
 		if idx := findCodeLine(result, cursor, previous); idx >= 0 {
-			return idx + 1, reindentExtraLines(chunk.lines, previousOurs, result[idx])
+			return idx + 1, reindentExtraLines(chunk.lines, previousOurs, result[idx], fromUnit, toUnit)
 		}
 	}
 	at := 0
@@ -861,7 +862,7 @@ func placeExtraChunk(result []string, cursor int, chunk extraChunk, previous, pr
 	}
 	if first, ok := edgeNonBlankLine(chunk.lines, true); ok && peer != "" && lineIndent(first) == lineIndent(peer) {
 		if neighbor, ok := nearestNonBlankLine(result, at); ok {
-			return at, reindentExtraLines(chunk.lines, peer, neighbor)
+			return at, reindentExtraLines(chunk.lines, peer, neighbor, fromUnit, toUnit)
 		}
 	}
 	return at, slices.Clone(chunk.lines)
@@ -942,10 +943,36 @@ func nearestNonBlankLine(list []string, at int) (string, bool) {
 	return edgeNonBlankLine(list[:min(max(at, 0), len(list))], false)
 }
 
+// indentUnit estima a unidade de indentação (tab ou menor quantidade de espaços
+// de um nível) usada em list.
+func indentUnit(list []string) string {
+	minSpaces := 0
+	for _, line := range list {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		ind := lineIndent(line)
+		if ind == "" {
+			continue
+		}
+		if strings.HasPrefix(ind, "\t") {
+			return "\t"
+		}
+		if !strings.Contains(ind, "\t") && (minSpaces == 0 || len(ind) < minSpaces) {
+			minSpaces = len(ind)
+		}
+	}
+	if minSpaces > 0 {
+		return strings.Repeat(" ", minSpaces)
+	}
+	return ""
+}
+
 // reindentExtraLines ajusta o recuo de chunk quando a linha âncora mudou de
-// indentação entre ours (sourceAnchor) e theirs (targetAnchor), preservando o
-// recuo relativo interno de blocos de várias linhas.
-func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor string) []string {
+// indentação entre ours (sourceAnchor) e theirs (targetAnchor), convertendo
+// também os níveis relativos internos quando a unidade de indentação mudou
+// (ex.: 4 espaços -> tabs ou 4 -> 2 espaços).
+func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor, fromUnit, toUnit string) []string {
 	cloned := slices.Clone(chunk)
 	if strings.TrimSpace(sourceAnchor) == "" || strings.TrimSpace(targetAnchor) == "" {
 		return cloned
@@ -954,9 +981,23 @@ func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor string) []str
 	if fromIndent == toIndent {
 		return cloned
 	}
+	convertExtra := func(extra string) string {
+		if extra == "" || fromUnit == "" || toUnit == "" || fromUnit == toUnit {
+			return extra
+		}
+		if len(extra)%len(fromUnit) == 0 {
+			levels := len(extra) / len(fromUnit)
+			if strings.Repeat(fromUnit, levels) == extra {
+				return strings.Repeat(toUnit, levels)
+			}
+		}
+		return extra
+	}
 	for i, line := range cloned {
 		if strings.TrimSpace(line) != "" && strings.HasPrefix(line, fromIndent) {
-			cloned[i] = toIndent + line[len(fromIndent):]
+			rest := line[len(fromIndent):]
+			extra := lineIndent(rest)
+			cloned[i] = toIndent + convertExtra(extra) + rest[len(extra):]
 		}
 	}
 	return cloned

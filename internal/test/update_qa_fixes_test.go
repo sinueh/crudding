@@ -795,3 +795,72 @@ func TestOutlinePythonAsyncAndNodeMultiline(t *testing.T) {
 	}
 }
 
+// No --force, mudar a unidade de indentação no template (4 espaços -> tabs,
+// 4 -> 2 ou 2 -> 4) converte também os níveis internos de blocos adicionados
+// pelo projeto, sem misturar tabs e espaços nem quebrar indentação Python.
+func TestForceMergeReindentsNestedBlocksOnIndentStyleChange(t *testing.T) {
+	cases := []struct {
+		name      string
+		v1        string
+		proj      string
+		v2        string
+		wantLines []string
+		forbid    string
+	}{
+		{
+			name:      "4spaces-to-tabs",
+			v1:        "def calc(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n",
+			proj:      "def calc(items):\n    total = 0\n    for item in items:\n        if item < 0:\n            raise ValueError('neg')\n        total += item\n    return total\n",
+			v2:        "def calc(items):\n\ttotal = 0\n\tfor item in items:\n\t\ttotal += max(0, item)\n\treturn total\n",
+			wantLines: []string{"\t\tif item < 0:\n", "\t\t\traise ValueError('neg')\n"},
+			forbid:    "\t ",
+		},
+		{
+			name:      "4spaces-to-2spaces",
+			v1:        "def calc(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n",
+			proj:      "def calc(items):\n    total = 0\n    for item in items:\n        if item < 0:\n            raise ValueError('neg')\n        total += item\n    return total\n",
+			v2:        "def calc(items):\n  total = 0\n  for item in items:\n    total += max(0, item)\n  return total\n",
+			wantLines: []string{"    if item < 0:\n", "      raise ValueError('neg')\n"},
+		},
+		{
+			name:      "2spaces-to-4spaces",
+			v1:        "def calc(items):\n  total = 0\n  for item in items:\n    total += item\n  return total\n",
+			proj:      "def calc(items):\n  total = 0\n  for item in items:\n    if item < 0:\n      raise ValueError('neg')\n    total += item\n  return total\n",
+			v2:        "def calc(items):\n    total = 0\n    for item in items:\n        total += max(0, item)\n    return total\n",
+			wantLines: []string{"        if item < 0:\n", "            raise ValueError('neg')\n"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			templatesDir(t)
+			repo, commit := gitRepo(t, map[string]string{
+				"project.crud": `{"version": 3, "name": "tpl", "layout": {}, "commands": []}`,
+				"calc.py":      tc.v1,
+			})
+			gitTag(t, repo, "v1")
+			writeFile(t, repo, "calc.py", tc.v2)
+			commit()
+			gitTag(t, repo, "v2")
+
+			runOK(t, "template", "pull", repo, "tpl", "--ref", "v1")
+			work := t.TempDir()
+			t.Chdir(work)
+			runOK(t, "template", "use", "tpl", "proj")
+			root := filepath.Join(work, "proj")
+			t.Chdir(root)
+			writeFile(t, root, "calc.py", tc.proj)
+
+			runUpdate(t, "v2", "--force")
+			got := readFile(t, root, "calc.py")
+			for _, want := range tc.wantLines {
+				if !strings.Contains(got, want) {
+					t.Errorf("faltou %q em calc.py:\n%q", want, got)
+				}
+			}
+			if tc.forbid != "" && strings.Contains(got, tc.forbid) {
+				t.Errorf("calc.py misturou indentação (%q):\n%q", tc.forbid, got)
+			}
+		})
+	}
+}
+
