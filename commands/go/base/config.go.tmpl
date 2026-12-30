@@ -5,14 +5,14 @@ import "os"
 type Config struct {
 	Port string
 	Env  string
-	// crudding:db-struct
+	{{slot "db-struct"}}
 }
 
 func Load() *Config {
 	return &Config{
 		Port: getEnv("PORT", "8080"),
 		Env:  getEnv("APP_ENV", "development"),
-		// crudding:db-load
+		{{slot "db-load"}}
 	}
 }
 

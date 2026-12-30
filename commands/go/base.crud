@@ -1,5 +1,5 @@
 {
-  "summary": "esqueleto do projeto: servidor HTTP, configuração e os markers dos outros comandos",
+  "summary": "esqueleto do projeto: servidor HTTP, configuração e os slots dos outros comandos",
   "once": true,
   "files": [
     { "from": "go.mod.tmpl", "to": "go.mod" },
