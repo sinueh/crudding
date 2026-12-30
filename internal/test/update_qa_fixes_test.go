@@ -864,3 +864,48 @@ func TestForceMergeReindentsNestedBlocksOnIndentStyleChange(t *testing.T) {
 	}
 }
 
+// Quando template e pack definem a mesma chave em package.json com valores
+// diferentes, crudding update --all reporta conflito sem gravar nada (em vez de
+// o pack sobrescrever silenciosamente o valor do template).
+func TestUpdateAllDetectsConflictingPackageJSONKeysBetweenTemplateAndPack(t *testing.T) {
+	packsDir := t.TempDir()
+	t.Setenv(command.UserDirEnv, packsDir)
+	templatesDir(t)
+
+	packRepo, commitPack := gitRepo(t, map[string]string{
+		"metrics.crud":       `{"merge":[{"into":"package.json","value":{"dependencies":{"prom":"^1.0.0"}}}]}`,
+		"metrics/dummy.txt":  "",
+	})
+	gitTag(t, packRepo, "v1")
+	writeFile(t, packRepo, "metrics.crud", `{"merge":[{"into":"package.json","value":{"dependencies":{"prom":"^2.0.0","shared-pkg":"^2.0.0"},"scripts":{"check":"vitest"}}}]}`)
+	commitPack()
+	gitTag(t, packRepo, "v2")
+	runOK(t, "commands", "pull", "file://"+packRepo, "obs", "--ref", "v1")
+
+	tplRepo, commitTpl := gitRepo(t, map[string]string{
+		"project.crud": `{"version": 3, "name": "tpl-pkg", "layout": {}, "commands": []}`,
+		"package.json": "{\n  \"name\": \"tpl-pkg\",\n  \"dependencies\": {},\n  \"scripts\": {}\n}\n",
+	})
+	gitTag(t, tplRepo, "v1")
+	writeFile(t, tplRepo, "package.json", "{\n  \"name\": \"tpl-pkg\",\n  \"dependencies\": {\n    \"shared-pkg\": \"^1.0.0\"\n  },\n  \"scripts\": {\n    \"check\": \"tsc --noEmit\"\n  }\n}\n")
+	commitTpl()
+	gitTag(t, tplRepo, "v2")
+	runOK(t, "template", "pull", "file://"+tplRepo, "tpl-pkg", "--ref", "v1")
+
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-pkg", "app-pkg")
+	root := filepath.Join(work, "app-pkg")
+	t.Chdir(root)
+	runOK(t, "add", "metrics")
+	before := readTree(t, root)
+
+	code, stdout, _ := runCLI("update", "--all", "--json")
+	if code == 0 {
+		t.Fatalf("esperado conflito em package.json entre template e pack; stdout=%s", stdout)
+	}
+	assertSameTree(t, before, readTree(t, root))
+	if !strings.Contains(stdout, "dependencies.shared-pkg") || !strings.Contains(stdout, "scripts.check") {
+		t.Errorf("conflito em package.json não detalhou as chaves conflitantes:\n%s", stdout)
+	}
+}

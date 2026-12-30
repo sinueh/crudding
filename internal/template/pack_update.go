@@ -1,6 +1,7 @@
 package template
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -160,6 +161,7 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 	renames := renumberMigrations(root, &changes)
 	merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, incompatible)
 	preserveSharedInserts(&changes, m, theirsManifest, merged)
+	changes.conflicts = append(changes.conflicts, packMergeOverwriteConflicts(baseTree, theirsTree, baseManifest, theirsManifest, changes.conflicts)...)
 	if merged.Packs == nil {
 		merged.Packs = map[string]manifest.Template{}
 	}
@@ -553,6 +555,115 @@ func preserveKeptMigrations(m *manifest.Manifest, ours manifest.Manifest) map[st
 		run.Kept = slices.Concat(slices.Clone(ownKept), fresh)
 	}
 	return kept
+}
+
+// packMergeOverwriteConflicts detecta chaves JSON que um comando do pacote na
+// versão nova sobrescreveu (run.Merged) sobre valores já existentes no template
+// ou no projeto (ex.: template v3 e pack v3 definindo a mesma dependência ou
+// script em package.json com valores diferentes), reportando-as como conflito.
+func packMergeOverwriteConflicts(baseTree, theirsTree tree, baseManifest, theirsManifest manifest.Manifest, existing []Conflict) []Conflict {
+	baseMerged := map[string]map[string]bool{}
+	for _, run := range baseManifest.Commands {
+		if len(run.Merged) == 0 {
+			continue
+		}
+		set := map[string]bool{}
+		for _, rel := range run.Merged {
+			set[rel] = true
+		}
+		baseMerged[run.Key()] = set
+	}
+	overwrittenFiles := map[string]bool{}
+	ownedByPack := map[string]map[string]bool{}
+	for _, run := range theirsManifest.Commands {
+		if !run.Replayed {
+			continue
+		}
+		for _, rel := range run.Merged {
+			if !baseMerged[run.Key()][rel] {
+				overwrittenFiles[rel] = true
+			}
+		}
+		for _, m := range run.Merges {
+			if ownedByPack[m.Path] == nil {
+				ownedByPack[m.Path] = map[string]bool{}
+			}
+			collectJSONLeafPaths("", m.Value, ownedByPack[m.Path])
+		}
+	}
+	for _, run := range baseManifest.Commands {
+		if !run.Replayed {
+			continue
+		}
+		for _, m := range run.Merges {
+			if ownedByPack[m.Path] == nil {
+				ownedByPack[m.Path] = map[string]bool{}
+			}
+			collectJSONLeafPaths("", m.Value, ownedByPack[m.Path])
+		}
+	}
+	if len(overwrittenFiles) == 0 {
+		return nil
+	}
+	var conflicts []Conflict
+	for _, rel := range slices.Sorted(maps.Keys(overwrittenFiles)) {
+		bFile, tFile := baseTree[rel], theirsTree[rel]
+		if bFile == nil || tFile == nil {
+			continue
+		}
+		var bObj, tObj map[string]any
+		if json.Unmarshal(bFile.Content, &bObj) != nil || json.Unmarshal(tFile.Content, &tObj) != nil {
+			continue
+		}
+		bLeaves, tLeaves := map[string]string{}, map[string]string{}
+		collectJSONLeafValues("", bObj, bLeaves)
+		collectJSONLeafValues("", tObj, tLeaves)
+		for _, key := range slices.Sorted(maps.Keys(bLeaves)) {
+			if ownedByPack[rel][key] {
+				continue
+			}
+			tVal, ok := tLeaves[key]
+			if !ok || tVal == bLeaves[key] {
+				continue
+			}
+			c := Conflict{Path: rel, Project: key + ": " + bLeaves[key] + "\n", Template: key + ": " + tVal + "\n"}
+			if !slices.Contains(existing, c) && !slices.Contains(conflicts, c) {
+				conflicts = append(conflicts, c)
+			}
+		}
+	}
+	return conflicts
+}
+
+func collectJSONLeafPaths(prefix string, obj map[string]any, out map[string]bool) {
+	for k, v := range obj {
+		p := k
+		if prefix != "" {
+			p = prefix + "." + k
+		}
+		if sub, ok := v.(map[string]any); ok {
+			collectJSONLeafPaths(p, sub, out)
+		} else {
+			out[p] = true
+		}
+	}
+}
+
+func collectJSONLeafValues(prefix string, obj map[string]any, out map[string]string) {
+	for k, v := range obj {
+		p := k
+		if prefix != "" {
+			p = prefix + "." + k
+		}
+		if sub, ok := v.(map[string]any); ok {
+			collectJSONLeafValues(p, sub, out)
+			continue
+		}
+		raw, err := json.Marshal(v)
+		if err == nil {
+			out[p] = string(raw)
+		}
+	}
 }
 
 func copyPlainProject(source, target string) error {
