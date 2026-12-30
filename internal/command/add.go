@@ -107,6 +107,38 @@ func (s *session) commit(steps func() error) (Result, error) {
 	return Result{}, err
 }
 
+// ExpectedInserts renderiza em memória (sem gravar nada em disco) os blocos de
+// insert gerados por line na versão atual do catálogo. Usado pelo update --pack
+// para localizar e limpar blocos editados pelo usuário em cópias temporárias.
+func ExpectedInserts(root string, catalog *Catalog, m manifest.Manifest, line string) ([]patch.Insert, error) {
+	tokens, err := manifest.SplitLine(line)
+	if err != nil {
+		return nil, err
+	}
+	recipe, err := catalog.Load(m.Language, tokens[0])
+	if err != nil {
+		return nil, err
+	}
+	values, err := recipe.parseArgs(tokens[1:])
+	if err != nil {
+		return nil, err
+	}
+	if values, err = recipe.complete(values, m); err != nil {
+		return nil, err
+	}
+	s := &session{root: root, m: m, catalog: catalog, replay: true}
+	scope, err := s.scope(recipe, values)
+	if err != nil {
+		return nil, err
+	}
+	run := manifest.Run{Command: recipe.Name, Name: recipe.runName(values), Line: line}
+	changes, err := s.build(recipe, scope, &run)
+	if err != nil {
+		return nil, err
+	}
+	return changes.Inserts, nil
+}
+
 // Add executa os comandos de steps, em ordem, no projeto em root. É tudo ou
 // nada: se um falhar, o projeto fica como estava.
 func Add(root string, catalog *Catalog, steps []Step) (Result, error) {

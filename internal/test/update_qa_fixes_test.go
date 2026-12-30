@@ -1061,3 +1061,96 @@ func TestUpdateCRLFTextToBinaryPreservesBytes(t *testing.T) {
 	}
 }
 
+// Em projeto crudding init, editar uma linha dentro de um bloco inserido pelo
+// pacote (ex.: infra/main.tf) e uma chave JSON do pacote em package.json gera
+// exatamente 1 conflito por item (sem duplicar bloco no --force, sem conflito
+// duplicado e mantendo remove funcional depois).
+func TestUpdatePackInitEditedInsertAndJSONKeyNoDuplication(t *testing.T) {
+	packsDir := t.TempDir()
+	t.Setenv(command.UserDirEnv, packsDir)
+
+	packA, commitA := gitRepo(t, map[string]string{
+		"add-tf-a.crud":       `{"args":[{"name":"name","type":"name"}],"inserts":[{"into":"infra/main.tf","marker":"# crudding:resources","from":"block.tf.tmpl"}],"merge":[{"into":"package.json","value":{"dependencies":{"pkg-a":"^1.0.0"}}}]}`,
+		"add-tf-a/block.tf.tmpl": "module \"{{.name}}_a\" {\n  source = \"./modules/a\"\n  ver    = \"v1\"\n}\n",
+	})
+	gitTag(t, packA, "v1")
+	writeFile(t, packA, "add-tf-a.crud", `{"args":[{"name":"name","type":"name"}],"inserts":[{"into":"infra/main.tf","marker":"# crudding:resources","from":"block.tf.tmpl"}],"merge":[{"into":"package.json","value":{"dependencies":{"pkg-a":"^2.0.0"}}}]}`)
+	writeFile(t, packA, "add-tf-a/block.tf.tmpl", "module \"{{.name}}_a\" {\n  source = \"./modules/a\"\n  ver    = \"v2\"\n}\n")
+	commitA()
+	gitTag(t, packA, "v2")
+	runOK(t, "commands", "pull", "file://"+packA, "pack-a", "--ref", "v1")
+
+	root := t.TempDir()
+	t.Chdir(root)
+	writeFile(t, root, "infra/main.tf", "terraform {}\n\n# crudding:resources\n")
+	writeFile(t, root, "package.json", "{\n  \"name\": \"init-proj\",\n  \"dependencies\": {}\n}\n")
+	runOK(t, "init")
+	runOK(t, "add", "add-tf-a", "web")
+
+	// Edita 1 linha dentro do bloco inserido e a versão de pkg-a em package.json.
+	writeFile(t, root, "infra/main.tf", strings.Replace(readFile(t, root, "infra/main.tf"), `ver    = "v1"`, `ver    = "v1-edited"`, 1))
+	writeFile(t, root, "package.json", strings.Replace(readFile(t, root, "package.json"), `"^1.0.0"`, `"^1.5.0"`, 1))
+
+	dry := runUpdate(t, "--pack", "pack-a", "v2", "--dry-run")
+	pkgConflicts := 0
+	for _, c := range dry.Conflicts {
+		if c.Path == "package.json" {
+			pkgConflicts++
+			if strings.Contains(c.Project, `"^1.0.0"`) {
+				t.Errorf("conflito JSON exibiu valor antigo da v1: %+v", c)
+			}
+		}
+	}
+	if pkgConflicts != 1 {
+		t.Errorf("esperado exatamente 1 conflito em package.json, got %d (%+v)", pkgConflicts, dry.Conflicts)
+	}
+
+	runUpdate(t, "--pack", "pack-a", "v2", "--force")
+	mainTF := readFile(t, root, "infra/main.tf")
+	if strings.Count(mainTF, `module "web_a"`) != 1 || !strings.Contains(mainTF, `ver    = "v2"`) {
+		t.Fatalf("infra/main.tf duplicou ou não atualizou o bloco:\n%s", mainTF)
+	}
+	runOK(t, "remove", "add-tf-a", "web")
+	if pkg := readFile(t, root, "package.json"); strings.Contains(pkg, "pkg-a") {
+		t.Errorf("pkg-a ficou órfão após remove:\n%s", pkg)
+	}
+}
+
+// Em projeto crudding init, update --pack atualiza pack-a mesmo quando outro
+// pacote instalado (pack-b) declara requires para o comando de pack-a.
+func TestUpdatePackInitWithCrossPackRequires(t *testing.T) {
+	packsDir := t.TempDir()
+	t.Setenv(command.UserDirEnv, packsDir)
+
+	packA, commitA := gitRepo(t, map[string]string{
+		"add-a.crud":     `{"files":[{"from":"a.tf","to":"infra/a.tf"}]}`,
+		"add-a/a.tf":     "# a v1\n",
+	})
+	gitTag(t, packA, "v1")
+	writeFile(t, packA, "add-a/a.tf", "# a v2\n")
+	commitA()
+	gitTag(t, packA, "v2")
+	runOK(t, "commands", "pull", "file://"+packA, "pack-a", "--ref", "v1")
+
+	packB, _ := gitRepo(t, map[string]string{
+		"add-b.crud": `{"requires":["add-a"],"files":[{"from":"b.tf","to":"infra/b.tf"}]}`,
+		"add-b/b.tf": "# b v1\n",
+	})
+	gitTag(t, packB, "v1")
+	runOK(t, "commands", "pull", "file://"+packB, "pack-b", "--ref", "v1")
+
+	root := t.TempDir()
+	t.Chdir(root)
+	runOK(t, "init")
+	runOK(t, "add", "add-a")
+	runOK(t, "add", "add-b")
+
+	runUpdate(t, "--pack", "pack-a", "v2")
+	if got := readFile(t, root, "infra/a.tf"); got != "# a v2\n" {
+		t.Fatalf("infra/a.tf não foi atualizado com cross-pack requires: %q", got)
+	}
+	if got := readFile(t, root, "infra/b.tf"); got != "# b v1\n" {
+		t.Errorf("infra/b.tf mudou indevidamente: %q", got)
+	}
+}
+

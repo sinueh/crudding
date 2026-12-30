@@ -1,6 +1,7 @@
 package template
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/patch"
 	"github.com/sinueh/crudding/internal/remote"
 )
 
@@ -322,11 +324,11 @@ func generateNewBothWithPacks(root string, ours manifest.Manifest, packName stri
 		var baseFailed, theirsFailed replayFailures
 		var own replayTried
 		basePlan := replayPlan{skipAdd: skipBaseAdd}
-		if baseTree, baseManifest, own, baseFailed, err = generateNewWithPacks(root, ours, packCmds, basePlan, basePacks); err != nil {
+		if baseTree, baseManifest, own, baseFailed, err = generateNewWithPacks(root, ours, packCmds, basePlan, basePacks, basePacks); err != nil {
 			return
 		}
 		theirsPlan := replayPlan{allow: &own, skipAdd: skipTheirsAdd}
-		if theirsTree, theirsManifest, _, theirsFailed, err = generateNewWithPacks(root, ours, packCmds, theirsPlan, theirsPacks); err != nil {
+		if theirsTree, theirsManifest, _, theirsFailed, err = generateNewWithPacks(root, ours, packCmds, theirsPlan, basePacks, theirsPacks); err != nil {
 			return
 		}
 		if baseFailed.empty() && theirsFailed.empty() {
@@ -345,7 +347,7 @@ func generateNewBothWithPacks(root string, ours manifest.Manifest, packName stri
 	}
 }
 
-func generateNewWithPacks(root string, ours manifest.Manifest, packCmds map[string]bool, plan replayPlan, packOverrides map[string]string) (tree, manifest.Manifest, replayTried, replayFailures, error) {
+func generateNewWithPacks(root string, ours manifest.Manifest, packCmds map[string]bool, plan replayPlan, basePacks, packOverrides map[string]string) (tree, manifest.Manifest, replayTried, replayFailures, error) {
 	tmp, err := os.MkdirTemp("", "crudding-pack-update-*")
 	if err != nil {
 		return nil, manifest.Manifest{}, replayTried{}, replayFailures{}, fmt.Errorf("criar pasta temporária: %w", err)
@@ -387,7 +389,7 @@ func generateNewWithPacks(root string, ours manifest.Manifest, packCmds map[stri
 	}
 	// Copia arquivos criados à mão no projeto (ex.: infra/main.tf) nos quais os
 	// comandos do pacote inserem código, já sem os trechos do pacote.
-	if err := seedPackTargets(root, target, ours, packCmds); err != nil {
+	if err := seedPackTargets(root, target, ours, packCmds, basePacks); err != nil {
 		return nil, manifest.Manifest{}, replayTried{}, replayFailures{}, err
 	}
 	m, tried, failed, err := replayWithPacks(target, ours, plan, packOverrides)
@@ -399,7 +401,7 @@ func generateNewWithPacks(root string, ours manifest.Manifest, packCmds map[stri
 	return files, m, tried, failed, err
 }
 
-func seedPackTargets(root, target string, ours manifest.Manifest, packCmds map[string]bool) error {
+func seedPackTargets(root, target string, ours manifest.Manifest, packCmds map[string]bool, basePacks map[string]string) error {
 	var missing []string
 	for _, run := range ours.Commands {
 		if !packCmds[run.Command] {
@@ -434,12 +436,8 @@ func seedPackTargets(root, target string, ours manifest.Manifest, packCmds map[s
 	if err := copyPlainProject(root, clean); err != nil {
 		return err
 	}
-	for index := len(ours.Commands) - 1; index >= 0; index-- {
-		run := ours.Commands[index]
-		if run.Line == "" || !packCmds[run.Command] {
-			continue
-		}
-		_, _ = command.Remove(clean, run.Command, run.Name)
+	if err := stripPackFromCopy(clean, ours, packCmds, basePacks); err != nil {
+		return err
 	}
 	for _, rel := range missing {
 		src := filepath.Join(clean, filepath.FromSlash(rel))
@@ -470,11 +468,11 @@ func generateInitBothWithPacks(root string, ours manifest.Manifest, packName str
 		var baseFailed, theirsFailed replayFailures
 		var own replayTried
 		basePlan := replayPlan{skipAdd: skipBaseAdd}
-		if baseTree, baseManifest, own, baseFailed, err = generateInitWithPacks(root, ours, packCmds, basePlan, basePacks); err != nil {
+		if baseTree, baseManifest, own, baseFailed, err = generateInitWithPacks(root, ours, packCmds, basePlan, basePacks, basePacks); err != nil {
 			return
 		}
 		theirsPlan := replayPlan{allow: &own, skipAdd: skipTheirsAdd}
-		if theirsTree, theirsManifest, _, theirsFailed, err = generateInitWithPacks(root, ours, packCmds, theirsPlan, theirsPacks); err != nil {
+		if theirsTree, theirsManifest, _, theirsFailed, err = generateInitWithPacks(root, ours, packCmds, theirsPlan, basePacks, theirsPacks); err != nil {
 			return
 		}
 		if baseFailed.empty() && theirsFailed.empty() {
@@ -493,7 +491,7 @@ func generateInitBothWithPacks(root string, ours manifest.Manifest, packName str
 	}
 }
 
-func generateInitWithPacks(root string, ours manifest.Manifest, packCmds map[string]bool, plan replayPlan, packOverrides map[string]string) (tree, manifest.Manifest, replayTried, replayFailures, error) {
+func generateInitWithPacks(root string, ours manifest.Manifest, packCmds map[string]bool, plan replayPlan, basePacks, packOverrides map[string]string) (tree, manifest.Manifest, replayTried, replayFailures, error) {
 	tmp, err := os.MkdirTemp("", "crudding-pack-init-*")
 	if err != nil {
 		return nil, manifest.Manifest{}, replayTried{}, replayFailures{}, fmt.Errorf("criar pasta temporária: %w", err)
@@ -503,14 +501,11 @@ func generateInitWithPacks(root string, ours manifest.Manifest, packCmds map[str
 	if err := copyPlainProject(root, target); err != nil {
 		return nil, manifest.Manifest{}, replayTried{}, replayFailures{}, err
 	}
-	// Desfaz apenas os comandos vindos do pacote, na ordem inversa, para refazê-los
-	// com a versão alvo do pacote.
-	for index := len(ours.Commands) - 1; index >= 0; index-- {
-		run := ours.Commands[index]
-		if run.Line == "" || !packCmds[run.Command] {
-			continue
-		}
-		_, _ = command.Remove(target, run.Command, run.Name)
+	// Desfaz os comandos do pacote (e eventuais dependentes em requires) na
+	// cópia temporária, limpando também trechos/chaves editados pelo usuário
+	// para que o replay em v1 e v2 produza um 3-way merge sem duplicações.
+	if err := stripPackFromCopy(target, ours, packCmds, basePacks); err != nil {
+		return nil, manifest.Manifest{}, replayTried{}, replayFailures{}, err
 	}
 	m, tried, failed, err := replayWithPacks(target, ours, plan, packOverrides)
 	if err != nil {
@@ -519,6 +514,159 @@ func generateInitWithPacks(root string, ours manifest.Manifest, packCmds map[str
 	kept := preserveKeptMigrations(&m, ours)
 	files, err := readTreeFiltered(target, kept)
 	return files, m, tried, failed, err
+}
+
+// stripPackFromCopy remove os comandos de packCmds (e qualquer comando que
+// dependa deles por requires) de copyDir, limpando na cópia temporária chaves
+// JSON e blocos de inserts editados pelo usuário que command.Remove preserva.
+func stripPackFromCopy(copyDir string, ours manifest.Manifest, packCmds map[string]bool, basePacks map[string]string) error {
+	baseCat, err := command.OpenCatalogWithPacks(copyDir, basePacks)
+	if err != nil {
+		return err
+	}
+	defer baseCat.Close()
+
+	// Inclui comandos que dependem transitivamente (requires) de algum comando
+	// do pacote, para que RemoveWithCatalog consiga desfazer tudo em ordem
+	// inversa e o replay reexecute ambos na versão alvo.
+	stripKeys := map[string]bool{}
+	for _, run := range ours.Commands {
+		if packCmds[run.Command] {
+			stripKeys[run.Key()] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, run := range ours.Commands {
+			if stripKeys[run.Key()] {
+				continue
+			}
+			for _, req := range run.Requires {
+				if stripKeys[req] {
+					stripKeys[run.Key()] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+
+	var removedRuns []manifest.Run
+	for index := len(ours.Commands) - 1; index >= 0; index-- {
+		run := ours.Commands[index]
+		if run.Line == "" || !stripKeys[run.Key()] {
+			continue
+		}
+		removedRuns = append(removedRuns, run)
+		_, _ = command.RemoveWithCatalog(copyDir, baseCat, run.Command, run.Name)
+	}
+
+	// Na cópia temporária, remove à força chaves JSON de run.Merges cujo valor o
+	// usuário alterou, evitando conflitos duplicados e lock corrompido no replay.
+	for _, run := range removedRuns {
+		for _, mrg := range run.Merges {
+			targetPath := filepath.Join(copyDir, filepath.FromSlash(mrg.Path))
+			content, err := os.ReadFile(targetPath)
+			if err != nil {
+				continue
+			}
+			cleaned, err := command.ForceUnmergeJSON(content, mrg.Value)
+			if err == nil && !bytes.Equal(cleaned, content) {
+				_ = os.WriteFile(targetPath, cleaned, 0o644)
+			}
+		}
+	}
+
+	// Também limpa na cópia temporária blocos de inserts editados pelo usuário
+	// que command.Remove não encontrou pela marca original (evitando duplicação
+	// de blocos ao reaplicar o pacote em v1 e v2).
+	for _, run := range removedRuns {
+		hasUnmatched := false
+		for _, ins := range run.Inserts {
+			if ins.Each || ins.Count <= 0 {
+				continue
+			}
+			content, err := os.ReadFile(filepath.Join(copyDir, filepath.FromSlash(ins.Path)))
+			if err != nil {
+				continue
+			}
+			if _, at := patch.FindMarked(content, ins.Count, ins.Mark); at < 0 {
+				hasUnmatched = true
+				break
+			}
+		}
+		if !hasUnmatched {
+			continue
+		}
+		expected, err := command.ExpectedInserts(copyDir, baseCat, ours, run.Line)
+		if err != nil {
+			continue
+		}
+		for _, exp := range expected {
+			if len(exp.Lines) == 0 {
+				continue
+			}
+			targetPath := filepath.Join(copyDir, filepath.FromSlash(exp.Path))
+			content, err := os.ReadFile(targetPath)
+			if err != nil {
+				continue
+			}
+			if cleaned, ok := removeSimilarBlock(content, exp.Marker, exp.Lines); ok {
+				_ = os.WriteFile(targetPath, cleaned, 0o644)
+			}
+		}
+	}
+	return nil
+}
+
+// removeSimilarBlock encontra, antes de marker em content, uma janela contígua
+// de linhas muito semelhante a expected (bloco inserido pelo pacote e editado
+// pelo usuário) e a remove da cópia temporária.
+func removeSimilarBlock(content []byte, marker string, expected []string) ([]byte, bool) {
+	eol := "\n"
+	if isCRLF(content) {
+		eol = "\r\n"
+	}
+	text := strings.ReplaceAll(string(content), "\r\n", "\n")
+	trailing := strings.HasSuffix(text, "\n")
+	fileLines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	limit := len(fileLines)
+	if marker != "" {
+		for i, line := range fileLines {
+			if strings.Contains(line, marker) {
+				limit = i
+				break
+			}
+		}
+	}
+	n := len(expected)
+	if n == 0 || limit < n {
+		return nil, false
+	}
+	norm := func(s string) string { return strings.TrimSpace(s) }
+	bestAt, bestScore := -1, 0.5
+	for start := 0; start <= limit-n; start++ {
+		matches := 0
+		for j := 0; j < n; j++ {
+			if norm(fileLines[start+j]) == norm(expected[j]) {
+				matches++
+			}
+		}
+		score := float64(matches) / float64(n)
+		// Para blocos curtos (2 linhas), exige pelo menos 1 linha igual; para maiores, > 0.5.
+		if score > bestScore || (n == 2 && matches == 1 && bestAt < 0 && norm(fileLines[start]) == norm(expected[0])) {
+			bestAt, bestScore = start, score
+		}
+	}
+	if bestAt < 0 {
+		return nil, false
+	}
+	remaining := slices.Delete(slices.Clone(fileLines), bestAt, bestAt+n)
+	out := strings.Join(remaining, eol)
+	if trailing && (len(remaining) > 0 || out != "") {
+		out += eol
+	}
+	return []byte(out), true
 }
 
 func preserveKeptMigrations(m *manifest.Manifest, ours manifest.Manifest) map[string]bool {
