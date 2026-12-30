@@ -87,8 +87,14 @@ type session struct {
 	replay bool
 	// lock é, no replay, o que o projeto tem anotado de cada execução, e recovering,
 	// as que estão sendo tiradas só dele.
-	lock       map[string]manifest.Run
-	recovering []string
+	lock             map[string]manifest.Run
+	loadedFromLock   map[string]bool
+	recovering       []string
+	touchedSlots     map[string]bool
+	touchedTargets   map[string]bool
+	addedRuns        map[string]bool
+	extraSlotTargets []slottedTarget
+	isRemove         bool
 }
 
 // commit roda steps, sincroniza arquivos com slots e grava o project.crud e o
@@ -109,38 +115,6 @@ func (s *session) commit(steps func() error) (Result, error) {
 		err = errors.Join(err, fmt.Errorf("desfazer alterações: %w", rollbackErr))
 	}
 	return Result{}, err
-}
-
-// ExpectedInserts renderiza em memória (sem gravar nada em disco) os blocos de
-// insert gerados por line na versão atual do catálogo. Usado pelo update --pack
-// para localizar e limpar blocos editados pelo usuário em cópias temporárias.
-func ExpectedInserts(root string, catalog *Catalog, m manifest.Manifest, line string) ([]patch.Insert, error) {
-	tokens, err := manifest.SplitLine(line)
-	if err != nil {
-		return nil, err
-	}
-	recipe, err := catalog.Load(m.Language, tokens[0])
-	if err != nil {
-		return nil, err
-	}
-	values, err := recipe.parseArgs(tokens[1:])
-	if err != nil {
-		return nil, err
-	}
-	if values, err = recipe.complete(values, m); err != nil {
-		return nil, err
-	}
-	s := &session{root: root, m: m, catalog: catalog, replay: true}
-	scope, err := s.scope(recipe, values)
-	if err != nil {
-		return nil, err
-	}
-	run := manifest.Run{Command: recipe.Name, Name: recipe.runName(values), Line: line}
-	changes, err := s.build(recipe, scope, &run)
-	if err != nil {
-		return nil, err
-	}
-	return changes.Inserts, nil
 }
 
 // Add executa os comandos de steps, em ordem, no projeto em root. É tudo ou
@@ -282,6 +256,7 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 	if s.replay {
 		return nil
 	}
+	s.markAddedRun(run.Key())
 	if recipe.source != "" && recipe.source != ProjectLabel && recipe.source != BuiltinLabel {
 		if origin, ok := PackOrigin(recipe.source); ok {
 			if recorded, exists := s.m.Packs[recipe.source]; !exists {
@@ -448,10 +423,32 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 			return p, err
 		}
 		for _, created := range files {
-			p.Files = append(p.Files, created)
-			if file.Keep {
+			s.markTargetTouched(created.Path)
+			switch {
+			case file.Existing:
+				if !s.replay && !s.exists(created.Path) && !slices.ContainsFunc(p.Files, func(f patch.File) bool { return f.Path == created.Path }) {
+					return p, fmt.Errorf("%s não existe; crie o arquivo ou acerte o layout no project.crud", created.Path)
+				}
+			case file.Shared:
+				planned := slices.ContainsFunc(p.Files, func(f patch.File) bool { return f.Path == created.Path })
+				if s.replay {
+					if !s.createdByFile(created.Path) {
+						run.Shared = append(run.Shared, manifest.NewShared(created.Path, string(created.Content)))
+					}
+					continue
+				}
+				switch {
+				case planned || s.owned(created.Path):
+					run.Shared = append(run.Shared, manifest.NewShared(created.Path, string(created.Content)))
+				case !s.exists(created.Path):
+					p.Files = append(p.Files, created)
+					run.Shared = append(run.Shared, manifest.NewShared(created.Path, string(created.Content)))
+				}
+			case file.Keep:
+				p.Files = append(p.Files, created)
 				run.Kept = append(run.Kept, created.Path)
-			} else {
+			default:
+				p.Files = append(p.Files, created)
 				run.Files = append(run.Files, created.Path)
 			}
 		}
@@ -485,45 +482,21 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 		share(dir+"/__init__.py", "")
 	}
 
-	for index, insert := range recipe.Inserts {
-		label := fmt.Sprintf("inserts[%d]", index)
+	for _, name := range sortedKeys(recipe.Slots) {
+		slot := recipe.Slots[name]
+		label := fmt.Sprintf("slots[%q]", name)
 		var err error
-		if !active(label, insert.When, &err) {
+		if !active(label, slot.When, &err) {
 			if err != nil {
 				return p, err
 			}
 			continue
 		}
-		marker := strings.TrimSpace(insert.Marker)
-		var into string
-		if insert.Into == "" {
-			into, err = s.fileWithMarker(marker)
-		} else {
-			into, err = scope.path(label+".into", insert.Into)
-		}
-		if err != nil {
-			return p, fmt.Errorf("%s: %w", label, err)
-		}
-		if insert.Create != "" && !slices.ContainsFunc(run.Shared, func(file manifest.Shared) bool { return file.Path == into }) {
-			if s.replay || !s.exists(into) || s.owned(into) {
-				created, err := scope.render(label+".create", insert.Create)
-				if err != nil {
-					return p, err
-				}
-				share(into, created)
-			}
-		}
-		lines, err := scope.lines(label, insert.From, insert.Lines)
-		if err != nil {
+		if _, err := scope.lines(label, slot.From, slot.Lines); err != nil {
 			return p, err
 		}
-		if insert.Unique {
-			lines = s.claim(&p, run, into, lines)
-		} else if len(lines) > 0 {
-			run.Inserts = append(run.Inserts, manifest.NewInserts(into, lines, false)...)
-		}
-		if len(lines) > 0 {
-			p.Inserts = append(p.Inserts, patch.Insert{Path: into, Marker: marker, Lines: lines})
+		if !s.replay {
+			s.markSlotTouched(name)
 		}
 	}
 
@@ -624,15 +597,24 @@ func (s *session) files(scope *scope, label string, file File) ([]patch.File, er
 		if err != nil {
 			return nil, err
 		}
-		if s.replay { // só interessa o caminho
+		if s.replay { // só interessa o caminho, exceto no shared que precisa do conteúdo inicial
 			if to, ok := s.onDisk(to); ok {
-				return []patch.File{{Path: to}}, nil
+				var initial []byte
+				if file.Shared {
+					if rawContent, rerr := read(from, file.Raw); rerr == nil {
+						if !file.Raw && hasSlotSentinel(rawContent) {
+							rawContent, _ = expandSlots(to, rawContent, nil)
+						}
+						initial = rawContent
+					}
+				}
+				return []patch.File{{Path: to, Content: initial}}, nil
 			}
 			return nil, nil
 		}
 		content, err := read(from, file.Raw)
 		if err == nil && !file.Raw && hasSlotSentinel(content) {
-			content = expandSlots(content, nil)
+			content, _ = expandSlots(to, content, nil)
 		}
 		return []patch.File{{Path: to, Content: content}}, err
 	}
@@ -663,7 +645,7 @@ func (s *session) files(scope *scope, label string, file File) ([]patch.File, er
 		}
 		content, err := read(name, !rendered)
 		if err == nil && rendered && hasSlotSentinel(content) {
-			content = expandSlots(content, nil)
+			content, _ = expandSlots(rel, content, nil)
 		}
 		files = append(files, patch.File{Path: rel, Content: content})
 		return err
@@ -750,28 +732,21 @@ func (s *session) owned(rel string) bool {
 	})
 }
 
-// formatGo passa o gofmt nos arquivos novos e nos alterados que já o seguiam.
+// createdByFile diz se rel foi criado como arquivo próprio (Files) por algum comando.
+func (s *session) createdByFile(rel string) bool {
+	return slices.ContainsFunc(s.m.Commands, func(run manifest.Run) bool {
+		return slices.Contains(run.Files, rel)
+	})
+}
+
+// formatGo passa o gofmt nos arquivos novos.
 func (s *session) formatGo(p *patch.Patch) {
 	if s.m.Language != "go" {
 		return
 	}
-	format := func(rel string) {
-		p.Rewrites = append(p.Rewrites, patch.Rewrite{Path: rel, Edit: func(content []byte) ([]byte, error) { return formatGo(content), nil }})
-	}
-	var seen []string
 	for _, file := range p.Files {
 		if strings.HasSuffix(file.Path, ".go") {
-			seen = append(seen, file.Path)
-			format(file.Path)
-		}
-	}
-	for _, insert := range p.Inserts {
-		if !strings.HasSuffix(insert.Path, ".go") || slices.Contains(seen, insert.Path) {
-			continue
-		}
-		seen = append(seen, insert.Path)
-		if content, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(insert.Path))); err == nil && isFormattedGo(content) {
-			format(insert.Path)
+			p.Rewrites = append(p.Rewrites, patch.Rewrite{Path: file.Path, Edit: func(content []byte) ([]byte, error) { return formatGo(content), nil }})
 		}
 	}
 }
@@ -781,48 +756,8 @@ func (s *session) exists(rel string) bool {
 	return err == nil
 }
 
-// skippedDirs são pastas em que o fileWithMarker não procura.
+// skippedDirs são pastas ignoradas ao varrer o projeto.
 var skippedDirs = []string{".git", ".crudding", "node_modules", ".venv", "venv", "vendor", "__pycache__"}
-
-// fileWithMarker devolve o único arquivo do projeto que tem a linha marker.
-func (s *session) fileWithMarker(marker string) (string, error) {
-	var found []string
-	err := filepath.WalkDir(s.root, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if slices.Contains(skippedDirs, entry.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		content, err := os.ReadFile(name)
-		if err != nil || !strings.Contains(string(content), marker) {
-			return nil
-		}
-		if slices.ContainsFunc(strings.Split(string(content), "\n"), func(line string) bool { return strings.TrimSpace(line) == marker }) {
-			rel, err := filepath.Rel(s.root, name)
-			if err != nil {
-				return err
-			}
-			found = append(found, filepath.ToSlash(rel))
-		}
-		return nil
-	})
-	switch {
-	case err != nil:
-		return "", fmt.Errorf("procurar o marker %q: %w", marker, err)
-	case len(found) == 0:
-		return "", fmt.Errorf("nenhum arquivo do projeto tem a linha %q", marker)
-	case len(found) > 1:
-		return "", fmt.Errorf("a linha %q aparece em mais de um arquivo: %s; informe into", marker, strings.Join(found, ", "))
-	}
-	return found[0], nil
-}
 
 // report junta ao resultado o que a receita diz ao usuário.
 func (s *session) report(recipe Recipe, scope *scope, run manifest.Run) error {

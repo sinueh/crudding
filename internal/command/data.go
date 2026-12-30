@@ -376,7 +376,7 @@ func (s *scope) raw(from string) ([]byte, error) {
 	return content, err
 }
 
-// lines devolve as linhas de um insert/append: o template from ou as inline.
+// lines devolve as linhas de um slot/append: o template from ou as inline.
 func (s *scope) lines(label, from string, inline []string) ([]string, error) {
 	if from != "" {
 		from, err := s.render(label+".from", from)
