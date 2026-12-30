@@ -63,7 +63,6 @@ type Recipe struct {
 	Vars     map[string]string `json:"vars"`
 	Files    []File            `json:"files"`
 	Packages []string          `json:"packages"` // pastas Python que precisam de __init__.py
-	Inserts  []Insert          `json:"inserts"`
 	Slots    map[string]Slot   `json:"slots,omitempty"`
 	Append   []Append          `json:"append"`
 	Merge    []Merge           `json:"merge"`
@@ -103,26 +102,18 @@ type Use struct {
 
 // File cria To a partir de From, relativo à pasta da receita. Se From é uma
 // pasta, copia a árvore, renderizando só os .tmpl. Raw copia sem renderizar.
-// Keep faz o remove deixar o arquivo no projeto (ex.: migrações).
+// Keep faz o remove deixar o arquivo no projeto (ex.: migrações). Shared cria o
+// arquivo na primeira execução que o usa e o apaga quando a última é removida.
+// Existing indica um arquivo que já existe no projeto e passa a ter seus slots
+// re-renderizados a partir de From (sem criar nem apagar o arquivo).
 type File struct {
-	When string `json:"when"`
-	From string `json:"from"`
-	To   string `json:"to"`
-	Raw  bool   `json:"raw"`
-	Keep bool   `json:"keep"`
-}
-
-// Insert coloca linhas logo antes do marker. Sem Into, procura o único arquivo
-// do projeto com o marker. Com Unique, pula as linhas que o arquivo já tem. Com
-// Create, o arquivo é criado com esse conteúdo se não existir.
-type Insert struct {
-	When   string   `json:"when"`
-	Into   string   `json:"into"`
-	Marker string   `json:"marker"`
-	Lines  []string `json:"lines"`
-	From   string   `json:"from"`
-	Unique bool     `json:"unique"`
-	Create string   `json:"create"`
+	When     string `json:"when"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Raw      bool   `json:"raw"`
+	Keep     bool   `json:"keep"`
+	Shared   bool   `json:"shared,omitempty"`
+	Existing bool   `json:"existing,omitempty"`
 }
 
 // Slot entrega linhas para um {{slot "<nome>"}} declarado em um template de
@@ -168,8 +159,8 @@ func parseRecipe(name string, content []byte) (Recipe, error) {
 }
 
 func (r *Recipe) validate() error {
-	if len(r.Use)+len(r.Files)+len(r.Inserts)+len(r.Slots)+len(r.Append)+len(r.Merge) == 0 {
-		return errors.New("a receita não faz nada: preencha use, files, inserts, slots, append ou merge")
+	if len(r.Use)+len(r.Files)+len(r.Slots)+len(r.Append)+len(r.Merge) == 0 {
+		return errors.New("a receita não faz nada: preencha use, files, slots, append ou merge")
 	}
 	seen := map[string]bool{}
 	types := map[string]bool{}
@@ -213,16 +204,14 @@ func (r *Recipe) validate() error {
 		if file.From == "" || file.To == "" {
 			return fmt.Errorf("files[%d]: preencha from (relativo à pasta %s) e to", index, r.Name)
 		}
-	}
-	for index, insert := range r.Inserts {
-		if strings.TrimSpace(insert.Marker) == "" {
-			return fmt.Errorf("inserts[%d]: preencha marker", index)
+		flags := 0
+		for _, on := range []bool{file.Keep, file.Shared, file.Existing} {
+			if on {
+				flags++
+			}
 		}
-		if insert.Create != "" && insert.Into == "" {
-			return fmt.Errorf("inserts[%d]: create precisa de into", index)
-		}
-		if err := oneSource(insert.From, insert.Lines != nil); err != nil {
-			return fmt.Errorf("inserts[%d]: %w", index, err)
+		if flags > 1 {
+			return fmt.Errorf("files[%d]: use no máximo um entre keep, shared e existing", index)
 		}
 	}
 	for _, name := range sortedKeys(r.Slots) {
