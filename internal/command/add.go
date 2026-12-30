@@ -308,6 +308,9 @@ func (s *session) use(recipe Recipe, recipeValues map[string]string, scope *scop
 			}
 		}
 		key := other.key(values)
+		if completed, cerr := other.complete(values, s.m); cerr == nil {
+			key = other.key(completed)
+		}
 		if s.m.Has(key) {
 			if usedBy(s.m.Commands, key) {
 				appendNew(&used, key)

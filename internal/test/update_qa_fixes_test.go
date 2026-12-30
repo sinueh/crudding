@@ -960,3 +960,26 @@ func TestUpdateAllDetectsPackJSONConflictWhenAlreadyMergedInV1(t *testing.T) {
 	}
 }
 
+// use aplica o default do argumento name do comando filho antes de registrar
+// a chave em Uses, permitindo compartilhamento e remoção limpa.
+func TestUseResolvesChildDefaultNameKey(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"child.crud":   `{"args":[{"name":"name","type":"name","default":"main"}],"files":[{"from":"c.txt","to":"child_{{.name}}.txt"}]}`,
+		"child/c.txt":  "child\n",
+		"p1.crud":      `{"use":[{"command":"child"}],"files":[{"from":"p.txt","to":"p1.txt"}]}`,
+		"p1/p.txt":     "p1\n",
+		"p2.crud":      `{"use":[{"command":"child"}],"files":[{"from":"p.txt","to":"p2.txt"}]}`,
+		"p2/p.txt":     "p2\n",
+	})
+	mustAdd(t, root, "p1")
+	mustAdd(t, root, "p2")
+	mustRemove(t, root, "p1")
+	if !exists(root, "child_main.txt") {
+		t.Fatalf("child_main.txt deveria continuar enquanto p2 o usa")
+	}
+	mustRemove(t, root, "p2")
+	if exists(root, "child_main.txt") {
+		t.Fatalf("child_main.txt ficou órfão após remover p1 e p2")
+	}
+}
+
