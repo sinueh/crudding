@@ -87,16 +87,22 @@ func RemoveWithCatalog(root string, catalog *Catalog, command, name string) (Res
 		return Result{}, fmt.Errorf("não dá para saber o que %s criou: ele não está em %s, e a receita falhou: %w; apague à mão e tire a linha dele de commands, no %s", target, manifest.LockFile, run.Err, manifest.FileName)
 	}
 
-	s := &session{root: root, m: m, catalog: catalog}
+	s := &session{root: root, m: m, catalog: catalog, isRemove: true}
+	s.collectRemovedExistingTargets(targets)
 	return s.commit(func() error {
 		// Na ordem inversa da execução.
+		var removed []manifest.Run
 		for index := len(s.m.Commands) - 1; index >= 0; index-- {
 			run := s.m.Commands[index]
 			if !slices.Contains(targets, run.Key()) {
 				continue
 			}
 			s.m.Commands = slices.Delete(slices.Clone(s.m.Commands), index, index+1)
-			if err := s.undo(run); err != nil {
+			removed = append(removed, run)
+		}
+		slottedPaths := s.activeSlottedPaths()
+		for _, run := range removed {
+			if err := s.undo(run, slottedPaths); err != nil {
 				return fmt.Errorf("%s: %w", run.Key(), err)
 			}
 		}
@@ -154,7 +160,7 @@ func dependent(m manifest.Manifest, key string) string {
 }
 
 // undo desfaz uma execução já retirada de s.m.
-func (s *session) undo(run manifest.Run) error {
+func (s *session) undo(run manifest.Run, slottedPaths map[string]bool) error {
 	paths := slices.Clone(run.Files)
 	for _, shared := range run.Shared {
 		paths = append(paths, shared.Path)
@@ -188,7 +194,7 @@ func (s *session) undo(run manifest.Run) error {
 		return content, err == nil
 	}
 	for _, insert := range run.Inserts {
-		if slices.Contains(run.Files, insert.Path) {
+		if slices.Contains(run.Files, insert.Path) || slottedPaths[insert.Path] {
 			continue
 		}
 		content, ok := read(insert.Path)
@@ -230,18 +236,17 @@ func (s *session) undo(run manifest.Run) error {
 		if s.owned(shared.Path) {
 			continue // outro comando ainda usa
 		}
-		content, ok := contents[shared.Path]
-		if !ok {
-			var err error
-			if content, err = os.ReadFile(filepath.Join(s.root, filepath.FromSlash(shared.Path))); err != nil {
+		if path.Base(shared.Path) == "__init__.py" {
+			content, ok := contents[shared.Path]
+			if !ok {
+				var err error
+				if content, err = os.ReadFile(filepath.Join(s.root, filepath.FromSlash(shared.Path))); err != nil {
+					continue
+				}
+			}
+			if !shared.IsInitial(string(content)) || !s.onlyPackageFile(path.Dir(shared.Path), run.Files) {
 				continue
 			}
-		}
-		if !shared.IsInitial(string(content)) {
-			continue
-		}
-		if path.Base(shared.Path) == "__init__.py" && !s.onlyPackageFile(path.Dir(shared.Path), run.Files) {
-			continue
 		}
 		delete(contents, shared.Path)
 		p.Deletes = append(p.Deletes, shared.Path)

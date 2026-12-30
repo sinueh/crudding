@@ -60,7 +60,7 @@ func resolve(root string, m manifest.Manifest, catalog *Catalog) manifest.Manife
 	if m.Legacy { // os registros antigos já vêm completos
 		return m
 	}
-	s := &session{root: root, m: m, catalog: catalog, replay: true, lock: m.Lock}
+	s := &session{root: root, m: m, catalog: catalog, replay: true, lock: m.Lock, loadedFromLock: map[string]bool{}}
 	s.m.Commands, s.m.Lock = nil, nil
 	for _, run := range m.Commands {
 		done := len(s.m.Commands)
@@ -74,6 +74,7 @@ func resolve(root string, m manifest.Manifest, catalog *Catalog) manifest.Manife
 		s.m.Commands = s.m.Commands[:done:done]
 		s.recover(run.Line, tokens, err)
 	}
+	s.populateReplaySlotMarks(s.loadedFromLock)
 	return s.m
 }
 
@@ -110,6 +111,9 @@ func (s *session) fromLock(run *manifest.Run) bool {
 	record, ok := s.lock[run.Key()]
 	if !ok {
 		return false
+	}
+	if s.loadedFromLock != nil {
+		s.loadedFromLock[run.Key()] = true
 	}
 	run.Files, run.Kept, run.Shared, run.Inserts = record.Files, record.Kept, record.Shared, record.Inserts
 	run.Merges, run.Merged, run.Uses = record.Merges, record.Merged, nil

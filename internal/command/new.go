@@ -13,7 +13,7 @@ import (
 )
 
 // BaseCommand é o comando que cria o esqueleto do projeto: o servidor sem
-// nenhuma funcionalidade, só com os markers em que os outros se encaixam.
+// nenhuma funcionalidade, só com os slots em que os outros se encaixam.
 const BaseCommand = "base"
 
 // Config é a stack escolhida em "crudding new" e "crudding init".
