@@ -27,9 +27,9 @@ type Example struct {
 	Register []string
 }
 
-// CreateFromExample grava em .crudding/commands a receita de example, põe os
-// markers nos arquivos de Register e registra o exemplo como uma execução do
-// comando, para "crudding remove" também tirá-lo.
+// CreateFromExample grava em .crudding/commands a receita de example, cria os
+// templates com slots para os arquivos de Register e registra o exemplo como
+// uma execução do comando, para "crudding remove" também tirá-lo.
 func CreateFromExample(root string, example Example) (Result, error) {
 	m, err := Load(root)
 	if err != nil {
@@ -81,8 +81,14 @@ func (s *session) createFromExample(example Example, others []string) error {
 	mod := goModule(s.root)
 	modTemplate := toTemplate(mod, name)
 	withGoMod := func(rel, text string) string {
-		if modTemplate != "" && strings.HasSuffix(rel, ".go") {
-			return strings.ReplaceAll(text, "\""+modTemplate+"/", "\"{{.Project.GoModule}}/")
+		if !strings.HasSuffix(rel, ".go") {
+			return text
+		}
+		if modTemplate != "" {
+			text = strings.ReplaceAll(text, "\""+modTemplate+"/", "\"{{.Project.GoModule}}/")
+		}
+		if mod != "" {
+			text = strings.ReplaceAll(text, "\""+mod+"/", "\"{{.Project.GoModule}}/")
 		}
 		return text
 	}
@@ -128,6 +134,7 @@ func (s *session) createFromExample(example Example, others []string) error {
 		}
 	}
 
+	hasRegisteredLines := make([]bool, len(runs))
 	for _, target := range example.Register {
 		content, err := s.readRegular(target)
 		if err != nil {
@@ -142,43 +149,77 @@ func (s *session) createFromExample(example Example, others []string) error {
 		if len(blocks) > 0 && strings.HasSuffix(target, ".go") && len(goDirs) > 0 {
 			blocks = withGoImports(blocks, string(content), string(reference), target, mod, goDirs, name)
 		}
-		open, end, ok := commentFor(target)
-		if len(blocks) == 0 || !ok {
+		isJSON := strings.EqualFold(path.Ext(target), ".json")
+		if len(blocks) == 0 || isJSON {
 			reason := "não tem linhas que citem " + example.Name
-			if !ok {
-				reason = "não aceita comentários, onde ficaria o marker"
+			if isJSON {
+				reason = "é um arquivo JSON (use merge na receita)"
 			}
 			appendNew(&s.result.Warnings, fmt.Sprintf("%s %s: o comando %s não vai mexer nele", target, reason, example.Command))
 			continue
 		}
+
+		baseRendered, hadBaseSlots := s.slottedTemplateFor(target)
+
+		if recipe.Slots == nil {
+			recipe.Slots = map[string]exampleSlot{}
+		}
+		uniqueToRemove := map[string]bool{}
 		lines := strings.Split(string(content), "\n")
 		for index, block := range slices.Backward(blocks) {
-			marker := open + "crudding:" + example.Command
+			slotName := example.Command
 			if len(blocks) > 1 {
-				marker += fmt.Sprintf("-%d", index+1)
+				slotName += fmt.Sprintf("-%d", index+1)
 			}
-			marker += end
-			lines = slices.Insert(lines, block.at, block.indent+marker)
-			insert := exampleInsert{Into: target, Marker: marker, Unique: block.unique}
+			lines = slices.Insert(lines, block.at, block.indent+slotSentinel(slotName))
+			slot := exampleSlot{Unique: block.unique}
 			for _, line := range block.lines {
-				insert.Lines = append(insert.Lines, withGoMod(target, toTemplate(line, name)))
-			}
-			recipe.Inserts = slices.Insert(recipe.Inserts, 0, insert)
-			for index := range runs {
-				var renamed []string
-				for _, line := range block.lines {
-					renamed = append(renamed, renameExample(line, name, newNameValue(names[index])))
+				if block.unique {
+					uniqueToRemove[strings.TrimSpace(line)] = true
 				}
-				// Linhas que a cópia tem diferentes são registradas assim mesmo: o
-				// remove não as acha e avisa.
-				inserts := manifest.NewInserts(target, renamed, block.unique)
-				if _, at := patch.FindMarked(content, inserts[0].Count, inserts[0].Mark); at >= 0 || len(runs[index].Files) > 0 {
-					runs[index].Inserts = append(runs[index].Inserts, inserts...)
+				slot.Lines = append(slot.Lines, withGoMod(target, toTemplate(line, name)))
+			}
+			recipe.Slots[slotName] = slot
+			s.markSlotTouched(slotName)
+			for runIdx := range runs {
+				if mentions(string(content), newNameValue(names[runIdx])) {
+					hasRegisteredLines[runIdx] = true
 				}
 			}
 		}
-		marked := strings.Join(lines, "\n")
-		p.Rewrites = append(p.Rewrites, patch.Rewrite{Path: target, Edit: func([]byte) ([]byte, error) { return []byte(marked), nil }})
+
+		filtered := make([]string, 0, len(lines))
+		for _, line := range lines {
+			if _, _, isSentinel := parseSlotSentinel(line); isSentinel {
+				filtered = append(filtered, line)
+				continue
+			}
+			if uniqueToRemove[strings.TrimSpace(line)] {
+				continue
+			}
+			if slices.ContainsFunc(names, func(targetName string) bool { return mentions(line, newNameValue(targetName)) }) {
+				continue
+			}
+			filtered = append(filtered, line)
+		}
+		if hadBaseSlots {
+			filtered = reinjectBaseSentinels(baseRendered, filtered)
+		}
+
+		tmplLines := make([]string, len(filtered))
+		for idx, line := range filtered {
+			if indent, sname, isSentinel := parseSlotSentinel(line); isSentinel {
+				tmplLines[idx] = fmt.Sprintf("%s{{slot %q}}", indent, sname)
+				continue
+			}
+			escaped := strings.ReplaceAll(line, "{{", `{{"{{"}}`)
+			tmplLines[idx] = withGoMod(target, escaped)
+		}
+
+		regFrom := path.Join("_register", target) + ".tmpl"
+		recipe.Files = append(recipe.Files, exampleFile{From: regFrom, To: target, Existing: true})
+		p.Files = append(p.Files, patch.File{Path: path.Join(dir, regFrom), Content: []byte(strings.Join(tmplLines, "\n"))})
+		s.markTargetTouched(target)
 	}
 
 	var content bytes.Buffer
@@ -197,32 +238,76 @@ func (s *session) createFromExample(example Example, others []string) error {
 		return err
 	}
 	s.result.add(applied)
-	for _, run := range runs {
-		if len(run.Files)+len(run.Inserts) > 0 {
+	for index, run := range runs {
+		if len(run.Files) > 0 || hasRegisteredLines[index] {
 			run.Line = manifest.LineOf(run)
 			s.m.Commands = append(s.m.Commands, run)
+			s.markAddedRun(run.Key())
 		}
 	}
 	return nil
 }
 
+// reinjectBaseSentinels preserva os sentinels de {{slot "..."}} que já existiam
+// no template base de um arquivo ao transformá-lo num template de --register.
+func reinjectBaseSentinels(baseRendered []byte, filtered []string) []string {
+	baseLines := strings.Split(string(baseRendered), "\n")
+	var out []string
+	bi, fi := 0, 0
+	for bi < len(baseLines) && fi < len(filtered) {
+		if _, _, ok := parseSlotSentinel(baseLines[bi]); ok {
+			out = append(out, baseLines[bi])
+			bi++
+			continue
+		}
+		if _, _, ok := parseSlotSentinel(filtered[fi]); ok {
+			out = append(out, filtered[fi])
+			fi++
+			continue
+		}
+		if patch.SameLine(baseLines[bi], filtered[fi]) {
+			out = append(out, filtered[fi])
+			bi++
+			fi++
+			continue
+		}
+		if slices.ContainsFunc(filtered[fi+1:], func(later string) bool {
+			_, _, isSent := parseSlotSentinel(later)
+			return !isSent && patch.SameLine(baseLines[bi], later)
+		}) {
+			out = append(out, filtered[fi])
+			fi++
+		} else {
+			bi++
+		}
+	}
+	for ; fi < len(filtered); fi++ {
+		out = append(out, filtered[fi])
+	}
+	for ; bi < len(baseLines); bi++ {
+		if _, _, ok := parseSlotSentinel(baseLines[bi]); ok {
+			out = append(out, baseLines[bi])
+		}
+	}
+	return out
+}
+
 // exampleRecipe é a parte da receita usada aqui, sem os campos vazios.
 type exampleRecipe struct {
-	Summary string          `json:"summary"`
-	Args    []Arg           `json:"args"`
-	Files   []exampleFile   `json:"files"`
-	Inserts []exampleInsert `json:"inserts,omitempty"`
+	Summary string                 `json:"summary"`
+	Args    []Arg                  `json:"args"`
+	Files   []exampleFile          `json:"files"`
+	Slots   map[string]exampleSlot `json:"slots,omitempty"`
 }
 
 type exampleFile struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	Raw  bool   `json:"raw,omitempty"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Raw      bool   `json:"raw,omitempty"`
+	Existing bool   `json:"existing,omitempty"`
 }
 
-type exampleInsert struct {
-	Into   string   `json:"into"`
-	Marker string   `json:"marker"`
+type exampleSlot struct {
 	Unique bool     `json:"unique,omitempty"`
 	Lines  []string `json:"lines"`
 }
@@ -379,7 +464,7 @@ func replaceExampleForms(text string, name NameValue, to [4]string, escapeBraces
 }
 
 // registerBlock são linhas seguidas de um arquivo que citam o exemplo, sem a
-// indentação comum, e onde pôr o marker para as próximas cópias.
+// indentação comum, e onde pôr o slot para as próximas cópias.
 type registerBlock struct {
 	lines  []string
 	indent string
@@ -517,24 +602,6 @@ func dedent(lines []string) (string, []string) {
 		trimmed[index] = strings.TrimPrefix(line, indent)
 	}
 	return indent, trimmed
-}
-
-// commentFor diz como escrever um comentário de uma linha no arquivo rel.
-func commentFor(rel string) (open, end string, ok bool) {
-	switch strings.ToLower(path.Ext(rel)) {
-	case ".go", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".java", ".kt", ".cs", ".php", ".rs", ".swift",
-		".c", ".h", ".cpp", ".scss", ".prisma", ".proto", ".gradle", ".dart", ".scala":
-		return "// ", "", true
-	case ".md", ".html", ".xml", ".vue", ".svelte":
-		return "<!-- ", " -->", true
-	case ".css":
-		return "/* ", " */", true
-	case ".sql", ".lua":
-		return "-- ", "", true
-	case ".json", ".lock", ".csv":
-		return "", "", false
-	}
-	return "# ", "", true // Python, YAML, Terraform, shell, .env, requirements.txt...
 }
 
 // isBinary usa a mesma heurística do git: um byte NUL no começo do arquivo.
