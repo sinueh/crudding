@@ -64,6 +64,7 @@ type Recipe struct {
 	Files    []File            `json:"files"`
 	Packages []string          `json:"packages"` // pastas Python que precisam de __init__.py
 	Inserts  []Insert          `json:"inserts"`
+	Slots    map[string]Slot   `json:"slots,omitempty"`
 	Append   []Append          `json:"append"`
 	Merge    []Merge           `json:"merge"`
 	Edit     []Edit            `json:"edit"`
@@ -124,6 +125,15 @@ type Insert struct {
 	Create string   `json:"create"`
 }
 
+// Slot entrega linhas para um {{slot "<nome>"}} declarado em um template de
+// outro comando (como base). Com Unique, linhas repetidas são ignoradas.
+type Slot struct {
+	When   string   `json:"when"`
+	Lines  []string `json:"lines"`
+	From   string   `json:"from"`
+	Unique bool     `json:"unique"`
+}
+
 // Append acrescenta ao fim de Into as linhas que ele ainda não tem.
 type Append struct {
 	When  string   `json:"when"`
@@ -158,8 +168,8 @@ func parseRecipe(name string, content []byte) (Recipe, error) {
 }
 
 func (r *Recipe) validate() error {
-	if len(r.Use)+len(r.Files)+len(r.Inserts)+len(r.Append)+len(r.Merge) == 0 {
-		return errors.New("a receita não faz nada: preencha use, files, inserts, append ou merge")
+	if len(r.Use)+len(r.Files)+len(r.Inserts)+len(r.Slots)+len(r.Append)+len(r.Merge) == 0 {
+		return errors.New("a receita não faz nada: preencha use, files, inserts, slots, append ou merge")
 	}
 	seen := map[string]bool{}
 	types := map[string]bool{}
@@ -213,6 +223,15 @@ func (r *Recipe) validate() error {
 		}
 		if err := oneSource(insert.From, insert.Lines != nil); err != nil {
 			return fmt.Errorf("inserts[%d]: %w", index, err)
+		}
+	}
+	for _, name := range sortedKeys(r.Slots) {
+		slot := r.Slots[name]
+		if strings.TrimSpace(name) == "" {
+			return errors.New("slots: nome de slot vazio")
+		}
+		if err := oneSource(slot.From, slot.Lines != nil); err != nil {
+			return fmt.Errorf("slots[%q]: %w", name, err)
 		}
 	}
 	for index, edit := range r.Append {

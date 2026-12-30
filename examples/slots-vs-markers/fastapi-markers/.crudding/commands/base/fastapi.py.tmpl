@@ -1,0 +1,17 @@
+from fastapi import FastAPI
+# crudding:imports
+
+app = FastAPI(title="{{.Project.Name}}")
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok"}
+
+
+# crudding:routes
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("{{.Layout.main.Module}}:app", host="127.0.0.1", port=8000, reload=True)

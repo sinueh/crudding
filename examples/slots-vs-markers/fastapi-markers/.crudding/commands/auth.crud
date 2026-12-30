@@ -1,0 +1,40 @@
+{
+  "summary": "cadastro, login JWT e proteção de rotas",
+  "args": [
+    { "name": "refresh", "type": "flag", "help": "refresh tokens rotativos" },
+    { "name": "hasher", "default": "bcrypt", "choices": ["bcrypt", "argon2id"], "help": "hash das senhas" }
+  ],
+  "once": true,
+  "requires": [
+    "{{if installed \"base\"}}base{{end}}",
+    "{{if or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\")}}db {{.Project.Database}}{{end}}"
+  ],
+  "use": [
+    {
+      "when": "{{or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\")}}",
+      "command": "auth-migration",
+      "args": { "refresh": "{{.refresh}}" }
+    }
+  ],
+  "files": [
+    { "from": "security.py.tmpl", "to": "{{.Layout.auth}}/security.py" },
+    { "from": "service.py.tmpl", "to": "{{.Layout.auth}}/service.py" },
+    { "from": "handlers.py.tmpl", "to": "{{.Layout.auth}}/handlers.py" },
+    { "from": "middlewares.py.tmpl", "to": "{{.Layout.auth}}/middlewares.py" },
+    { "when": "{{eq .Project.Framework \"fastapi\"}}", "from": "schemas.py.tmpl", "to": "{{.Layout.auth}}/schemas.py" }
+  ],
+  "packages": ["{{.Layout.auth}}"],
+  "inserts": [
+    { "into": "{{.Layout.main}}", "marker": "# crudding:imports", "unique": true, "from": "import.tmpl" },
+    { "into": "{{.Layout.main}}", "marker": "# crudding:routes", "from": "route.tmpl" },
+    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "lines": ["JWT_SECRET=troque-por-um-segredo-com-pelo-menos-32-caracteres"] }
+  ],
+  "append": [{ "into": "requirements.txt", "from": "requirements.txt.tmpl" }],
+  "routes": ["POST /auth/register", "POST /auth/login", "{{if .refresh}}POST /auth/refresh{{end}}", "GET /auth/me"],
+  "next": ["python -m pip install -r requirements.txt"],
+  "warnings": [
+    "Defina JWT_SECRET (pelo menos 32 caracteres): sem ele o login não funciona.",
+    "{{if not (or (eq .Project.Database \"postgres\") (eq .Project.Database \"mysql\"))}}Sem postgres ou mysql, os usuários ficam em memória e somem quando o servidor reinicia.{{end}}"
+  ],
+  "outline": ["{{.Layout.auth}}/middlewares.py"]
+}
