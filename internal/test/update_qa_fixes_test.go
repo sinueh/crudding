@@ -755,3 +755,21 @@ func TestUseChainSeesVarsPublishedByEarlierUse(t *testing.T) {
 	}
 }
 
+// crudding skill --json instala a skill e devolve JSON válido.
+func TestSkillCommandSupportsJSON(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	out := runOK(t, "skill", "--json")
+	var resp struct {
+		Command string   `json:"command"`
+		Path    string   `json:"path"`
+		Files   []string `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("stdout não é JSON: %v\n%s", err, out)
+	}
+	if resp.Command != "skill" || len(resp.Files) == 0 || !exists(dir, ".agents/skills/crudding/SKILL.md") {
+		t.Errorf("resp = %+v", resp)
+	}
+}
+
