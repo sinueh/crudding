@@ -17,7 +17,7 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `outline`, `routes`, `next`, `warnings`); num erro, o código de saída é 1 e o objeto traz `error` (no update parado por conflitos, também os `conflicts`).
 2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new`, `init` e `template`.
 3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
-4. **Não apague as linhas `crudding:...`** (markers): é nelas que o código dos comandos entra. Não edite `commands` no `project.crud` nem o `.crudding/lock.json`: é por eles que o `remove` e o `update` sabem o que cada comando fez. Os dois vão para o git.
+4. **Não edite à mão arquivos gerenciados por `{{slot "..."}}`** (`routes` em Go e Node, `main` em Python e Go/Node quando têm slots, `config`, `docker-compose.yml`, `.env.example`) se ainda for rodar `crudding add` ou `remove`: eles são re-renderizados a partir dos `.tmpl`. Para customizá-los sem perder nada, rode `crudding commands copy base` e edite o `.tmpl` em `.crudding/commands/base/`. Não edite `commands` no `project.crud` nem o `.crudding/lock.json`: é por eles que o `remove` e o `update` sabem o que cada comando fez. Os dois vão para o git.
 5. **O crudding gera o CRUD básico por tabela.** Ao montar um sistema:
    - modele também as tabelas de relação com `<entidade>:ref` (ex.: `cart_item`, `order_item`);
    - use `crud` só no que o cliente da API cria e edita campo a campo. Uma tabela preenchida por uma ação (o pedido que nasce do carrinho, os itens dele) precisa só de `model` e `migration`; as rotas dela são regra de negócio, escritas à mão;
@@ -85,7 +85,7 @@ Campos: `nome:tipo`, com tipo `str`, `text`, `int`, `float`, `decimal`, `bool`, 
 
 ## Escrever uma rota à mão
 
-Siga as camadas do projeto (o `layout` do `project.crud` diz onde fica cada uma) e registre a rota acima do marker `crudding:routes`, no arquivo de rotas em Go e Node ou no `main` em Python. Em Go, `dbs...` e `authMiddleware` já existem ali. Em Node, a rota é `{ method, path, handler }`, igual em todo framework: o handler recebe `{ params, query, headers, body, user }` e devolve `{ status, body }`; use `parseBody(schema, request.body)` para validar, `throw new HttpError(status, mensagem)` para erros e `...protect([rota], { roles })` para exigir login. O id do usuário logado:
+Siga as camadas do projeto (o `layout` do `project.crud` diz onde fica cada uma) e registre a rota no arquivo de rotas em Go e Node ou no `main` em Python (se ainda for adicionar outros CRUDs depois, coloque-a no `.tmpl` de `.crudding/commands/base/` após `crudding commands copy base`, ou crie um comando próprio que use o slot `routes`). Em Go, `dbs...` e `authMiddleware` já existem ali. Em Node, a rota é `{ method, path, handler }`, igual em todo framework: o handler recebe `{ params, query, headers, body, user }` e devolve `{ status, body }`; use `parseBody(schema, request.body)` para validar, `throw new HttpError(status, mensagem)` para erros e `...protect([rota], { roles })` para exigir login. O id do usuário logado:
 
 | | |
 | :--- | :--- |
@@ -134,7 +134,7 @@ crudding remove crud product
 crudding remove auth
 ```
 
-Apaga os arquivos e as linhas do comando e dos que ele executou. Recusa se outro comando ainda depende dele, dizendo qual remover antes. Linhas que você alterou e migrações ficam, com aviso. **Apaga também as edições feitas nos arquivos que o comando criou.**
+Apaga os arquivos do comando e dos que ele executou, desfaz chaves JSON/dependências e re-renderiza os arquivos com `{{slot "..."}}` sem ele. Recusa se outro comando ainda depende dele, dizendo qual remover antes. Chaves JSON que você alterou e migrações ficam, com aviso. **Apaga também as edições feitas nos arquivos que o comando criou.**
 
 Para mudar os campos de um model já editado, altere model, repository e uma migração nova à mão, em vez de remover e recriar.
 
@@ -157,7 +157,7 @@ A versão em `.crudding/commands/` vale no lugar da embutida, inclusive dentro d
 
 Para transformar em comando algo que já existe no projeto, sem escrever a receita: `crudding commands create <comando> <exemplo> <arquivos>... [--register <arquivo>]` (ver [references/templates.md](references/templates.md)).
 
-Em projetos que não nasceram do crudding: `crudding init l:<lang> f:<framework> a:<arch>`, ajuste `layout` no `project.crud` às pastas do projeto e ponha os markers nos arquivos.
+Em projetos que não nasceram do crudding: `crudding init l:<lang> f:<framework> a:<arch>`, ajuste `layout` no `project.crud` às pastas do projeto e defina templates com `{{slot "..."}}` em `.crudding/commands/` (ou gere comandos a partir de exemplos existentes com `crudding commands create ... --register`).
 
 ## Templates de projeto
 

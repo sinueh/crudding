@@ -35,7 +35,7 @@ crudding remove tarefa tarefa_exemplo  # o exemplo também pode sair
 
 - O segundo argumento é o nome do exemplo em `snake_case`. A cópia troca `tarefa_exemplo`, `tarefa-exemplo`, `TarefaExemplo` e `tarefaExemplo`, então use um nome que não apareça com outro sentido.
 - Os arquivos (ou pastas) precisam ter o nome do exemplo no caminho.
-- `--register` são arquivos compartilhados, como rotas e imports: as linhas que citam o exemplo são repetidas a cada cópia, num marker `crudding:tarefa` posto logo abaixo delas. Deixe cada registro numa linha só. Arquivos sem comentários (JSON) não servem.
+- `--register` são arquivos compartilhados, como rotas e imports: ele gera um template (`existing: true`) em `.crudding/commands/<comando>/_register/` com `{{slot "..."}}` no lugar das linhas do exemplo (preservando slots do `base`, se houver) e preenche `slots` na receita, sem deixar comentários de marcação no arquivo final. Deixe cada registro numa linha só. Arquivos JSON não servem em `--register` (use `merge` na receita).
 - Daí em diante, o que o comando gera está em `.crudding/commands/tarefa/`. Mudou o padrão no exemplo? Mude lá também.
 
 Para algo além de trocar o nome (campos, opções), escreva a receita: [commands.md](commands.md).
@@ -60,7 +60,7 @@ crudding update rollback                      # desfaz o último; repita para os
 - **O código dos comandos do projeto também vai para a versão nova.** Os comandos que o projeto executou (`crudding add`) são executados de novo nas duas versões do template, e a diferença vai para o projeto como a do resto: se a receita mudou, ou o template trocou de framework ou de arquitetura, o código deles muda junto, com o que o projeto mudou nele. As migrações deles não mudam, porque já podem ter sido aplicadas. Um comando que não roda na versão nova (a receita saiu, ou falha) fica como está, com um aviso.
 - **O que não veio do template fica**: o update leva ao projeto o boilerplate novo sem mexer no que o projeto acrescentou.
   - Linhas acrescentadas ao lado de um trecho que o outro lado mudou ficam: um template que sobe a versão de um pacote (`fastapi>=0.115`) num projeto que acrescentou outros logo abaixo (os comandos ou à mão) sobe o pacote e mantém os do projeto.
-  - Linhas acrescentadas pelos dois lados no mesmo ponto (ou separadas só por linhas em branco) ficam todas, as do template primeiro: antes de um marker do crudding (rotas, imports de comandos diferentes), sem aviso; fora de um, com um aviso para conferir a ordem e se os dois não acrescentaram a mesma coisa (ex.: duas rotas `/health`).
+  - Linhas acrescentadas pelos dois lados no mesmo ponto (ou separadas só por linhas em branco) ficam todas, as do template primeiro, com um aviso para conferir a ordem e se os dois não acrescentaram a mesma coisa (ex.: duas rotas `/health`).
   - Uma linha posta entre outras que o outro lado trocou uma por uma fica no mesmo lugar: um pacote acrescentado (`go get`) entre dois que o template subiu de versão.
   - Mudanças em linhas diferentes, mesmo vizinhas (o template mudou a linha 1, e o projeto, a 2), ficam as duas.
   - Arquivos `.json` (`package.json`) são juntados chave por chave: dependências novas dos dois lados ficam todas, e só é conflito uma chave que os dois mudaram para valores diferentes. Um JSON com comentários vai pelo merge de linhas.
