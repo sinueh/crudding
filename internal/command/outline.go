@@ -105,8 +105,32 @@ func outlineGo(content []byte, private bool) []string {
 var (
 	pythonClass     = regexp.MustCompile(`^class ([A-Za-z]\w*)`)
 	pythonAttribute = regexp.MustCompile(`^    ([a-z]\w*: [^=]+)`)
-	pythonFunction  = regexp.MustCompile(`^(    )?(async )?def ([a-z]\w*)(\(.*):$`)
+	pythonFunction  = regexp.MustCompile(`^(    )?(async )?def ([a-z]\w*)(\(.*):(?:\s+.*)?$`)
 )
+
+// pythonHasHeaderColon diz se line já fechou o ":" do cabeçalho de uma def
+// (fora de parênteses), diferenciando "def f() -> int: return 1" de uma def
+// multilinha aberta.
+func pythonHasHeaderColon(line string) bool {
+	depth := 0
+	seenParen := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '(':
+			depth++
+			seenParen = true
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if seenParen && depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // outlinePython lista as classes com os atributos e as funções e os métodos
 // públicos com a assinatura numa linha só.
@@ -117,13 +141,13 @@ func outlinePython(content string) []string {
 	for _, line := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(line)
 		isDefStart := strings.HasPrefix(trimmed, "def ") || strings.HasPrefix(trimmed, "async def ")
-		if signature != "" || isDefStart && !strings.HasSuffix(line, ":") {
+		if signature != "" || isDefStart && !pythonHasHeaderColon(line) {
 			if signature == "" {
 				signature = line
 			} else {
 				signature += " " + trimmed
 			}
-			if !strings.HasSuffix(line, ":") {
+			if !pythonHasHeaderColon(signature) {
 				continue
 			}
 			line = strings.NewReplacer("( ", "(", ", )", ")").Replace(signature)
@@ -160,13 +184,13 @@ func outlinePython(content string) []string {
 }
 
 var (
-	nodeFunction       = regexp.MustCompile(`^export ((?:async )?function \w+.*) \{$`)
-	nodeClass          = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{$`)
-	nodeEmptyClass     = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{\s*\}$`)
-	nodeInterface      = regexp.MustCompile(`^export interface (\w+[^{]*) \{$`)
-	nodeMethod         = regexp.MustCompile(`^  (?:async )?([a-zA-Z]\w*\(.*) \{(?:\s*\})?$`)
-	nodeMethodMulti    = regexp.MustCompile(`^  (?:async )?[a-zA-Z]\w*\(`)
-	nodeFunctionMulti  = regexp.MustCompile(`^export (?:async )?function \w+\(`)
+	nodeFunction      = regexp.MustCompile(`^export ((?:async )?function \w+[^{]*) \{(?:\s*.*\})?$`)
+	nodeClass         = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{$`)
+	nodeEmptyClass    = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{\s*\}$`)
+	nodeInterface     = regexp.MustCompile(`^export interface (\w+[^{]*) \{$`)
+	nodeMethod        = regexp.MustCompile(`^  (?:async )?([a-zA-Z]\w*\([^{]*) \{(?:\s*.*\})?$`)
+	nodeMethodMulti   = regexp.MustCompile(`^  (?:async )?[a-zA-Z]\w*\(`)
+	nodeFunctionMulti = regexp.MustCompile(`^export (?:async )?function \w+\(`)
 )
 
 // outlineNode lista as funções, as interfaces e as classes exportadas de um módulo JS ou
@@ -182,7 +206,7 @@ func outlineNode(content string) []string {
 		}
 		if signature != "" {
 			signature += " " + strings.TrimSpace(line)
-			if !strings.HasSuffix(strings.TrimSpace(line), "{") && !strings.HasSuffix(strings.TrimSpace(line), "{}") {
+			if !strings.Contains(line, "{") {
 				continue
 			}
 			line = strings.NewReplacer("( ", "(", ", )", ")").Replace(signature)
@@ -191,7 +215,7 @@ func outlineNode(content string) []string {
 			trimmed := strings.TrimSpace(line)
 			startsFunc := nodeFunctionMulti.MatchString(line)
 			startsMethod := strings.HasPrefix(header, "class ") && nodeMethodMulti.MatchString(line)
-			if (startsFunc || startsMethod) && !strings.HasSuffix(trimmed, "{") && !strings.HasSuffix(trimmed, "{}") && !strings.HasSuffix(trimmed, ";") {
+			if (startsFunc || startsMethod) && !strings.Contains(trimmed, "{") && !strings.HasSuffix(trimmed, ";") {
 				signature = line
 				continue
 			}

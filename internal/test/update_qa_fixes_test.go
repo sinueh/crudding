@@ -983,3 +983,21 @@ func TestUseResolvesChildDefaultNameKey(t *testing.T) {
 	}
 }
 
+// outline lida com funções e métodos de 1 linha com corpo em TS e Python sem
+// engolir o fechamento da classe nem a função seguinte.
+func TestOutlineOneLinerBodyInPythonAndNode(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"show.crud":   `{"files":[{"from":"one.py","to":"one.py"},{"from":"one.ts","to":"one.ts"}],"outline":["one.py","one.ts"]}`,
+		"show/one.py": "def one_liner() -> int: return 1\n\ndef normal_fn() -> None:\n    pass\n",
+		"show/one.ts": "export class Box {\n  ping(): string { return \"pong\"; }\n}\n\nexport function oneLiner(): number { return 1; }\n\nexport function afterClass(): void {\n}\n",
+	})
+	t.Chdir(root)
+	res := runJSON(t, "add", "show")
+	if got := res.Outline["one.py"]; !slices.Contains(got, "def one_liner() -> int") || !slices.Contains(got, "def normal_fn() -> None") {
+		t.Errorf("outline Python one-liner = %q", got)
+	}
+	if got := res.Outline["one.ts"]; !slices.Contains(got, "class Box { ping(): string }") || !slices.Contains(got, "function oneLiner(): number") || !slices.Contains(got, "function afterClass(): void") {
+		t.Errorf("outline TS one-liner = %q", got)
+	}
+}
+
