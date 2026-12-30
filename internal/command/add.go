@@ -91,9 +91,13 @@ type session struct {
 	recovering []string
 }
 
-// commit roda steps e grava o project.crud e o lock; em qualquer erro, desfaz tudo.
+// commit roda steps, sincroniza arquivos com slots e grava o project.crud e o
+// lock; em qualquer erro, desfaz tudo.
 func (s *session) commit(steps func() error) (Result, error) {
 	err := steps()
+	if err == nil {
+		err = s.syncSlots()
+	}
 	if err == nil {
 		if _, err = manifest.Save(s.root, s.m, &s.journal); err == nil {
 			appendNew(&s.result.Modified, manifest.FileName)
@@ -627,6 +631,9 @@ func (s *session) files(scope *scope, label string, file File) ([]patch.File, er
 			return nil, nil
 		}
 		content, err := read(from, file.Raw)
+		if err == nil && !file.Raw && hasSlotSentinel(content) {
+			content = expandSlots(content, nil)
+		}
 		return []patch.File{{Path: to, Content: content}}, err
 	}
 	to, err := scope.render(label+".to", file.To)
@@ -655,6 +662,9 @@ func (s *session) files(scope *scope, label string, file File) ([]patch.File, er
 			return nil
 		}
 		content, err := read(name, !rendered)
+		if err == nil && rendered && hasSlotSentinel(content) {
+			content = expandSlots(content, nil)
+		}
 		files = append(files, patch.File{Path: rel, Content: content})
 		return err
 	})

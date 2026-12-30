@@ -1,0 +1,5 @@
+{{if eq .Project.Framework "fastapi"}}app.include_router(auth_router)
+{{- else if eq .Project.Framework "flask"}}app.register_blueprint(auth_router)
+{{- else if eq .Project.Framework "django"}}path("auth/", include(auth_urls)),
+{{- else}}"auth": handle_auth,
+{{- end}}

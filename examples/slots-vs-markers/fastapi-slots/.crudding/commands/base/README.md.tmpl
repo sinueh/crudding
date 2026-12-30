@@ -1,0 +1,36 @@
+# {{.Project.Name}}
+
+API em Python ({{if eq .Project.Framework "raw"}}http.server{{else}}{{.Project.Framework}}{{end}}), arquitetura {{.Project.Architecture}}.
+
+{{if eq .Project.Architecture "flat" -}}
+Tudo fica em `src/`, um arquivo por responsabilidade (`product_model.py`, `product_service.py`...).
+{{- else if eq .Project.Architecture "layered" -}}
+Uma pasta por camada em `src/app/`: `controllers` (HTTP) → `services` (regras) → `repositories` (dados), com as entidades em `models`.
+{{- else if eq .Project.Architecture "modular" -}}
+Uma pasta por funcionalidade em `src/app/` (ex.: `src/app/product`), cada uma com models, repository, service e controller.
+{{- else if eq .Project.Architecture "hexagonal" -}}
+Ports & Adapters em `src/app/`: `domain` e `application` não conhecem HTTP nem banco; falam com o banco pelas interfaces de `ports`, implementadas em `infrastructure`, e são usados por `routers`.
+{{- else -}}
+Clean Architecture em `src/app/`: `frameworks_and_drivers` → `interface_adapters` → `application` (um caso de uso por arquivo) → `domain`. As dependências apontam para dentro.
+{{- end}}
+
+## Rodar
+
+```sh
+python -m pip install -r requirements.txt
+{{template "run" .}}
+python -m pytest
+```
+
+## Crescer por peças
+
+Cada comando acrescenta só o código dele e pode ser desfeito com `crudding remove`:
+
+```sh
+crudding add db postgres
+crudding add auth --refresh
+crudding add crud product name:str price:decimal
+crudding commands          # tudo o que dá para adicionar
+```
+
+Os arquivos de montagem (`main.py`, `config.py`, `docker-compose.yml`, `.env.example`) são gerados a partir dos templates com `{{slot "..."}}` em `.crudding/commands/`.

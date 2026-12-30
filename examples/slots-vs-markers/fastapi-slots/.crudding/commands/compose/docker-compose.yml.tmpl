@@ -1,0 +1,8 @@
+# Gerado pelo crudding (slots). Não edite este arquivo à mão.
+# Para alterar, edite .crudding/commands/compose/docker-compose.yml.tmpl ou use comandos crudding.
+
+services:
+  {{slot "compose-services"}}
+
+volumes:
+  {{slot "compose-volumes"}}
