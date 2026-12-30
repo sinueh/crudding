@@ -20,12 +20,11 @@
     { "from": "schemas.go.tmpl", "to": "{{.Layout.auth}}/schemas/auth.go" },
     { "from": "security.go.tmpl", "to": "{{.Layout.auth}}/security/security.go" },
     { "from": "handlers.go.tmpl", "to": "{{.Layout.auth}}/handlers/auth.go" },
-    { "from": "middlewares.go.tmpl", "to": "{{.Layout.auth}}/middlewares/auth.go" }
+    { "from": "middlewares.go.tmpl", "to": "{{.Layout.auth}}/middlewares/auth.go" },
+    { "from": "env.example.tmpl", "to": ".env.example", "shared": true }
   ],
-  "inserts": [
-    {
-      "into": "{{.Layout.routes}}",
-      "marker": "// crudding:imports",
+  "slots": {
+    "imports": {
       "unique": true,
       "lines": [
         "authhandlers \"{{.Project.GoModule}}/{{.Layout.auth}}/handlers\"",
@@ -33,21 +32,17 @@
         "authsecurity \"{{.Project.GoModule}}/{{.Layout.auth}}/security\""
       ]
     },
-    {
-      "into": "{{.Layout.routes}}",
-      "marker": "// crudding:middlewares",
+    "middlewares": {
       "lines": [
         "tokenService := authsecurity.NewTokenService()",
         "authMiddleware := authmiddlewares.NewAuthMiddleware(tokenService)"
       ]
     },
-    {
-      "into": "{{.Layout.routes}}",
-      "marker": "// crudding:routes",
+    "routes": {
       "lines": ["authhandlers.NewAuthHandler(tokenService, authMiddleware, dbs...).RegisterRoutes({{if eq .Project.Framework \"raw\"}}mux{{else}}api{{end}})"]
     },
-    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "from": "env.tmpl" }
-  ],
+    "env": { "from": "env.tmpl" }
+  },
   "append": [{ "into": "go.mod", "from": "go.mod.tmpl" }],
   "routes": [
     "POST /api/v1/auth/register",

@@ -3,15 +3,14 @@
   "args": [
     { "name": "engine", "type": "name", "choices": ["postgres", "mysql", "mongo"], "help": "banco de dados" }
   ],
-  "inserts": [
-    {
-      "into": "docker-compose.yml",
-      "create": "services:\n  # crudding:compose-services\n\nvolumes:\n  # crudding:compose-volumes\n",
-      "marker": "# crudding:compose-services",
-      "from": "{{.engine}}/service.yml.tmpl"
-    },
-    { "into": "docker-compose.yml", "marker": "# crudding:compose-volumes", "from": "{{.engine}}/volume.yml.tmpl" },
-    { "into": ".env.example", "create": "# crudding:env\n", "marker": "# crudding:env", "from": "{{.engine}}/env.tmpl" }
+  "files": [
+    { "from": "docker-compose.yml.tmpl", "to": "docker-compose.yml", "shared": true },
+    { "from": "env.example.tmpl", "to": ".env.example", "shared": true }
   ],
+  "slots": {
+    "compose-services": { "from": "{{.engine}}/service.yml.tmpl" },
+    "compose-volumes": { "from": "{{.engine}}/volume.yml.tmpl" },
+    "env": { "from": "{{.engine}}/env.tmpl" }
+  },
   "next": ["docker compose up -d --wait"]
 }
