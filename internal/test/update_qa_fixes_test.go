@@ -1033,3 +1033,31 @@ func TestForceMergeReindentsLessIndentedElifOnIndentStyleChange(t *testing.T) {
 	}
 }
 
+// Converter texto CRLF no projeto para arquivo binário no template v2 não
+// transforma bytes 0x0a do binário em 0x0d 0x0a.
+func TestUpdateCRLFTextToBinaryPreservesBytes(t *testing.T) {
+	templatesDir(t)
+	binaryV2 := string([]byte{0x00, 0x01, 0x0a, 0x02, 0x0a, 0xff})
+	repo, commit := gitRepo(t, map[string]string{
+		"project.crud": `{"version": 3, "name": "tpl", "layout": {}, "commands": []}`,
+		"data.dat":     "hello\nworld\n",
+	})
+	gitTag(t, repo, "v1")
+	writeFile(t, repo, "data.dat", binaryV2)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "tpl", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl", "proj")
+	root := filepath.Join(work, "proj")
+	t.Chdir(root)
+	writeFile(t, root, "data.dat", "hello\r\nworld\r\n")
+
+	runUpdate(t, "v2")
+	if got := readFile(t, root, "data.dat"); got != binaryV2 {
+		t.Fatalf("binário corrompido: got %x, want %x", []byte(got), []byte(binaryV2))
+	}
+}
+

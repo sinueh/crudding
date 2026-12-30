@@ -189,7 +189,7 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 				}
 			}
 		}
-		if crlf && merged != nil {
+		if crlf && merged != nil && !isBinary(merged.Content) {
 			merged = &file{bytes.ReplaceAll(merged.Content, []byte("\n"), []byte("\r\n")), merged.Exec}
 		}
 		if merged.equal(original) {
