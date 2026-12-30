@@ -1,5 +1,0 @@
-{{$module := printf "%s.handlers" .Layout.auth.Module -}}
-{{if eq .Project.Framework "raw"}}from {{$module}} import handle as handle_auth
-{{- else if eq .Project.Framework "django"}}from {{$module}} import urlpatterns as auth_urls  # noqa: E402
-{{- else}}from {{$module}} import router as auth_router
-{{- end}}
