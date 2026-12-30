@@ -311,6 +311,8 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 		if !isBinary(content) {
 			if inCommands && strings.HasSuffix(rel, command.Ext) {
 				content = renameRecipe(rename, content)
+			} else if inCommands && strings.HasSuffix(rel, ".tmpl") {
+				content = []byte(replaceOutsideTemplates(rename, string(content)))
 			} else {
 				content = []byte(rename.Replace(string(content)))
 			}
@@ -333,7 +335,15 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 	// A stack e as origens remotas não são trocadas: um template chamado "go" não
 	// muda a linguagem nem a URL de um pacote.
 	for key, value := range config {
-		if !slices.Contains([]string{"version", "language", "runtime", "framework", "architecture", "ignore", "template", "packs"}, key) {
+		switch key {
+		case "version", "language", "runtime", "framework", "architecture", "ignore", "template", "packs":
+		case "layout":
+			config[key] = renameTemplateValue(rename, value)
+		case "commands":
+			if old {
+				config[key] = renameValue(rename, value)
+			}
+		default:
 			config[key] = renameValue(rename, value)
 		}
 	}
@@ -356,10 +366,13 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 		}
 	} else {
 		m, err = manifest.Decode(manifest.Files{manifest.FileName: content})
-		m.Commands = renameRuns(rename, source, runs)
+		m.Commands = renameRuns(rename, source, m.Language, runs)
 	}
 	if err != nil {
 		return result, err
+	}
+	if warn := warnReservedTemplateName(from, name, m); warn != "" {
+		result.Warnings = append(result.Warnings, warn)
 	}
 	m.Template = origin // não o de que source veio
 	if err = manifest.Write(target, m); err != nil {
@@ -405,7 +418,7 @@ func readConfig(source string) (config map[string]any, runs []manifest.Run, old 
 // renameRuns troca o nome no que os comandos de source fizeram. Do código inserido
 // só há a marca: ela é refeita com as linhas achadas em source, renomeadas. A de
 // linhas que mudaram fica como está, e o remove avisa, como avisaria em source.
-func renameRuns(rename *project.WordReplacer, source string, runs []manifest.Run) []manifest.Run {
+func renameRuns(rename *project.WordReplacer, source, language string, runs []manifest.Run) []manifest.Run {
 	list := func(items []string) []string {
 		renamed := slices.Clone(items)
 		for index := range renamed {
@@ -413,23 +426,94 @@ func renameRuns(rename *project.WordReplacer, source string, runs []manifest.Run
 		}
 		return renamed
 	}
-	// O comando é o nome de uma receita: só o que vem depois dele muda. Um
-	// template chamado "base" não pode virar o comando base em outro.
-	afterCommand := func(text string) string {
-		command, rest, ok := strings.Cut(text, " ")
-		if !ok {
+	catalog, _ := command.OpenCatalog(source)
+	if catalog != nil {
+		defer catalog.Close()
+	}
+	recipeOf := func(cmd string) (command.Recipe, bool) {
+		if catalog == nil || cmd == "" {
+			return command.Recipe{}, false
+		}
+		recipe, err := catalog.Load(language, cmd)
+		return recipe, err == nil
+	}
+	firstArgIsChoice := func(recipe command.Recipe) bool {
+		for _, arg := range recipe.Args {
+			if arg.Type == command.TypeFlag {
+				continue
+			}
+			return len(arg.Choices) > 0
+		}
+		return false
+	}
+	// O comando é o nome de uma receita: só os argumentos livres depois dele
+	// mudam. Um template chamado "base" não muda o comando, e um chamado
+	// "postgres" não muda "db postgres" (que tem choices fixas).
+	renameLine := func(text string) string {
+		if text == "" {
 			return text
 		}
-		return command + " " + rename.Replace(rest)
+		tokens, err := manifest.SplitLine(text)
+		if err != nil || len(tokens) < 2 {
+			return text
+		}
+		recipe, ok := recipeOf(tokens[0])
+		if !ok {
+			cmd, rest, _ := strings.Cut(text, " ")
+			return cmd + " " + rename.Replace(rest)
+		}
+		byName := map[string]command.Arg{}
+		var positional []command.Arg
+		hasFields := false
+		for _, arg := range recipe.Args {
+			byName[arg.Name] = arg
+			if arg.Type == command.TypeFields {
+				hasFields = true
+			}
+			if arg.Type != command.TypeFlag && arg.Type != command.TypeFields {
+				positional = append(positional, arg)
+			}
+		}
+		out := []string{tokens[0]}
+		pos := 0
+		for _, tok := range tokens[1:] {
+			switch {
+			case strings.HasPrefix(tok, "-") || byName[tok].Type == command.TypeFlag:
+				out = append(out, tok)
+			case strings.Contains(tok, ":"):
+				key, val, _ := strings.Cut(tok, ":")
+				if arg, named := byName[key]; named {
+					if len(arg.Choices) > 0 || arg.Type == command.TypeFlag {
+						out = append(out, tok)
+					} else {
+						out = append(out, key+":"+rename.Replace(val))
+					}
+				} else if hasFields {
+					out = append(out, rename.Replace(key)+":"+val)
+				} else {
+					out = append(out, rename.Replace(tok))
+				}
+			default:
+				if pos < len(positional) && len(positional[pos].Choices) > 0 {
+					out = append(out, tok)
+				} else {
+					out = append(out, rename.Replace(tok))
+				}
+				pos++
+			}
+		}
+		return manifest.JoinLine(out)
 	}
 	renamed := make([]manifest.Run, len(runs))
 	for index, run := range runs {
-		run.Line = afterCommand(run.Line)
-		run.Name = rename.Replace(run.Name)
+		run.Line = renameLine(run.Line)
+		if recipe, ok := recipeOf(run.Command); !ok || !firstArgIsChoice(recipe) {
+			run.Name = rename.Replace(run.Name)
+		}
 		run.Files, run.Kept, run.Merged = list(run.Files), list(run.Kept), list(run.Merged)
 		run.Uses = slices.Clone(run.Uses)
 		for index := range run.Uses {
-			run.Uses[index] = afterCommand(run.Uses[index])
+			run.Uses[index] = renameLine(run.Uses[index])
 		}
 		run.Shared, run.Inserts, run.Merges = slices.Clone(run.Shared), slices.Clone(run.Inserts), slices.Clone(run.Merges)
 		for index := range run.Shared {
@@ -460,6 +544,39 @@ func renameRuns(rename *project.WordReplacer, source string, runs []manifest.Run
 	return renamed
 }
 
+// warnReservedTemplateName avisa quando o nome do template colide com um
+// identificador comum da stack ou com um banco usado no projeto, caso em que a
+// troca de palavras inteiras pode alterar código gerado pelas receitas.
+func warnReservedTemplateName(from, to string, m manifest.Manifest) string {
+	if from == "" || from == to || m.Language == "" {
+		return ""
+	}
+	slug := project.Slug(from)
+	snake := strings.ReplaceAll(slug, "-", "_")
+	matches := func(word string) bool {
+		return word != "" && (from == word || slug == word || snake == word)
+	}
+	reserved := false
+	switch m.Language {
+	case "go":
+		reserved = matches("api")
+	case "python":
+		reserved = matches("app")
+	}
+	if !reserved {
+		for _, run := range m.Commands {
+			if (run.Command == "db" || run.Command == "compose") && matches(run.Name) {
+				reserved = true
+				break
+			}
+		}
+	}
+	if !reserved {
+		return ""
+	}
+	return fmt.Sprintf("o nome do template %q coincide com um identificador comum da stack ou do banco; a troca por %q pode alterar código gerado (evite nomes como api, app ou postgres ao salvar o template)", from, to)
+}
+
 // readInside lê um arquivo de source, sem sair dela: o caminho vem do lock.
 func readInside(source, rel string) ([]byte, error) {
 	root, err := os.OpenRoot(source)
@@ -484,6 +601,49 @@ func renameValue(rename *project.WordReplacer, value any) any {
 		}
 	}
 	return value
+}
+
+func renameTemplateValue(rename *project.WordReplacer, value any) any {
+	switch typed := value.(type) {
+	case string:
+		return replaceOutsideTemplates(rename, typed)
+	case []any:
+		for index := range typed {
+			typed[index] = renameTemplateValue(rename, typed[index])
+		}
+	case map[string]any:
+		for key := range typed {
+			typed[key] = renameTemplateValue(rename, typed[key])
+		}
+	}
+	return value
+}
+
+// replaceOutsideTemplates aplica rename.Replace apenas fora de diretivas Go
+// template ({{...}}), para que um template chamado "name" não estrague
+// placeholders como {{.name}} em layout ou receitas.
+func replaceOutsideTemplates(rename *project.WordReplacer, text string) string {
+	if !strings.Contains(text, "{{") {
+		return rename.Replace(text)
+	}
+	var out strings.Builder
+	for len(text) > 0 {
+		open := strings.Index(text, "{{")
+		if open < 0 {
+			out.WriteString(rename.Replace(text))
+			break
+		}
+		out.WriteString(rename.Replace(text[:open]))
+		rest := text[open:]
+		close := strings.Index(rest, "}}")
+		if close < 0 {
+			out.WriteString(rest)
+			break
+		}
+		out.WriteString(rest[:close+2])
+		text = rest[close+2:]
+	}
+	return out.String()
 }
 
 // readProjectName devolve o nome do projeto em source (do project.crud ou da pasta).
@@ -540,7 +700,7 @@ type recipeRenamer struct {
 }
 
 func (r *recipeRenamer) text(text string) string {
-	next := r.rename.Replace(text)
+	next := replaceOutsideTemplates(r.rename, text)
 	if next != text {
 		r.changed = true
 	}

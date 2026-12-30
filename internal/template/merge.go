@@ -181,12 +181,18 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 					conflict.Path = rel
 					result.conflicts = append(result.conflicts, conflict)
 				}
+				if created && len(text.conflicts) > 0 {
+					warn("%s: não tinha versão em comum entre o projeto e o template; com --force, fica inteiro o do template", rel)
+				}
 				if text.joined {
 					warn("%s: o projeto e o template acrescentaram linhas no mesmo ponto; ficaram as dos dois, confira a ordem", rel)
 				}
+				if path.Base(rel) == "go.mod" {
+					merged.Content = repairGoMod(merged.Content)
+				}
 			}
 		}
-		if crlf && merged != nil {
+		if crlf && merged != nil && !isBinary(merged.Content) {
 			merged = &file{bytes.ReplaceAll(merged.Content, []byte("\n"), []byte("\r\n")), merged.Exec}
 		}
 		if merged.equal(original) {
@@ -778,6 +784,7 @@ func (h hunk) force() string {
 		return h.theirs
 	}
 	result := lines(h.theirs)
+	fromUnit, toUnit := indentUnit(ours), indentUnit(result)
 	ops := diffLinesBy(base, ours, sameCode)
 	var previous string     // a última linha original mantida por ours
 	var previousOurs string // ela como está em ours
@@ -811,7 +818,7 @@ func (h hunk) force() string {
 			if chunk.first > 0 {
 				before = added[chunk.first-1]
 			}
-			at, inserted := placeExtraChunk(result, cursor, chunk, previous, previousOurs, nextKept, nextOurs, end == len(ops))
+			at, inserted := placeExtraChunk(result, cursor, chunk, previous, previousOurs, nextKept, nextOurs, fromUnit, toUnit, end == len(ops))
 			result = slices.Insert(result, at, inserted...)
 			commaBefore(result, at+len(inserted)-1)
 			commaAfter(result, at-1, hasComma(before))
@@ -824,25 +831,25 @@ func (h hunk) force() string {
 
 // placeExtraChunk escolhe onde encaixar chunk em result a partir de cursor e
 // devolve as linhas de chunk com a indentação ajustada à âncora encontrada.
-func placeExtraChunk(result []string, cursor int, chunk extraChunk, previous, previousOurs, nextKept, nextOurs string, atEnd bool) (int, []string) {
+func placeExtraChunk(result []string, cursor int, chunk extraChunk, previous, previousOurs, nextKept, nextOurs, fromUnit, toUnit string, atEnd bool) (int, []string) {
 	if chunk.beforeKey != "" {
 		if idx := findLineKey(result, cursor, chunk.beforeKey); idx >= 0 {
-			return idx, reindentExtraLines(chunk.lines, chunk.beforeLine, result[idx])
+			return idx, reindentExtraLines(chunk.lines, chunk.beforeLine, result[idx], fromUnit, toUnit)
 		}
 	}
 	if chunk.afterKey != "" {
 		if idx := findLineKey(result, cursor, chunk.afterKey); idx >= 0 {
-			return idx + 1, reindentExtraLines(chunk.lines, chunk.afterLine, result[idx])
+			return idx + 1, reindentExtraLines(chunk.lines, chunk.afterLine, result[idx], fromUnit, toUnit)
 		}
 	}
 	if nextKept != "" {
 		if idx := findCodeLine(result, cursor, nextKept); idx >= 0 {
-			return idx, reindentExtraLines(chunk.lines, nextOurs, result[idx])
+			return idx, reindentExtraLines(chunk.lines, nextOurs, result[idx], fromUnit, toUnit)
 		}
 	}
 	if previous != "" {
 		if idx := findCodeLine(result, cursor, previous); idx >= 0 {
-			return idx + 1, reindentExtraLines(chunk.lines, previousOurs, result[idx])
+			return idx + 1, reindentExtraLines(chunk.lines, previousOurs, result[idx], fromUnit, toUnit)
 		}
 	}
 	at := 0
@@ -858,7 +865,7 @@ func placeExtraChunk(result []string, cursor int, chunk extraChunk, previous, pr
 	}
 	if first, ok := edgeNonBlankLine(chunk.lines, true); ok && peer != "" && lineIndent(first) == lineIndent(peer) {
 		if neighbor, ok := nearestNonBlankLine(result, at); ok {
-			return at, reindentExtraLines(chunk.lines, peer, neighbor)
+			return at, reindentExtraLines(chunk.lines, peer, neighbor, fromUnit, toUnit)
 		}
 	}
 	return at, slices.Clone(chunk.lines)
@@ -939,10 +946,36 @@ func nearestNonBlankLine(list []string, at int) (string, bool) {
 	return edgeNonBlankLine(list[:min(max(at, 0), len(list))], false)
 }
 
+// indentUnit estima a unidade de indentação (tab ou menor quantidade de espaços
+// de um nível) usada em list.
+func indentUnit(list []string) string {
+	minSpaces := 0
+	for _, line := range list {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		ind := lineIndent(line)
+		if ind == "" {
+			continue
+		}
+		if strings.HasPrefix(ind, "\t") {
+			return "\t"
+		}
+		if !strings.Contains(ind, "\t") && (minSpaces == 0 || len(ind) < minSpaces) {
+			minSpaces = len(ind)
+		}
+	}
+	if minSpaces > 0 {
+		return strings.Repeat(" ", minSpaces)
+	}
+	return ""
+}
+
 // reindentExtraLines ajusta o recuo de chunk quando a linha âncora mudou de
-// indentação entre ours (sourceAnchor) e theirs (targetAnchor), preservando o
-// recuo relativo interno de blocos de várias linhas.
-func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor string) []string {
+// indentação entre ours (sourceAnchor) e theirs (targetAnchor), convertendo
+// também os níveis relativos internos quando a unidade de indentação mudou
+// (ex.: 4 espaços -> tabs ou 4 -> 2 espaços).
+func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor, fromUnit, toUnit string) []string {
 	cloned := slices.Clone(chunk)
 	if strings.TrimSpace(sourceAnchor) == "" || strings.TrimSpace(targetAnchor) == "" {
 		return cloned
@@ -951,9 +984,29 @@ func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor string) []str
 	if fromIndent == toIndent {
 		return cloned
 	}
+	convertExtra := func(extra string) string {
+		if extra == "" || fromUnit == "" || toUnit == "" || fromUnit == toUnit {
+			return extra
+		}
+		if len(extra)%len(fromUnit) == 0 {
+			levels := len(extra) / len(fromUnit)
+			if strings.Repeat(fromUnit, levels) == extra {
+				return strings.Repeat(toUnit, levels)
+			}
+		}
+		return extra
+	}
 	for i, line := range cloned {
-		if strings.TrimSpace(line) != "" && strings.HasPrefix(line, fromIndent) {
-			cloned[i] = toIndent + line[len(fromIndent):]
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if strings.HasPrefix(line, fromIndent) {
+			rest := line[len(fromIndent):]
+			extra := lineIndent(rest)
+			cloned[i] = toIndent + convertExtra(extra) + rest[len(extra):]
+		} else if fromUnit != "" && toUnit != "" && fromUnit != toUnit {
+			ind := lineIndent(line)
+			cloned[i] = convertExtra(ind) + line[len(ind):]
 		}
 	}
 	return cloned
@@ -1351,10 +1404,12 @@ func mergeManifest(base, ours, theirs manifest.Manifest, incompatible map[string
 			continue
 		}
 		if before := find(base, run.Key()); before != nil {
-			if sameRun(*before, run) { // saiu do template
+			if sameRun(*before, run) && !theirs.Has(run.Key()) { // saiu do template
 				continue
 			}
-			changed(run.Key())
+			if !sameRun(*before, run) {
+				changed(run.Key())
+			}
 		}
 		merged.Commands = append(merged.Commands, run)
 	}
@@ -1532,4 +1587,85 @@ func droppedFiles(base, ours, theirs manifest.Manifest) []string {
 		}
 	}
 	return files
+}
+
+// repairGoMod garante que um go.mod após merge/--force não fique com linhas de
+// dependência ou ")" órfãos fora de um bloco require (...) (ex.: depois que
+// "go mod tidy" agrupou diretivas "require" num bloco). Se o go.mod já estiver
+// válido, devolve content sem alterações.
+func repairGoMod(content []byte) []byte {
+	eol := "\n"
+	if isCRLF(content) {
+		eol = "\r\n"
+	}
+	text := strings.ReplaceAll(string(content), "\r\n", "\n")
+	trailing := strings.HasSuffix(text, "\n")
+	rawLines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+
+	isDirective := func(trimmed string) bool {
+		for _, kw := range []string{"module ", "go ", "toolchain ", "require ", "require(", "replace ", "replace(", "exclude ", "exclude(", "retract ", "retract(", "godebug ", "godebug(", "tool ", "tool("} {
+			if strings.HasPrefix(trimmed, kw) {
+				return true
+			}
+		}
+		return false
+	}
+	isOrphanDep := func(trimmed string) bool {
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") || trimmed == ")" || isDirective(trimmed) {
+			return false
+		}
+		fields := strings.Fields(trimmed)
+		return len(fields) >= 2 && strings.Contains(fields[0], ".") && strings.HasPrefix(fields[1], "v")
+	}
+
+	var out []string
+	inBlock := false
+	changed := false
+	for i := 0; i < len(rawLines); i++ {
+		line := rawLines[i]
+		trimmed := strings.TrimSpace(line)
+		if inBlock {
+			out = append(out, line)
+			if trimmed == ")" {
+				inBlock = false
+			}
+			continue
+		}
+		if strings.HasSuffix(trimmed, "(") && isDirective(trimmed) {
+			inBlock = true
+			out = append(out, line)
+			continue
+		}
+		if trimmed == ")" {
+			changed = true // parêntese fechando órfão sem bloco aberto
+			continue
+		}
+		if isOrphanDep(trimmed) {
+			changed = true
+			out = append(out, "require (")
+			for i < len(rawLines) {
+				cur := strings.TrimSpace(rawLines[i])
+				if cur == ")" {
+					break
+				}
+				if cur != "" && !strings.HasPrefix(cur, "//") && !isOrphanDep(cur) {
+					i--
+					break
+				}
+				out = append(out, rawLines[i])
+				i++
+			}
+			out = append(out, ")")
+			continue
+		}
+		out = append(out, line)
+	}
+	if !changed {
+		return content
+	}
+	res := strings.Join(out, eol)
+	if trailing && len(out) > 0 {
+		res += eol
+	}
+	return []byte(res)
 }

@@ -104,6 +104,10 @@ func originOf(m manifest.Manifest, name string) (remote.Remote, manifest.Templat
 		return origin, current, nil
 	}
 	if m.Template == nil {
+		if len(m.Packs) > 0 {
+			packs := slices.Sorted(maps.Keys(m.Packs))
+			return remote.Remote{}, manifest.Template{}, fmt.Errorf("o project.crud não diz de qual template este projeto veio; para pacotes registrados (%s), use --pack <pacote>, ou informe o template: crudding update --template <template> --from <versão>", strings.Join(packs, ", "))
+		}
 		return remote.Remote{}, manifest.Template{}, errors.New("o project.crud não diz de qual template este projeto veio; informe o template, baixado com crudding template pull, e a versão em que o projeto está: crudding update --template <template> --from <versão>")
 	}
 	origin := remote.Remote{URL: current.URL, Path: current.Path}
@@ -176,11 +180,11 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	m, err := command.Load(root)
+	raw, err := manifest.Read(root)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	origin, current, err := originOf(m, options.Template)
+	origin, current, err := originOf(raw, options.Template)
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
@@ -219,18 +223,41 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	next := current
 	next.Ref, next.Commit = target.Name, target.Commit
 	update := ProjectUpdate{Template: current.Name, From: current.Version(), To: next.Version()}
-	if m.Template != nil && *m.Template == current && (current.Commit == next.Commit || isLatest && repo.Contains(current.Commit, next.Commit)) {
+	if raw.Template != nil && *raw.Template == current && (current.Commit == next.Commit || isLatest && repo.Contains(current.Commit, next.Commit)) {
 		update.UpToDate, update.To = true, update.From
 		return update, nil
 	}
 
-	baseTree, baseManifest, theirsTree, theirsManifest, incompatible, outdated, err := generateBoth(repo, base.Commit, target.Commit, current.Name, m, readTargetHistory(root, target.Commit, m))
+	packDirs, cleanupPacks, err := checkoutProjectPacks(raw, "")
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	aligned := alignMigrations(root, baseTree, theirsTree)
-	renamePaths(&baseManifest, aligned)
-	renamePaths(&theirsManifest, aligned)
+	defer cleanupPacks()
+	var m manifest.Manifest
+	if len(packDirs) > 0 {
+		cat, err := command.OpenCatalogWithPacks(root, packDirs)
+		if err != nil {
+			return ProjectUpdate{}, err
+		}
+		m, err = command.LoadWithCatalog(root, cat)
+		cat.Close()
+		if err != nil {
+			return ProjectUpdate{}, err
+		}
+	} else {
+		m, err = command.Load(root)
+		if err != nil {
+			return ProjectUpdate{}, err
+		}
+	}
+
+	baseTree, baseManifest, theirsTree, theirsManifest, incompatible, outdated, err := generateBothWithPacks(repo, base.Commit, target.Commit, current.Name, m, readTargetHistory(root, target.Commit, m), packDirs, packDirs)
+	if err != nil {
+		return ProjectUpdate{}, err
+	}
+	alignedBase, alignedTheirs := alignMigrations(root, baseTree, theirsTree)
+	renamePaths(&baseManifest, alignedBase)
+	renamePaths(&theirsManifest, alignedTheirs)
 	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest)
 	if err != nil {
 		return ProjectUpdate{}, err
@@ -239,6 +266,10 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	keepMigrations(&changes)
 	renames := renumberMigrations(root, &changes)
 	merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, incompatible)
+	preserveSharedInserts(&changes, m, theirsManifest, merged)
+	if warn := warnDialectSwitch(root, m, merged); warn != "" {
+		warnings = append(warnings, warn)
+	}
 	merged.Template = &next
 	renamePaths(&merged, changes.renamed)
 	renamePaths(&merged, renames)
@@ -353,6 +384,22 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 		} else {
 			merged.Template = saved.From
 		}
+		if merged.Stack() != m.Stack() {
+			for _, run := range m.Commands {
+				if run.Line != "" && !baseManifest.Has(run.Key()) {
+					changes.warnings = append(changes.warnings, fmt.Sprintf("%s: foi adicionado depois do update (%s), mas o rollback voltou para %s; confira o código ou refaça com crudding remove/add", run.Key(), m.Stack(), merged.Stack()))
+				}
+			}
+		}
+		if broken := rollbackBrokenRequires(m, merged); len(broken) > 0 {
+			if !dryRun && !force {
+				first := broken[0]
+				return ProjectUpdate{}, fmt.Errorf("não dá para desfazer o update porque %s precisa de %q, que sairia no rollback; remova antes com: crudding remove %s (ou use crudding update <versão> para fazer downgrade)", first.owner, first.required, first.owner)
+			}
+			for _, dep := range broken {
+				changes.warnings = append(changes.warnings, fmt.Sprintf("%s: precisa de %q, que saiu no rollback; confira o código ou remova com crudding remove %s", dep.owner, dep.required, dep.owner))
+			}
+		}
 		renamePaths(&merged, changes.renamed)
 		if restored, err = manifest.Encode(merged); err != nil {
 			return ProjectUpdate{}, err
@@ -413,10 +460,12 @@ func readTargetHistory(root, targetCommit string, ours manifest.Manifest) target
 // replayPlan controla quais remoções e adições do projeto ours são refeitas numa
 // versão do template.
 type replayPlan struct {
-	allow   *replayTried // nil em base (permite todas); em theirs restringe ao que base tentou
-	history targetSnapshotHistory
-	skipRem map[string]bool
-	skipAdd map[string]bool
+	allow     *replayTried // nil em base (permite todas); em theirs restringe ao que base tentou
+	history   targetSnapshotHistory
+	skipRem   map[string]bool
+	skipAdd   map[string]bool
+	keepLines map[string]bool // comandos do template base mantidos em theirs porque um comando de ours depende deles
+	reapply   map[string]bool // nomes de comando do pacote a remover do template e reaplicar em base/theirs
 }
 
 type replayTried struct {
@@ -441,7 +490,7 @@ func (p replayPlan) allowsRemove(key string) bool {
 }
 
 func (p replayPlan) allowsAdd(line string) bool {
-	return p.allow == nil || p.allow.added[line]
+	return p.allow == nil || p.allow.added[line] || p.keepLines[line]
 }
 
 // generateBoth gera o projeto nas versões base e theirs do template, cada uma
@@ -455,29 +504,52 @@ func generateBoth(repo *remote.Repo, base, theirs, templateName string, ours man
 }
 
 func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest, history targetSnapshotHistory, basePacks, theirsPacks map[string]string) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
+	return generateBothWithPacksAndReapply(repo, base, theirs, templateName, ours, history, basePacks, theirsPacks, nil)
+}
+
+func generateBothWithPacksAndReapply(repo *remote.Repo, base, theirs, templateName string, ours manifest.Manifest, history targetSnapshotHistory, basePacks, theirsPacks map[string]string, reapply map[string]bool) (baseTree tree, baseManifest manifest.Manifest, theirsTree tree, theirsManifest manifest.Manifest, incompatible map[string]string, outdated []string, err error) {
 	skipRem, skipBaseAdd, skipTheirsAdd := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	keepLines, keepFailed := map[string]bool{}, map[string]bool{}
+	keptNotices := map[string]bool{}
 	incompatible = map[string]string{}
 	for {
 		var baseFailed, theirsFailed replayFailures
 		var own replayTried
 		var baseName string
-		basePlan := replayPlan{skipRem: skipRem, skipAdd: skipBaseAdd}
-		if baseTree, baseManifest, baseName, own, baseFailed, err = generateWithPacks(repo, base, templateName, ours, basePlan, basePacks); err != nil {
+		var customLayout map[string]string
+		basePlan := replayPlan{skipRem: skipRem, skipAdd: skipBaseAdd, reapply: reapply}
+		if baseTree, baseManifest, baseName, customLayout, own, baseFailed, err = generateWithPacks(repo, base, templateName, ours, basePlan, basePacks, nil); err != nil {
 			return
 		}
-		theirsPlan := replayPlan{allow: &own, history: history, skipRem: skipRem, skipAdd: skipTheirsAdd}
-		if theirsTree, theirsManifest, _, _, theirsFailed, err = generateWithPacks(repo, theirs, templateName, ours, theirsPlan, theirsPacks, baseName); err != nil {
+		theirsPlan := replayPlan{allow: &own, history: history, skipRem: skipRem, skipAdd: skipTheirsAdd, keepLines: keepLines, reapply: reapply}
+		if theirsTree, theirsManifest, _, _, _, theirsFailed, err = generateWithPacks(repo, theirs, templateName, ours, theirsPlan, theirsPacks, customLayout, baseName); err != nil {
 			return
 		}
 		if baseFailed.empty() && theirsFailed.empty() {
 			return
 		}
 		for line, failure := range theirsFailed.added {
+			if keepLines[line] {
+				delete(keepLines, line)
+				keepFailed[line] = true
+				continue
+			}
 			_, failedInBase := baseFailed.added[line]
 			if !failedInBase {
 				if theirsKey, ok := conflictingTemplateCommand(failure, theirsManifest); ok {
 					incompatible[line] = theirsKey
 					skipTheirsAdd[line] = true
+					continue
+				}
+				if dep, ok := removedTemplateDependency(failure, baseManifest, ours, theirsManifest); ok && !keepFailed[dep.Line] {
+					if !keepLines[dep.Line] {
+						keepLines[dep.Line] = true
+						notice := fmt.Sprintf("%s: saiu do template, mas foi mantido no projeto porque %s depende dele", dep.Key(), line)
+						if !keptNotices[notice] {
+							keptNotices[notice] = true
+							outdated = append(outdated, notice)
+						}
+					}
 					continue
 				}
 				outdated = append(outdated, fmt.Sprintf("%s: não roda na versão nova do template (%v); o código dele ficou como estava", line, failure))
@@ -495,6 +567,38 @@ func generateBothWithPacks(repo *remote.Repo, base, theirs, templateName string,
 		}
 		slices.Sort(outdated)
 	}
+}
+
+// removedTemplateDependency verifica se failure ocorreu porque um comando que
+// existia no template base (e em ours) saiu em theirs, devolvendo o comando
+// raiz correspondente para mantê-lo no projeto.
+func removedTemplateDependency(failure error, base, ours, theirs manifest.Manifest) (manifest.Run, bool) {
+	var missing *command.MissingRequirementError
+	if !errors.As(failure, &missing) || theirs.Has(missing.Required) {
+		return manifest.Run{}, false
+	}
+	root := rootTemplateCommand(base, missing.Required)
+	if root.Line == "" || !ours.Has(root.Key()) || theirs.Has(root.Key()) {
+		return manifest.Run{}, false
+	}
+	return root, true
+}
+
+func rootTemplateCommand(m manifest.Manifest, key string) manifest.Run {
+	if idx := m.Find(key); idx >= 0 && m.Commands[idx].Line != "" && !m.Commands[idx].Replayed {
+		return m.Commands[idx]
+	}
+	for _, run := range m.Commands {
+		if !run.Replayed && slices.Contains(run.Uses, key) {
+			if run.Line != "" {
+				return run
+			}
+			if parent := rootTemplateCommand(m, run.Key()); parent.Line != "" {
+				return parent
+			}
+		}
+	}
+	return manifest.Run{}
 }
 
 func conflictingTemplateCommand(failure error, theirs manifest.Manifest) (string, bool) {
@@ -515,60 +619,48 @@ func conflictingTemplateCommand(failure error, theirs manifest.Manifest) (string
 // plan: assim, o código que elas geraram também vai para a versão nova. As
 // migrações delas ficam de fora, porque já podem ter sido aplicadas. Devolve o
 // nome de origem no commit, as ações tentadas e as que falharam.
-func generateWithPacks(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, extraFrom ...string) (tree, manifest.Manifest, string, replayTried, replayFailures, error) {
-	files, m, sourceName, tried, failed, err := generateAt(repo, commit, templateName, ours, plan, packOverrides, extraFrom...)
+func generateWithPacks(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, packOverrides, customLayout map[string]string, extraFrom ...string) (tree, manifest.Manifest, string, map[string]string, replayTried, replayFailures, error) {
+	files, m, sourceName, computedLayout, tried, failed, err := generateAt(repo, commit, templateName, ours, plan, packOverrides, customLayout, extraFrom...)
 	if err != nil {
-		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, fmt.Errorf("template no commit %.8s: %w", commit, err)
+		return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, fmt.Errorf("template no commit %.8s: %w", commit, err)
 	}
-	return files, m, sourceName, tried, failed, nil
+	return files, m, sourceName, computedLayout, tried, failed, nil
 }
 
-func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, extraFrom ...string) (tree, manifest.Manifest, string, replayTried, replayFailures, error) {
+func generateAt(repo *remote.Repo, commit, templateName string, ours manifest.Manifest, plan replayPlan, packOverrides, customLayout map[string]string, extraFrom ...string) (tree, manifest.Manifest, string, map[string]string, replayTried, replayFailures, error) {
 	source, err := repo.Checkout(commit)
 	if err != nil {
-		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, err
+		return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, err
 	}
 	sourceName := readProjectName(source)
 	tmp, err := os.MkdirTemp("", "crudding-update-*")
 	if err != nil {
-		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, fmt.Errorf("criar pasta temporária: %w", err)
+		return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, fmt.Errorf("criar pasta temporária: %w", err)
 	}
 	defer os.RemoveAll(tmp)
 	saved, target := filepath.Join(tmp, "template"), filepath.Join(tmp, "projeto")
 	// Vêm do project.crud e entram nos caminhos.
 	for _, name := range []string{templateName, ours.Name} {
 		if err := project.ValidateName(name); err != nil {
-			return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, fmt.Errorf("%s: name %q: %w", manifest.FileName, name, err)
+			return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, fmt.Errorf("%s: name %q: %w", manifest.FileName, name, err)
 		}
 	}
 	if _, err := copyProject(source, saved, templateName, nil, extraFrom...); err != nil {
-		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, err
+		return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, err
 	}
 	if _, err := copyProject(saved, target, ours.Name, nil); err != nil {
-		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, err
+		return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, err
 	}
-	m, tried, failed, err := replayWithPacks(target, ours, plan, packOverrides)
+	m, computedLayout, tried, failed, err := replayWithPacksAndLayout(target, ours, plan, packOverrides, customLayout)
 	if err != nil {
-		return nil, manifest.Manifest{}, "", replayTried{}, replayFailures{}, err
+		return nil, manifest.Manifest{}, "", nil, replayTried{}, replayFailures{}, err
 	}
-	// O que os comandos do projeto guardam (migrações) não muda: fica de fora das
-	// duas versões, e o registro é o do projeto.
-	kept := map[string]bool{}
-	for index := range m.Commands {
-		run := &m.Commands[index]
-		if !run.Replayed {
-			continue
-		}
-		for _, rel := range run.Kept {
-			kept[rel] = true
-		}
-		run.Kept = nil
-		if own := ours.Find(run.Key()); own >= 0 {
-			run.Kept = ours.Commands[own].Kept
-		}
-	}
+	// O que os comandos do projeto já guardam (migrações existentes) não muda:
+	// fica de fora das duas versões, e o registro é o do projeto. Migrações novas
+	// trazidas pela versão nova da receita entram normalmente.
+	kept := preserveKeptMigrations(&m, ours)
 	files, err := readTreeFiltered(target, kept)
-	return files, m, sourceName, tried, failed, err
+	return files, m, sourceName, computedLayout, tried, failed, err
 }
 
 func readTreeFiltered(target string, skip map[string]bool) (tree, error) {
@@ -596,43 +688,77 @@ func readTreeFiltered(target string, skip map[string]bool) (tree, error) {
 // executa, cada uma sozinha, as linhas que ours digitou e root não tem (ver
 // generate), devolvendo o manifesto de root com o que elas fizeram marcado.
 func replayWithPacks(root string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string) (manifest.Manifest, replayTried, replayFailures, error) {
+	m, _, tried, failed, err := replayWithPacksAndLayout(root, ours, plan, packOverrides, nil)
+	return m, tried, failed, err
+}
+
+func replayWithPacksAndLayout(root string, ours manifest.Manifest, plan replayPlan, packOverrides, customLayout map[string]string) (manifest.Manifest, map[string]string, replayTried, replayFailures, error) {
 	tried := replayTried{removed: map[string]bool{}, added: map[string]bool{}}
 	failed := replayFailures{removed: map[string]error{}, added: map[string]error{}}
-	m, err := replayRemovals(root, ours, plan, &tried, &failed)
+	m, err := replayRemovals(root, ours, plan, packOverrides, &tried, &failed)
 	if err != nil {
-		return manifest.Manifest{}, replayTried{}, replayFailures{}, err
+		return manifest.Manifest{}, nil, replayTried{}, replayFailures{}, err
+	}
+	templateLayout := maps.Clone(m.Layout)
+	if customLayout == nil && len(ours.Layout) > 0 {
+		customLayout = map[string]string{}
+		for key, value := range ours.Layout {
+			if value != "" && value != templateLayout[key] {
+				customLayout[key] = value
+			}
+		}
+	}
+	if len(customLayout) > 0 {
+		if m.Layout == nil {
+			m.Layout = map[string]string{}
+		}
+		maps.Copy(m.Layout, customLayout)
+		if err := manifest.Write(root, m); err != nil {
+			return manifest.Manifest{}, nil, replayTried{}, replayFailures{}, err
+		}
 	}
 	m, err = replayAdditions(root, m, ours, plan, packOverrides, &tried, &failed)
 	if err != nil {
-		return manifest.Manifest{}, replayTried{}, replayFailures{}, err
+		return manifest.Manifest{}, nil, replayTried{}, replayFailures{}, err
 	}
-	return m, tried, failed, nil
+	// Restaura o layout original do template no manifesto retornado para que o
+	// mergeManifest continue enxergando base vs ours vs theirs corretamente.
+	m.Layout = templateLayout
+	return m, customLayout, tried, failed, nil
 }
 
-func replayRemovals(root string, ours manifest.Manifest, plan replayPlan, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {
-	m, err := command.Load(root)
+func replayRemovals(root string, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {
+	catalog, err := command.OpenCatalogWithPacks(root, packOverrides)
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+	defer catalog.Close()
+	m, err := command.LoadWithCatalog(root, catalog)
 	if err != nil {
 		return manifest.Manifest{}, err
 	}
 	for index := len(m.Commands) - 1; index >= 0; index-- {
 		run := m.Commands[index]
 		key := run.Key()
-		if ours.Has(key) || !plan.allowsRemove(key) {
+		shouldReapply := run.Line != "" && plan.reapply[run.Command] && ours.Has(key)
+		if !shouldReapply && (ours.Has(key) || !plan.allowsRemove(key)) {
 			continue
 		}
-		tried.removed[key] = true
-		if plan.skipRem[key] {
-			continue
+		if !shouldReapply {
+			tried.removed[key] = true
+			if plan.skipRem[key] {
+				continue
+			}
 		}
-		current, loadErr := command.Load(root)
+		current, loadErr := command.LoadWithCatalog(root, catalog)
 		if loadErr == nil && !current.Has(key) {
 			continue
 		}
-		if _, removeErr := command.Remove(root, run.Command, run.Name); removeErr != nil {
+		if _, removeErr := command.RemoveWithCatalog(root, catalog, run.Command, run.Name); removeErr != nil && !shouldReapply {
 			failed.removed[key] = removeErr
 		}
 	}
-	return command.Load(root)
+	return command.LoadWithCatalog(root, catalog)
 }
 
 func replayAdditions(root string, m, ours manifest.Manifest, plan replayPlan, packOverrides map[string]string, tried *replayTried, failed *replayFailures) (manifest.Manifest, error) {
@@ -749,11 +875,10 @@ func migrationName(rel string) (string, bool) {
 
 // alignMigrations dá às migrações das duas versões do template o caminho que elas
 // têm no projeto: um update anterior pode tê-las renumerado (renumberMigrations),
-// e com o número do template o update não as acharia (voltar a uma versão sem ela
-// a esqueceria sem aviso, e ir de novo a criaria outra vez). Só quando o projeto
-// tem uma só com o mesmo nome e nenhuma com o caminho do template. Muda base e
-// theirs e devolve os caminhos trocados, do template para o do projeto.
-func alignMigrations(root string, base, theirs tree) map[string]string {
+// ou a versão nova do template pode ter deslocado o número de uma migração ao
+// remover outra anterior. Sem alinhar por lado, a migração deslocada pareceria
+// removida e recriada (duplicada). Devolve os caminhos trocados em base e theirs.
+func alignMigrations(root string, base, theirs tree) (map[string]string, map[string]string) {
 	entries, _ := os.ReadDir(filepath.Join(root, migrationsDir))
 	project := map[string][]string{} // o nome sem o número -> os caminhos
 	for _, entry := range entries {
@@ -766,31 +891,157 @@ func alignMigrations(root string, base, theirs tree) map[string]string {
 		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 		return err == nil
 	}
-	aligned := map[string]string{}
-	for _, side := range []tree{base, theirs} {
+	alignSide := func(side tree) map[string]string {
+		aligned := map[string]string{}
 		for rel := range side {
 			name, ok := migrationName(rel)
 			if !ok || has(rel) || len(project[name]) != 1 {
 				continue
 			}
-			if to := project[name][0]; base[to] == nil && theirs[to] == nil {
+			if to := project[name][0]; side[to] == nil {
 				aligned[rel] = to
 			}
 		}
+		for from, to := range aligned {
+			side[to] = side[from]
+			delete(side, from)
+		}
+		return aligned
 	}
-	for from, to := range aligned {
-		for _, side := range []tree{base, theirs} {
-			if f, ok := side[from]; ok {
-				side[to] = f
-				delete(side, from)
+	alignedBase := alignSide(base)
+	alignedTheirs := alignSide(theirs)
+
+	// Se o projeto não tem o arquivo no disco (ex.: apagou após remover o CRUD),
+	// ainda alinha theirs com base quando o mesmo nome só mudou de número.
+	baseByName := map[string][]string{}
+	for rel := range base {
+		if name, ok := migrationName(rel); ok {
+			baseByName[name] = append(baseByName[name], rel)
+		}
+	}
+	extraTheirs := map[string]string{}
+	for rel := range theirs {
+		name, ok := migrationName(rel)
+		if !ok || base[rel] != nil || len(baseByName[name]) != 1 {
+			continue
+		}
+		if to := baseByName[name][0]; theirs[to] == nil {
+			extraTheirs[rel] = to
+		}
+	}
+	for from, to := range extraTheirs {
+		theirs[to] = theirs[from]
+		delete(theirs, from)
+		alignedTheirs[from] = to
+	}
+	return alignedBase, alignedTheirs
+}
+
+// preserveSharedInserts mantém linhas avulsas (Each: true, como imports Go
+// compartilhados por várias cópias de um comando) quando o template removeu a
+// receita/exemplo, mas um comando que continua no projeto ainda é dono da linha.
+func preserveSharedInserts(result *merge, ours, theirs, merged manifest.Manifest) {
+	kept := map[string]bool{}
+	for _, run := range merged.Commands {
+		kept[run.Key()] = true
+	}
+	needed := map[string][]manifest.Insert{}
+	for _, run := range ours.Commands {
+		if !kept[run.Key()] || theirs.Has(run.Key()) {
+			continue
+		}
+		for _, ins := range run.Inserts {
+			if ins.Each {
+				needed[ins.Path] = append(needed[ins.Path], ins)
 			}
 		}
 	}
-	return aligned
+	if len(needed) == 0 {
+		return
+	}
+	for index := range result.changes {
+		item := &result.changes[index]
+		inserts := needed[item.Path]
+		if len(inserts) == 0 || item.Before == nil || item.After == nil {
+			continue
+		}
+		after := item.After.Content
+		changed := false
+		for _, ins := range inserts {
+			if _, at := patch.FindMarked(after, ins.Count, ins.Mark); at >= 0 {
+				continue
+			}
+			beforeLines, at := patch.FindMarked(item.Before.Content, ins.Count, ins.Mark)
+			if at < 0 {
+				continue
+			}
+			after = restoreLines(item.Before.Content, after, beforeLines, at)
+			changed = true
+		}
+		if changed {
+			item.After = &file{Content: after, Exec: item.After.Exec}
+		}
+	}
+}
+
+// restoreLines recoloca block (que estava na linha at de before) em after, junto
+// à linha vizinha mais próxima de before que ainda existe em after.
+func restoreLines(before, after []byte, block []string, at int) []byte {
+	eol := "\n"
+	if isCRLF(after) {
+		eol = "\r\n"
+	}
+	norm := func(raw []byte) ([]string, bool) {
+		s := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		trailing := strings.HasSuffix(s, "\n")
+		s = strings.TrimSuffix(s, "\n")
+		if s == "" {
+			return nil, trailing
+		}
+		return strings.Split(s, "\n"), trailing
+	}
+	beforeLines, _ := norm(before)
+	afterLines, trailing := norm(after)
+	insertAt := len(afterLines)
+	found := false
+	for i := at - 1; i >= 0; i-- {
+		if strings.TrimSpace(beforeLines[i]) == "" {
+			continue
+		}
+		if idx := slices.Index(afterLines, beforeLines[i]); idx >= 0 {
+			insertAt = idx + 1
+			found = true
+			break
+		}
+	}
+	if !found {
+		for i := at + len(block); i < len(beforeLines); i++ {
+			if strings.TrimSpace(beforeLines[i]) == "" {
+				continue
+			}
+			if idx := slices.Index(afterLines, beforeLines[i]); idx >= 0 {
+				insertAt = idx
+				break
+			}
+		}
+	}
+	cleaned := make([]string, len(block))
+	for i, line := range block {
+		cleaned[i] = strings.TrimSuffix(line, "\r")
+	}
+	afterLines = slices.Insert(afterLines, insertAt, cleaned...)
+	out := strings.Join(afterLines, eol)
+	if trailing || len(afterLines) > 0 {
+		out += eol
+	}
+	return []byte(out)
 }
 
 // migrationsDir é a pasta das migrações, como na receita migration.
 const migrationsDir = "migrations"
+
+// IsMigration diz se rel é um arquivo na pasta de migrações.
+func IsMigration(rel string) bool { return isMigration(rel) }
 
 func isMigration(rel string) bool { return path.Dir(rel) == migrationsDir }
 
@@ -928,6 +1179,72 @@ func droppedRecipes(changes []change, m manifest.Manifest) []string {
 		}
 	}
 	return warnings
+}
+
+type brokenDep struct {
+	owner, required string
+}
+
+// rollbackBrokenRequires encontra comandos que continuam em merged (tipicamente
+// adicionados após o update) mas dependem (requires) de algo que existia em m e
+// sairia no rollback.
+func rollbackBrokenRequires(m, merged manifest.Manifest) []brokenDep {
+	ownerOf := func(key string) string {
+		var find func(k string) string
+		find = func(k string) string {
+			for _, run := range m.Commands {
+				if slices.Contains(run.Uses, k) {
+					return find(run.Key())
+				}
+			}
+			return k
+		}
+		return find(key)
+	}
+	var broken []brokenDep
+	for _, run := range merged.Commands {
+		idx := m.Find(run.Key())
+		if idx < 0 {
+			continue
+		}
+		for _, req := range m.Commands[idx].Requires {
+			if m.Has(req) && !merged.Has(req) {
+				dep := brokenDep{owner: ownerOf(run.Key()), required: req}
+				if !slices.Contains(broken, dep) {
+					broken = append(broken, dep)
+				}
+			}
+		}
+	}
+	return broken
+}
+
+// warnDialectSwitch avisa quando o update trocou o banco SQL do projeto (ex.:
+// mysql -> postgres), pois migrações já existentes continuam no dialeto antigo.
+func warnDialectSwitch(root string, before, after manifest.Manifest) string {
+	dbOf := func(m manifest.Manifest) string {
+		for _, run := range m.Commands {
+			if run.Command == "db" && run.Name != "" {
+				return run.Name
+			}
+		}
+		return ""
+	}
+	oldDB, newDB := dbOf(before), dbOf(after)
+	if oldDB == "" || newDB == "" || oldDB == newDB {
+		return ""
+	}
+	entries, err := os.ReadDir(filepath.Join(root, migrationsDir))
+	if err != nil {
+		return ""
+	}
+	hasSQL := slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return !e.IsDir() && strings.HasSuffix(e.Name(), ".sql")
+	})
+	if !hasSQL {
+		return ""
+	}
+	return fmt.Sprintf("o banco mudou de %s para %s, mas as migrações existentes em %s/ continuam no dialeto %s e não foram alteradas; ajuste-as à mão se necessário", oldDB, newDB, migrationsDir, oldDB)
 }
 
 // isManifest diz se rel guarda o manifesto, que é juntado à parte.

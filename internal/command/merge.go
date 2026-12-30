@@ -178,11 +178,18 @@ func (o *jsonObject) merge(values map[string]any, indent string, depth int) {
 // unmergeJSON tira de content os valores de values que continuam iguais, e os
 // objetos que ficarem vazios. changed são os caminhos dos que mudaram.
 func unmergeJSON(content []byte, values map[string]any) (result []byte, changed []string, err error) {
-	result, err = editJSON(content, func(object *jsonObject, indent string) { changed = object.unmerge(values, indent, 0, "") })
+	result, err = editJSON(content, func(object *jsonObject, indent string) { changed = object.unmerge(values, indent, 0, "", false) })
 	return result, changed, err
 }
 
-func (o *jsonObject) unmerge(values map[string]any, indent string, depth int, prefix string) (changed []string) {
+// ForceUnmergeJSON remove de content todas as chaves listadas em values, mesmo
+// que o valor atual no arquivo tenha sido alterado pelo usuário. Usado apenas em
+// cópias temporárias durante o crudding update --pack.
+func ForceUnmergeJSON(content []byte, values map[string]any) ([]byte, error) {
+	return editJSON(content, func(object *jsonObject, indent string) { object.unmerge(values, indent, 0, "", true) })
+}
+
+func (o *jsonObject) unmerge(values map[string]any, indent string, depth int, prefix string, force bool) (changed []string) {
 	for _, key := range sortedKeys(values) {
 		index := o.find(key)
 		if index < 0 {
@@ -191,15 +198,18 @@ func (o *jsonObject) unmerge(values map[string]any, indent string, depth int, pr
 		if nested, isObject := values[key].(map[string]any); isObject && len(nested) > 0 {
 			child, err := parseObject(o.members[index].value)
 			if err != nil {
-				changed = append(changed, prefix+key)
-				continue
+				if !force {
+					changed = append(changed, prefix+key)
+					continue
+				}
+			} else {
+				changed = append(changed, child.unmerge(nested, indent, depth+1, prefix+key+".", force)...)
+				if len(child.members) > 0 {
+					o.members[index].value = child.encode(indent, depth+1)
+					continue
+				}
 			}
-			changed = append(changed, child.unmerge(nested, indent, depth+1, prefix+key+".")...)
-			if len(child.members) > 0 {
-				o.members[index].value = child.encode(indent, depth+1)
-				continue
-			}
-		} else if !sameJSON(o.members[index].value, values[key]) {
+		} else if !force && !sameJSON(o.members[index].value, values[key]) {
 			changed = append(changed, prefix+key)
 			continue
 		}

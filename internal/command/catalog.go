@@ -130,15 +130,33 @@ func (c *Catalog) Close() {
 	}
 }
 
-// find devolve a origem e o caminho (sem extensão) da receita name.
+// find devolve a origem e o caminho (sem extensão) da receita name compatível
+// com language. Uma receita de prioridade maior com "languages" incompatível é
+// pulada para não sombrear outra fonte (ex.: builtin) da linguagem do projeto.
 func (c *Catalog) find(language, name string) (source, string, bool) {
+	var fallbackSrc source
+	var fallbackBase string
 	for _, src := range c.sources {
 		for _, dir := range languageDirs(language) {
 			base := path.Join(dir, name)
-			if info, err := fs.Stat(src.files, base+Ext); err == nil && !info.IsDir() {
-				return src, base, true
+			if info, err := fs.Stat(src.files, base+Ext); err != nil || info.IsDir() {
+				continue
 			}
+			if language != "" {
+				if content, err := fs.ReadFile(src.files, base+Ext); err == nil {
+					if recipe, err := parseRecipe(name, content); err == nil && len(recipe.Languages) > 0 && !slices.Contains(recipe.Languages, language) {
+						if fallbackBase == "" {
+							fallbackSrc, fallbackBase = src, base
+						}
+						continue
+					}
+				}
+			}
+			return src, base, true
 		}
+	}
+	if fallbackBase != "" {
+		return fallbackSrc, fallbackBase, true
 	}
 	return source{}, "", false
 }

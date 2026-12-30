@@ -30,6 +30,16 @@ type IncompatibleCommandError struct {
 
 func (e *IncompatibleCommandError) Error() string { return e.Message }
 
+// MissingRequirementError indica que um comando depende de outro (requires) que
+// ainda não está executado no projeto.
+type MissingRequirementError struct {
+	Required string
+	Provider string
+	Message  string
+}
+
+func (e *MissingRequirementError) Error() string { return e.Message }
+
 // Result é o que uma sequência de comandos mudou.
 type Result struct {
 	// Keys são as execuções, na ordem, incluindo as disparadas por use.
@@ -95,6 +105,38 @@ func (s *session) commit(steps func() error) (Result, error) {
 		err = errors.Join(err, fmt.Errorf("desfazer alterações: %w", rollbackErr))
 	}
 	return Result{}, err
+}
+
+// ExpectedInserts renderiza em memória (sem gravar nada em disco) os blocos de
+// insert gerados por line na versão atual do catálogo. Usado pelo update --pack
+// para localizar e limpar blocos editados pelo usuário em cópias temporárias.
+func ExpectedInserts(root string, catalog *Catalog, m manifest.Manifest, line string) ([]patch.Insert, error) {
+	tokens, err := manifest.SplitLine(line)
+	if err != nil {
+		return nil, err
+	}
+	recipe, err := catalog.Load(m.Language, tokens[0])
+	if err != nil {
+		return nil, err
+	}
+	values, err := recipe.parseArgs(tokens[1:])
+	if err != nil {
+		return nil, err
+	}
+	if values, err = recipe.complete(values, m); err != nil {
+		return nil, err
+	}
+	s := &session{root: root, m: m, catalog: catalog, replay: true}
+	scope, err := s.scope(recipe, values)
+	if err != nil {
+		return nil, err
+	}
+	run := manifest.Run{Command: recipe.Name, Name: recipe.runName(values), Line: line}
+	changes, err := s.build(recipe, scope, &run)
+	if err != nil {
+		return nil, err
+	}
+	return changes.Inserts, nil
 }
 
 // Add executa os comandos de steps, em ordem, no projeto em root. É tudo ou
@@ -181,7 +223,7 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 		}
 	}
 
-	if run.Uses, err = s.use(recipe, scope, key); err != nil {
+	if run.Uses, err = s.use(recipe, values, scope, key); err != nil {
 		return err
 	}
 	if len(run.Uses) > 0 {
@@ -237,12 +279,18 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 		return nil
 	}
 	if recipe.source != "" && recipe.source != ProjectLabel && recipe.source != BuiltinLabel {
-		if _, exists := s.m.Packs[recipe.source]; !exists {
-			if origin, ok := PackOrigin(recipe.source); ok {
+		if origin, ok := PackOrigin(recipe.source); ok {
+			if recorded, exists := s.m.Packs[recipe.source]; !exists {
 				if s.m.Packs == nil {
 					s.m.Packs = map[string]manifest.Template{}
 				}
 				s.m.Packs[recipe.source] = origin
+			} else if recorded.Commit != "" && origin.Commit != "" && recorded.Commit != origin.Commit {
+				fromArg := origin.Ref
+				if fromArg == "" {
+					fromArg = origin.Commit
+				}
+				appendNew(&s.result.Warnings, fmt.Sprintf("pacote %s: %s foi gerado da versão local %s, mas o %s registra %s; rode crudding commands update %s ou crudding update --pack %s --from %s", recipe.source, recipe.Name, origin.Version(), manifest.FileName, recorded.Version(), recipe.source, recipe.source, fromArg))
 			}
 		}
 	}
@@ -264,7 +312,7 @@ func (s *session) scope(recipe Recipe, values map[string]string) (*scope, error)
 // passam a ter mais de um dono. Os que o usuário rodou à parte são só dele. No
 // replay, não executa os que o lock de owner não tem: foram removidos à parte, ou a
 // receita só passou a usá-los depois.
-func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string, err error) {
+func (s *session) use(recipe Recipe, recipeValues map[string]string, scope *scope, owner string) (used []string, err error) {
 	for index, use := range recipe.Use {
 		label := fmt.Sprintf("use[%d]", index)
 		if ok, err := scope.when(label, use.When); err != nil || !ok {
@@ -292,6 +340,9 @@ func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string,
 			}
 		}
 		key := other.key(values)
+		if completed, cerr := other.complete(values, s.m); cerr == nil {
+			key = other.key(completed)
+		}
 		if s.m.Has(key) {
 			if usedBy(s.m.Commands, key) {
 				appendNew(&used, key)
@@ -305,6 +356,11 @@ func (s *session) use(recipe Recipe, scope *scope, owner string) (used []string,
 			return nil, fmt.Errorf("%s: %w", other.Name, err)
 		}
 		appendNew(&used, key)
+		// Atualiza o scope para que os próximos itens de use enxerguem vars
+		// publicados pelos comandos que acabaram de executar.
+		if scope, err = s.scope(recipe, recipeValues); err != nil {
+			return nil, err
+		}
 	}
 	return used, nil
 }
@@ -343,7 +399,12 @@ func (s *session) requires(recipe Recipe, scope *scope, values map[string]string
 	}
 	for _, key := range keys {
 		if !s.replay && !s.m.Has(key) {
-			return nil, fmt.Errorf("precisa de %q, que ainda não foi executado; rode antes: crudding add %s", key, s.provider(key))
+			provider := s.provider(key)
+			return nil, &MissingRequirementError{
+				Required: key,
+				Provider: provider,
+				Message:  fmt.Sprintf("precisa de %q, que ainda não foi executado; rode antes: crudding add %s", key, provider),
+			}
 		}
 	}
 	return keys, nil
@@ -440,7 +501,13 @@ func (s *session) build(recipe Recipe, scope *scope, run *manifest.Run) (patch.P
 			return p, fmt.Errorf("%s: %w", label, err)
 		}
 		if insert.Create != "" && !slices.ContainsFunc(run.Shared, func(file manifest.Shared) bool { return file.Path == into }) {
-			share(into, insert.Create)
+			if s.replay || !s.exists(into) || s.owned(into) {
+				created, err := scope.render(label+".create", insert.Create)
+				if err != nil {
+					return p, err
+				}
+				share(into, created)
+			}
 		}
 		lines, err := scope.lines(label, insert.From, insert.Lines)
 		if err != nil {

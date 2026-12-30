@@ -166,6 +166,10 @@ const skillRoot = ".agents/skills/crudding"
 
 // runSkill copia a skill embutida, por cima da que já existir.
 func runSkill(args []string, stdout io.Writer) error {
+	args, asJSON, err := splitJSONFlag(args)
+	if err != nil {
+		return err
+	}
 	if len(args) > 0 {
 		return fmt.Errorf("argumentos inesperados: %s", strings.Join(args, " "))
 	}
@@ -177,6 +181,7 @@ func runSkill(args []string, stdout io.Writer) error {
 	if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(skillRoot), "references")); err != nil {
 		return fmt.Errorf("limpar a skill anterior: %w", err)
 	}
+	var installed []string
 	err = fs.WalkDir(crudding.Skill, skillRoot, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -189,12 +194,19 @@ func runSkill(args []string, stdout io.Writer) error {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(target), 0o755), os.WriteFile(target, content, 0o644)); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "  %s\n", name)
+		installed = append(installed, name)
+		if !asJSON {
+			fmt.Fprintf(stdout, "  %s\n", name)
+		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("instalar a skill: %w", err)
 	}
-	fmt.Fprintf(stdout, "Skill do crudding instalada em %s\n", filepath.Join(root, filepath.FromSlash(skillRoot)))
+	dest := filepath.Join(root, filepath.FromSlash(skillRoot))
+	if asJSON {
+		return writeJSON(stdout, map[string]any{"command": "skill", "path": dest, "files": installed})
+	}
+	fmt.Fprintf(stdout, "Skill do crudding instalada em %s\n", dest)
 	return nil
 }
