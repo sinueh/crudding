@@ -105,7 +105,7 @@ func outlineGo(content []byte, private bool) []string {
 var (
 	pythonClass     = regexp.MustCompile(`^class ([A-Za-z]\w*)`)
 	pythonAttribute = regexp.MustCompile(`^    ([a-z]\w*: [^=]+)`)
-	pythonFunction  = regexp.MustCompile(`^(    )?def ([a-z]\w*)(\(.*):$`)
+	pythonFunction  = regexp.MustCompile(`^(    )?(async )?def ([a-z]\w*)(\(.*):$`)
 )
 
 // outlinePython lista as classes com os atributos e as funções e os métodos
@@ -115,11 +115,13 @@ func outlinePython(content string) []string {
 	class, open := "", false // open: a última linha é a da classe e ainda recebe atributos
 	signature := ""          // def aberto numa linha anterior
 	for _, line := range strings.Split(content, "\n") {
-		if signature != "" || strings.HasPrefix(strings.TrimSpace(line), "def ") && !strings.HasSuffix(line, ":") {
+		trimmed := strings.TrimSpace(line)
+		isDefStart := strings.HasPrefix(trimmed, "def ") || strings.HasPrefix(trimmed, "async def ")
+		if signature != "" || isDefStart && !strings.HasSuffix(line, ":") {
 			if signature == "" {
 				signature = line
 			} else {
-				signature += " " + strings.TrimSpace(line)
+				signature += " " + trimmed
 			}
 			if !strings.HasSuffix(line, ":") {
 				continue
@@ -136,14 +138,14 @@ func outlinePython(content string) []string {
 			class, open = "", false
 		}
 		if match := pythonFunction.FindStringSubmatch(line); match != nil {
-			name := match[2]
+			name := match[3]
 			if match[1] != "" {
 				if class == "" {
 					continue // função dentro de outra
 				}
 				name = class + "." + name
 			}
-			lines, open = append(lines, "def "+name+match[3]), false
+			lines, open = append(lines, match[2]+"def "+name+match[4]), false
 			continue
 		}
 		if match := pythonAttribute.FindStringSubmatch(line); match != nil && open {
@@ -158,28 +160,50 @@ func outlinePython(content string) []string {
 }
 
 var (
-	nodeFunction  = regexp.MustCompile(`^export ((?:async )?function \w+.*) \{$`)
-	nodeClass     = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{$`)
-	nodeInterface = regexp.MustCompile(`^export interface (\w+[^{]*) \{$`)
-	nodeMethod    = regexp.MustCompile(`^  (?:async )?([a-zA-Z]\w*\(.*) \{$`)
+	nodeFunction       = regexp.MustCompile(`^export ((?:async )?function \w+.*) \{$`)
+	nodeClass          = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{$`)
+	nodeEmptyClass     = regexp.MustCompile(`^(?:export )?(class \w+[^{]*) \{\s*\}$`)
+	nodeInterface      = regexp.MustCompile(`^export interface (\w+[^{]*) \{$`)
+	nodeMethod         = regexp.MustCompile(`^  (?:async )?([a-zA-Z]\w*\(.*) \{(?:\s*\})?$`)
+	nodeMethodMulti    = regexp.MustCompile(`^  (?:async )?[a-zA-Z]\w*\(`)
+	nodeFunctionMulti  = regexp.MustCompile(`^export (?:async )?function \w+\(`)
 )
 
 // outlineNode lista as funções, as interfaces e as classes exportadas de um módulo JS ou
-// TS, com os métodos públicos. Conta com a formatação do código gerado: uma
-// assinatura por linha e o corpo indentado com dois espaços.
+// TS, com os métodos públicos. Conta com a formatação do código gerado: o corpo
+// indentado com dois espaços.
 func outlineNode(content string) []string {
 	var lines, members []string
-	header := "" // class ou interface aberta
+	header := ""    // class ou interface aberta
+	signature := "" // assinatura multilinha aberta
 	for _, line := range strings.Split(content, "\n") {
 		if code, _, ok := strings.Cut(line, "; // "); ok {
 			line = code + ";"
+		}
+		if signature != "" {
+			signature += " " + strings.TrimSpace(line)
+			if !strings.HasSuffix(strings.TrimSpace(line), "{") && !strings.HasSuffix(strings.TrimSpace(line), "{}") {
+				continue
+			}
+			line = strings.NewReplacer("( ", "(", ", )", ")").Replace(signature)
+			signature = ""
+		} else {
+			trimmed := strings.TrimSpace(line)
+			startsFunc := nodeFunctionMulti.MatchString(line)
+			startsMethod := strings.HasPrefix(header, "class ") && nodeMethodMulti.MatchString(line)
+			if (startsFunc || startsMethod) && !strings.HasSuffix(trimmed, "{") && !strings.HasSuffix(trimmed, "{}") && !strings.HasSuffix(trimmed, ";") {
+				signature = line
+				continue
+			}
 		}
 		if line == "}" && header != "" {
 			lines = append(lines, header+" { "+strings.Join(members, "; ")+" }")
 			header, members = "", nil
 			continue
 		}
-		if class := nodeClass.FindStringSubmatch(line); class != nil {
+		if empty := nodeEmptyClass.FindStringSubmatch(line); empty != nil {
+			lines = append(lines, empty[1]+" {}")
+		} else if class := nodeClass.FindStringSubmatch(line); class != nil {
 			header = class[1]
 		} else if contract := nodeInterface.FindStringSubmatch(line); contract != nil {
 			header = "interface " + contract[1]

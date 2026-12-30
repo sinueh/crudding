@@ -773,3 +773,25 @@ func TestSkillCommandSupportsJSON(t *testing.T) {
 	}
 }
 
+// outline extrai async def em Python e funções multilinha / classes de 1 linha /
+// métodos de 1 linha em TypeScript.
+func TestOutlinePythonAsyncAndNodeMultiline(t *testing.T) {
+	root := customProject(t, map[string]string{
+		"show.crud": `{"files":[{"from":"mod.py","to":"mod.py"},{"from":"mod.ts","to":"mod.ts"}],"outline":["mod.py","mod.ts"]}`,
+		"show/mod.py": "class Service:\n    async def async_method(self, x: int) -> str:\n        return str(x)\n\nasync def top_async(y: str) -> None:\n    pass\n",
+		"show/mod.ts": "export class CustomError extends Error {}\n\nexport class Svc {\n  async run(id: string): Promise<void> {}\n}\n\nexport async function fetchThing(\n  id: string,\n  force: boolean,\n): Promise<void> {\n}\n",
+	})
+	t.Chdir(root)
+	res := runJSON(t, "add", "show")
+	py := strings.Join(res.Outline["mod.py"], "\n")
+	if !strings.Contains(py, "async def Service.async_method(self, x: int) -> str") || !strings.Contains(py, "async def top_async(y: str) -> None") {
+		t.Errorf("outline Python perdeu async def:\n%s", py)
+	}
+	ts := strings.Join(res.Outline["mod.ts"], "\n")
+	if !strings.Contains(ts, "class CustomError extends Error {}") ||
+		!strings.Contains(ts, "run(id: string): Promise<void>") ||
+		!strings.Contains(ts, "async function fetchThing(id: string, force: boolean): Promise<void>") {
+		t.Errorf("outline TS incompleto:\n%s", ts)
+	}
+}
+
