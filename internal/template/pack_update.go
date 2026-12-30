@@ -14,7 +14,6 @@ import (
 
 	"github.com/sinueh/crudding/internal/command"
 	"github.com/sinueh/crudding/internal/manifest"
-	"github.com/sinueh/crudding/internal/patch"
 	"github.com/sinueh/crudding/internal/remote"
 )
 
@@ -518,7 +517,7 @@ func generateInitWithPacks(root string, ours manifest.Manifest, packCmds map[str
 
 // stripPackFromCopy remove os comandos de packCmds (e qualquer comando que
 // dependa deles por requires) de copyDir, limpando na cópia temporária chaves
-// JSON e blocos de inserts editados pelo usuário que command.Remove preserva.
+// JSON editadas pelo usuário que command.Remove preserva.
 func stripPackFromCopy(copyDir string, ours manifest.Manifest, packCmds map[string]bool, basePacks map[string]string) error {
 	baseCat, err := command.OpenCatalogWithPacks(copyDir, basePacks)
 	if err != nil {
@@ -577,96 +576,7 @@ func stripPackFromCopy(copyDir string, ours manifest.Manifest, packCmds map[stri
 		}
 	}
 
-	// Também limpa na cópia temporária blocos de inserts editados pelo usuário
-	// que command.Remove não encontrou pela marca original (evitando duplicação
-	// de blocos ao reaplicar o pacote em v1 e v2).
-	for _, run := range removedRuns {
-		hasUnmatched := false
-		for _, ins := range run.Inserts {
-			if ins.Each || ins.Count <= 0 {
-				continue
-			}
-			content, err := os.ReadFile(filepath.Join(copyDir, filepath.FromSlash(ins.Path)))
-			if err != nil {
-				continue
-			}
-			if _, at := patch.FindMarked(content, ins.Count, ins.Mark); at < 0 {
-				hasUnmatched = true
-				break
-			}
-		}
-		if !hasUnmatched {
-			continue
-		}
-		expected, err := command.ExpectedInserts(copyDir, baseCat, ours, run.Line)
-		if err != nil {
-			continue
-		}
-		for _, exp := range expected {
-			if len(exp.Lines) == 0 {
-				continue
-			}
-			targetPath := filepath.Join(copyDir, filepath.FromSlash(exp.Path))
-			content, err := os.ReadFile(targetPath)
-			if err != nil {
-				continue
-			}
-			if cleaned, ok := removeSimilarBlock(content, exp.Marker, exp.Lines); ok {
-				_ = os.WriteFile(targetPath, cleaned, 0o644)
-			}
-		}
-	}
 	return nil
-}
-
-// removeSimilarBlock encontra, antes de marker em content, uma janela contígua
-// de linhas muito semelhante a expected (bloco inserido pelo pacote e editado
-// pelo usuário) e a remove da cópia temporária.
-func removeSimilarBlock(content []byte, marker string, expected []string) ([]byte, bool) {
-	eol := "\n"
-	if isCRLF(content) {
-		eol = "\r\n"
-	}
-	text := strings.ReplaceAll(string(content), "\r\n", "\n")
-	trailing := strings.HasSuffix(text, "\n")
-	fileLines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	limit := len(fileLines)
-	if marker != "" {
-		for i, line := range fileLines {
-			if strings.Contains(line, marker) {
-				limit = i
-				break
-			}
-		}
-	}
-	n := len(expected)
-	if n == 0 || limit < n {
-		return nil, false
-	}
-	norm := func(s string) string { return strings.TrimSpace(s) }
-	bestAt, bestScore := -1, 0.5
-	for start := 0; start <= limit-n; start++ {
-		matches := 0
-		for j := 0; j < n; j++ {
-			if norm(fileLines[start+j]) == norm(expected[j]) {
-				matches++
-			}
-		}
-		score := float64(matches) / float64(n)
-		// Para blocos curtos (2 linhas), exige pelo menos 1 linha igual; para maiores, > 0.5.
-		if score > bestScore || (n == 2 && matches == 1 && bestAt < 0 && norm(fileLines[start]) == norm(expected[0])) {
-			bestAt, bestScore = start, score
-		}
-	}
-	if bestAt < 0 {
-		return nil, false
-	}
-	remaining := slices.Delete(slices.Clone(fileLines), bestAt, bestAt+n)
-	out := strings.Join(remaining, eol)
-	if trailing && (len(remaining) > 0 || out != "") {
-		out += eol
-	}
-	return []byte(out), true
 }
 
 func preserveKeptMigrations(m *manifest.Manifest, ours manifest.Manifest) map[string]bool {

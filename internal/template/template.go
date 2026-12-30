@@ -678,8 +678,10 @@ func renameRecipe(rename *project.WordReplacer, content []byte) []byte {
 			r.objectList(value, "name", "type", "inherit", "refs", "required")
 		case "use":
 			r.useList(value)
-		case "files", "inserts", "append", "merge":
+		case "files", "append", "merge":
 			r.objectList(value, "from")
+		case "slots":
+			r.objectMap(value, "from")
 		case "vars":
 			r.mapValues(value)
 		case "edit":
@@ -751,6 +753,23 @@ func (r *recipeRenamer) objectList(value any, skipFields ...string) {
 			for field, fieldVal := range obj {
 				if !slices.Contains(skipFields, field) {
 					obj[field] = r.any(fieldVal)
+				}
+			}
+		}
+	}
+}
+
+// objectMap renomeia os campos dos objetos dentro de um mapa JSON, pulando skipFields.
+func (r *recipeRenamer) objectMap(value any, skipFields ...string) {
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	for _, item := range obj {
+		if inner, ok := item.(map[string]any); ok {
+			for field, fieldVal := range inner {
+				if !slices.Contains(skipFields, field) {
+					inner[field] = r.any(fieldVal)
 				}
 			}
 		}
