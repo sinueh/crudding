@@ -562,17 +562,6 @@ func preserveKeptMigrations(m *manifest.Manifest, ours manifest.Manifest) map[st
 // ou no projeto (ex.: template v3 e pack v3 definindo a mesma dependência ou
 // script em package.json com valores diferentes), reportando-as como conflito.
 func packMergeOverwriteConflicts(baseTree, theirsTree tree, baseManifest, theirsManifest manifest.Manifest, existing []Conflict) []Conflict {
-	baseMerged := map[string]map[string]bool{}
-	for _, run := range baseManifest.Commands {
-		if len(run.Merged) == 0 {
-			continue
-		}
-		set := map[string]bool{}
-		for _, rel := range run.Merged {
-			set[rel] = true
-		}
-		baseMerged[run.Key()] = set
-	}
 	overwrittenFiles := map[string]bool{}
 	ownedByPack := map[string]map[string]bool{}
 	for _, run := range theirsManifest.Commands {
@@ -580,9 +569,7 @@ func packMergeOverwriteConflicts(baseTree, theirsTree tree, baseManifest, theirs
 			continue
 		}
 		for _, rel := range run.Merged {
-			if !baseMerged[run.Key()][rel] {
-				overwrittenFiles[rel] = true
-			}
+			overwrittenFiles[rel] = true
 		}
 		for _, m := range run.Merges {
 			if ownedByPack[m.Path] == nil {

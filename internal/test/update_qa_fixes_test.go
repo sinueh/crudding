@@ -915,3 +915,48 @@ func TestUpdateAllDetectsConflictingPackageJSONKeysBetweenTemplateAndPack(t *tes
 	}
 }
 
+// Mesmo quando o pack v1 já tinha package.json em run.Merged (sobrescrevendo
+// outra chave), uma nova colisão na v2 entre template e pack é detectada.
+func TestUpdateAllDetectsPackJSONConflictWhenAlreadyMergedInV1(t *testing.T) {
+	packsDir := t.TempDir()
+	t.Setenv(command.UserDirEnv, packsDir)
+	templatesDir(t)
+
+	packRepo, commitPack := gitRepo(t, map[string]string{
+		"tooling.crud":      `{"merge":[{"into":"package.json","value":{"scripts":{"dev":"pack-dev"}}}]}`,
+		"tooling/dummy.txt": "",
+	})
+	gitTag(t, packRepo, "v1")
+	writeFile(t, packRepo, "tooling.crud", `{"merge":[{"into":"package.json","value":{"scripts":{"dev":"pack-dev","test":"pack-test-v2"}}}]}`)
+	commitPack()
+	gitTag(t, packRepo, "v2")
+	runOK(t, "commands", "pull", "file://"+packRepo, "tools", "--ref", "v1")
+
+	tplRepo, commitTpl := gitRepo(t, map[string]string{
+		"project.crud": `{"version": 3, "name": "tpl-t", "layout": {}, "commands": []}`,
+		"package.json": "{\n  \"name\": \"tpl-t\",\n  \"scripts\": {\n    \"dev\": \"tpl-dev\"\n  }\n}\n",
+	})
+	gitTag(t, tplRepo, "v1")
+	writeFile(t, tplRepo, "package.json", "{\n  \"name\": \"tpl-t\",\n  \"scripts\": {\n    \"dev\": \"tpl-dev\",\n    \"test\": \"tpl-test-v2\"\n  }\n}\n")
+	commitTpl()
+	gitTag(t, tplRepo, "v2")
+	runOK(t, "template", "pull", "file://"+tplRepo, "tpl-t", "--ref", "v1")
+
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-t", "app-t")
+	root := filepath.Join(work, "app-t")
+	t.Chdir(root)
+	runOK(t, "add", "tooling")
+	before := readTree(t, root)
+
+	code, stdout, _ := runCLI("update", "--all", "--json")
+	if code == 0 {
+		t.Fatalf("esperado conflito em scripts.test mesmo com package.json já em merged na v1; stdout=%s", stdout)
+	}
+	assertSameTree(t, before, readTree(t, root))
+	if !strings.Contains(stdout, "scripts.test") {
+		t.Errorf("conflito não citou scripts.test:\n%s", stdout)
+	}
+}
+
