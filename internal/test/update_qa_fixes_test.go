@@ -1250,3 +1250,33 @@ func TestRollbackBlocksWhenPostUpdateCommandRequiresRemovedPiece(t *testing.T) {
 	}
 }
 
+// Quando o update --force troca o banco SQL do projeto (ex.: db mysql -> db
+// postgres), avisa que as migrações existentes permanecem no dialeto antigo.
+func TestUpdateForceWarnsWhenDBDialectChangesWithExistingMigrations(t *testing.T) {
+	templatesDir(t)
+	v1Tree := readTree(t, newProject(t, goLayered, ""))
+	maps.DeleteFunc(v1Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, v1Tree)
+	gitTag(t, repo, "v1")
+
+	v2Tree := readTree(t, newProject(t, goLayered, "db postgres"))
+	maps.DeleteFunc(v2Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	replaceWorktree(t, repo, v2Tree)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "tpl-db", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-db", "proj-db")
+	root := filepath.Join(work, "proj-db")
+	t.Chdir(root)
+
+	mustAdd(t, root, "db mysql -- crud product name:str")
+	got := runUpdate(t, "v2", "--force")
+	if !slices.ContainsFunc(got.Warnings, func(w string) bool {
+		return strings.Contains(w, "mysql") && strings.Contains(w, "postgres") && strings.Contains(w, "migrations/")
+	}) {
+		t.Errorf("esperado aviso de dialeto das migrações, got %v", got.Warnings)
+	}
+}

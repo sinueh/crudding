@@ -267,6 +267,9 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	renames := renumberMigrations(root, &changes)
 	merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, incompatible)
 	preserveSharedInserts(&changes, m, theirsManifest, merged)
+	if warn := warnDialectSwitch(root, m, merged); warn != "" {
+		warnings = append(warnings, warn)
+	}
 	merged.Template = &next
 	renamePaths(&merged, changes.renamed)
 	renamePaths(&merged, renames)
@@ -1214,6 +1217,34 @@ func rollbackBrokenRequires(m, merged manifest.Manifest) []brokenDep {
 		}
 	}
 	return broken
+}
+
+// warnDialectSwitch avisa quando o update trocou o banco SQL do projeto (ex.:
+// mysql -> postgres), pois migrações já existentes continuam no dialeto antigo.
+func warnDialectSwitch(root string, before, after manifest.Manifest) string {
+	dbOf := func(m manifest.Manifest) string {
+		for _, run := range m.Commands {
+			if run.Command == "db" && run.Name != "" {
+				return run.Name
+			}
+		}
+		return ""
+	}
+	oldDB, newDB := dbOf(before), dbOf(after)
+	if oldDB == "" || newDB == "" || oldDB == newDB {
+		return ""
+	}
+	entries, err := os.ReadDir(filepath.Join(root, migrationsDir))
+	if err != nil {
+		return ""
+	}
+	hasSQL := slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return !e.IsDir() && strings.HasSuffix(e.Name(), ".sql")
+	})
+	if !hasSQL {
+		return ""
+	}
+	return fmt.Sprintf("o banco mudou de %s para %s, mas as migrações existentes em %s/ continuam no dialeto %s e não foram alteradas; ajuste-as à mão se necessário", oldDB, newDB, migrationsDir, oldDB)
 }
 
 // isManifest diz se rel guarda o manifesto, que é juntado à parte.
