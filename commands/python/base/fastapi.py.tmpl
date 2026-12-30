@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-# crudding:imports
+{{slot "imports"}}
 
 app = FastAPI(title="{{.Project.Name}}")
 
@@ -9,7 +9,7 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-# crudding:routes
+{{slot "routes"}}
 
 if __name__ == "__main__":
     import uvicorn

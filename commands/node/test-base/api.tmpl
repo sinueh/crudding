@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after } from "node:test";
 // Estes preparam o ambiente: vêm antes de qualquer import da aplicação.
 import "./setup.js";
-// crudding:test-database
+{{slot "test-database"}}
 import { routes } from "{{importPath $here .Layout.routes}}";
 import { startServer } from "{{importPath $here .Layout.server}}";
 

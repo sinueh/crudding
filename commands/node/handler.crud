@@ -9,10 +9,10 @@
   ],
   "requires": ["{{template \"check-read\" .}}", "service {{.name}}", "{{if include \"protected\" .}}auth{{end}}", "{{if installed \"base\"}}base{{end}}"],
   "files": [{ "from": "handler.tmpl", "to": "{{.Layout.handler}}" }],
-  "inserts": [
-    { "into": "{{.Layout.routes}}", "marker": "// crudding:imports", "unique": true, "from": "imports.tmpl" },
-    { "into": "{{.Layout.routes}}", "marker": "// crudding:routes", "from": "routes.tmpl" }
-  ],
+  "slots": {
+    "imports": { "unique": true, "from": "imports.tmpl" },
+    "routes": { "from": "routes.tmpl" }
+  },
   "routes": [
     "POST /{{.name}}",
     "GET /{{.name}}",

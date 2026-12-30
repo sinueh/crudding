@@ -1,5 +1,5 @@
 {
-  "summary": "esqueleto do projeto: servidor HTTP, rotas e os markers dos outros comandos",
+  "summary": "esqueleto do projeto: servidor HTTP, rotas e os slots dos outros comandos",
   "once": true,
   "files": [
     { "from": "package.json.tmpl", "to": "package.json" },

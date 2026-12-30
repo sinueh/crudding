@@ -1,7 +1,7 @@
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
-# crudding:imports
+{{slot "imports"}}
 
 
 def handle_health(handler, method: str, parts: list[str]) -> None:
@@ -11,7 +11,7 @@ def handle_health(handler, method: str, parts: list[str]) -> None:
 # Primeiro trecho do caminho -> função(handler, método, resto do caminho).
 ROUTES = {
     "health": handle_health,
-    # crudding:routes
+    {{slot "routes"}}
 }
 
 

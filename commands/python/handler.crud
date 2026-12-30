@@ -10,10 +10,10 @@
   "requires": ["{{template \"check-read\" .}}", "service {{.name}}", "{{if include \"protected\" .}}auth{{end}}", "{{if installed \"base\"}}base{{end}}"],
   "files": [{ "from": "{{.Project.Framework}}.py.tmpl", "to": "{{.Layout.handler}}" }],
   "packages": ["{{.Layout.handler.Dir}}"],
-  "inserts": [
-    { "into": "{{.Layout.main}}", "marker": "# crudding:imports", "unique": true, "from": "imports.tmpl" },
-    { "into": "{{.Layout.main}}", "marker": "# crudding:routes", "from": "routes.tmpl" }
-  ],
+  "slots": {
+    "imports": { "unique": true, "from": "imports.tmpl" },
+    "routes": { "from": "routes.tmpl" }
+  },
   "routes": [
     "POST /{{.name}}/",
     "GET /{{.name}}/",
