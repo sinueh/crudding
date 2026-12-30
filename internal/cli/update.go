@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -182,6 +183,7 @@ func runUpdateAll(root string, m manifest.Manifest, base template.UpdateOptions,
 	}
 
 	var results []updateSummary
+	var textOut bytes.Buffer
 	applied := 0
 	rollbackApplied := func() error {
 		var errs []error
@@ -226,16 +228,17 @@ func runUpdateAll(root string, m manifest.Manifest, base template.UpdateOptions,
 			continue
 		}
 		if index > 0 {
-			fmt.Fprintln(stdout)
+			fmt.Fprintln(&textOut)
 		}
-		if err := writeUpdate("update", root, update, opt, stdout, false); err != nil {
+		if err := writeUpdate("update", root, update, opt, &textOut, false); err != nil {
 			return err
 		}
 	}
 	if asJSON {
 		return writeJSON(stdout, map[string]any{"command": "update", "updates": results})
 	}
-	return nil
+	_, err := stdout.Write(textOut.Bytes())
+	return err
 }
 
 func updateAllConflicts(root string, previews []template.ProjectUpdate, targets []template.UpdateOptions, stdout io.Writer, asJSON bool) error {

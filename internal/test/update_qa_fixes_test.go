@@ -908,4 +908,10 @@ func TestUpdateAllDetectsConflictingPackageJSONKeysBetweenTemplateAndPack(t *tes
 	if !strings.Contains(stdout, "dependencies.shared-pkg") || !strings.Contains(stdout, "scripts.check") {
 		t.Errorf("conflito em package.json não detalhou as chaves conflitantes:\n%s", stdout)
 	}
+	// No modo texto, falha no 2º alvo não imprime sucesso do 1º alvo em stdout.
+	code2, textOut, _ := runCLI("update", "--all")
+	if code2 == 0 || strings.Contains(textOut, "Confira as mudanças") {
+		t.Errorf("update --all em texto não deveria imprimir sucesso do 1º alvo ao falhar: code=%d stdout=%q", code2, textOut)
+	}
 }
+
