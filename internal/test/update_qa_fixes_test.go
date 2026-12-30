@@ -1212,3 +1212,41 @@ func TestForceMergeAndRollbackKeepGoModValidAfterTidy(t *testing.T) {
 	}
 }
 
+// Rollback recusa (sem --force) quando um comando adicionado depois do update
+// depende (requires) de algo que o update trouxe (ex.: auth ou db postgres).
+func TestRollbackBlocksWhenPostUpdateCommandRequiresRemovedPiece(t *testing.T) {
+	templatesDir(t)
+	v1Tree := readTree(t, newProject(t, goLayered, "db postgres"))
+	maps.DeleteFunc(v1Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, v1Tree)
+	gitTag(t, repo, "v1")
+
+	v2Tree := readTree(t, newProject(t, goLayered, "db postgres -- auth --refresh"))
+	maps.DeleteFunc(v2Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	replaceWorktree(t, repo, v2Tree)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "tpl-rb-dep", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-rb-dep", "proj-rb-dep")
+	root := filepath.Join(work, "proj-rb-dep")
+	t.Chdir(root)
+
+	runUpdate(t, "v2")
+	mustAdd(t, root, "crud order buyer:owner total:decimal")
+	before := readTree(t, root)
+
+	runFail(t, `crud order precisa de "auth"`, "update", "rollback")
+	assertSameTree(t, before, readTree(t, root))
+
+	// Com --force permite, mas avisa sobre a dependência quebrada.
+	rb := runUpdate(t, "rollback", "--force")
+	if !slices.ContainsFunc(rb.Warnings, func(w string) bool {
+		return strings.Contains(w, "crud order") && strings.Contains(w, `"auth"`)
+	}) {
+		t.Errorf("esperado warning de dependência no rollback --force, got %v", rb.Warnings)
+	}
+}
+

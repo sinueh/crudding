@@ -388,6 +388,15 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 				}
 			}
 		}
+		if broken := rollbackBrokenRequires(m, merged); len(broken) > 0 {
+			if !dryRun && !force {
+				first := broken[0]
+				return ProjectUpdate{}, fmt.Errorf("não dá para desfazer o update porque %s precisa de %q, que sairia no rollback; remova antes com: crudding remove %s (ou use crudding update <versão> para fazer downgrade)", first.owner, first.required, first.owner)
+			}
+			for _, dep := range broken {
+				changes.warnings = append(changes.warnings, fmt.Sprintf("%s: precisa de %q, que saiu no rollback; confira o código ou remova com crudding remove %s", dep.owner, dep.required, dep.owner))
+			}
+		}
 		renamePaths(&merged, changes.renamed)
 		if restored, err = manifest.Encode(merged); err != nil {
 			return ProjectUpdate{}, err
@@ -1167,6 +1176,44 @@ func droppedRecipes(changes []change, m manifest.Manifest) []string {
 		}
 	}
 	return warnings
+}
+
+type brokenDep struct {
+	owner, required string
+}
+
+// rollbackBrokenRequires encontra comandos que continuam em merged (tipicamente
+// adicionados após o update) mas dependem (requires) de algo que existia em m e
+// sairia no rollback.
+func rollbackBrokenRequires(m, merged manifest.Manifest) []brokenDep {
+	ownerOf := func(key string) string {
+		var find func(k string) string
+		find = func(k string) string {
+			for _, run := range m.Commands {
+				if slices.Contains(run.Uses, k) {
+					return find(run.Key())
+				}
+			}
+			return k
+		}
+		return find(key)
+	}
+	var broken []brokenDep
+	for _, run := range merged.Commands {
+		idx := m.Find(run.Key())
+		if idx < 0 {
+			continue
+		}
+		for _, req := range m.Commands[idx].Requires {
+			if m.Has(req) && !merged.Has(req) {
+				dep := brokenDep{owner: ownerOf(run.Key()), required: req}
+				if !slices.Contains(broken, dep) {
+					broken = append(broken, dep)
+				}
+			}
+		}
+	}
+	return broken
 }
 
 // isManifest diz se rel guarda o manifesto, que é juntado à parte.
