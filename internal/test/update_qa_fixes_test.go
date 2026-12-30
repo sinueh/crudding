@@ -1154,3 +1154,61 @@ func TestUpdatePackInitWithCrossPackRequires(t *testing.T) {
 	}
 }
 
+// Após "go mod tidy" agrupar diretivas require num bloco require (...), um
+// update --force ou rollback --force não deixa linhas de módulos nem ")" órfãos
+// fora de bloco no go.mod.
+func TestForceMergeAndRollbackKeepGoModValidAfterTidy(t *testing.T) {
+	templatesDir(t)
+	v1Tree := readTree(t, newProject(t, goLayered, ""))
+	maps.DeleteFunc(v1Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	repo, commit := gitRepo(t, v1Tree)
+	gitTag(t, repo, "v1")
+
+	v2Tree := readTree(t, newProject(t, goLayered, "db postgres -- auth --refresh"))
+	maps.DeleteFunc(v2Tree, func(name, _ string) bool { return strings.HasSuffix(name, "/") })
+	replaceWorktree(t, repo, v2Tree)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "tpl-gomod", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl-gomod", "proj-gomod")
+	root := filepath.Join(work, "proj-gomod")
+	t.Chdir(root)
+
+	runUpdate(t, "v2")
+	// Simula o formato gerado por "go mod tidy" (dois blocos require: diretas + indirect).
+	writeFile(t, root, "go.mod", "module example.com/proj_gomod\n\ngo 1.27\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0\n\tgithub.com/golang-jwt/jwt/v5 v5.2.1\n\tgithub.com/google/uuid v1.6.0\n\tgithub.com/lib/pq v1.10.9\n\tgolang.org/x/crypto v0.26.0\n)\n\nrequire (\n\tgopkg.in/yaml.v3 v3.0.1 // indirect\n)\n")
+
+	runUpdate(t, "rollback", "--force")
+	gomod := readFile(t, root, "go.mod")
+	// Confere balanceamento de parênteses e ausência de linhas órfãs fora de bloco.
+	inBlock := false
+	for _, line := range strings.Split(gomod, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		if inBlock {
+			if trimmed == ")" {
+				inBlock = false
+			}
+			continue
+		}
+		if strings.HasSuffix(trimmed, "(") {
+			inBlock = true
+			continue
+		}
+		if trimmed == ")" {
+			t.Fatalf("go.mod ficou com ')' órfão:\n%s", gomod)
+		}
+		if !strings.HasPrefix(trimmed, "module ") && !strings.HasPrefix(trimmed, "go ") && !strings.HasPrefix(trimmed, "require ") {
+			t.Fatalf("go.mod ficou com linha órfã %q fora de bloco:\n%s", trimmed, gomod)
+		}
+	}
+	if inBlock {
+		t.Fatalf("go.mod ficou com bloco aberto:\n%s", gomod)
+	}
+}
+

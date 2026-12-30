@@ -187,6 +187,9 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 				if text.joined {
 					warn("%s: o projeto e o template acrescentaram linhas no mesmo ponto; ficaram as dos dois, confira a ordem", rel)
 				}
+				if path.Base(rel) == "go.mod" {
+					merged.Content = repairGoMod(merged.Content)
+				}
 			}
 		}
 		if crlf && merged != nil && !isBinary(merged.Content) {
@@ -1584,4 +1587,85 @@ func droppedFiles(base, ours, theirs manifest.Manifest) []string {
 		}
 	}
 	return files
+}
+
+// repairGoMod garante que um go.mod após merge/--force não fique com linhas de
+// dependência ou ")" órfãos fora de um bloco require (...) (ex.: depois que
+// "go mod tidy" agrupou diretivas "require" num bloco). Se o go.mod já estiver
+// válido, devolve content sem alterações.
+func repairGoMod(content []byte) []byte {
+	eol := "\n"
+	if isCRLF(content) {
+		eol = "\r\n"
+	}
+	text := strings.ReplaceAll(string(content), "\r\n", "\n")
+	trailing := strings.HasSuffix(text, "\n")
+	rawLines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+
+	isDirective := func(trimmed string) bool {
+		for _, kw := range []string{"module ", "go ", "toolchain ", "require ", "require(", "replace ", "replace(", "exclude ", "exclude(", "retract ", "retract(", "godebug ", "godebug(", "tool ", "tool("} {
+			if strings.HasPrefix(trimmed, kw) {
+				return true
+			}
+		}
+		return false
+	}
+	isOrphanDep := func(trimmed string) bool {
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") || trimmed == ")" || isDirective(trimmed) {
+			return false
+		}
+		fields := strings.Fields(trimmed)
+		return len(fields) >= 2 && strings.Contains(fields[0], ".") && strings.HasPrefix(fields[1], "v")
+	}
+
+	var out []string
+	inBlock := false
+	changed := false
+	for i := 0; i < len(rawLines); i++ {
+		line := rawLines[i]
+		trimmed := strings.TrimSpace(line)
+		if inBlock {
+			out = append(out, line)
+			if trimmed == ")" {
+				inBlock = false
+			}
+			continue
+		}
+		if strings.HasSuffix(trimmed, "(") && isDirective(trimmed) {
+			inBlock = true
+			out = append(out, line)
+			continue
+		}
+		if trimmed == ")" {
+			changed = true // parêntese fechando órfão sem bloco aberto
+			continue
+		}
+		if isOrphanDep(trimmed) {
+			changed = true
+			out = append(out, "require (")
+			for i < len(rawLines) {
+				cur := strings.TrimSpace(rawLines[i])
+				if cur == ")" {
+					break
+				}
+				if cur != "" && !strings.HasPrefix(cur, "//") && !isOrphanDep(cur) {
+					i--
+					break
+				}
+				out = append(out, rawLines[i])
+				i++
+			}
+			out = append(out, ")")
+			continue
+		}
+		out = append(out, line)
+	}
+	if !changed {
+		return content
+	}
+	res := strings.Join(out, eol)
+	if trailing && len(out) > 0 {
+		res += eol
+	}
+	return []byte(res)
 }
