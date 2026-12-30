@@ -994,10 +994,16 @@ func reindentExtraLines(chunk []string, sourceAnchor, targetAnchor, fromUnit, to
 		return extra
 	}
 	for i, line := range cloned {
-		if strings.TrimSpace(line) != "" && strings.HasPrefix(line, fromIndent) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if strings.HasPrefix(line, fromIndent) {
 			rest := line[len(fromIndent):]
 			extra := lineIndent(rest)
 			cloned[i] = toIndent + convertExtra(extra) + rest[len(extra):]
+		} else if fromUnit != "" && toUnit != "" && fromUnit != toUnit {
+			ind := lineIndent(line)
+			cloned[i] = convertExtra(ind) + line[len(ind):]
 		}
 	}
 	return cloned

@@ -1001,3 +1001,35 @@ func TestOutlineOneLinerBodyInPythonAndNode(t *testing.T) {
 	}
 }
 
+// No --force de 4 espaços -> tabs, um bloco menos indentado que a linha âncora
+// (ex.: elif x > 0: em 4 espaços após return em 8 espaços) também é convertido
+// para tabs sem misturar espaços e tabs.
+func TestForceMergeReindentsLessIndentedElifOnIndentStyleChange(t *testing.T) {
+	templatesDir(t)
+	v1 := "def classify(x):\n    if x > 10:\n        return 'big'\n    return 'small'\n"
+	proj := "def classify(x):\n    if x > 10:\n        return 'large'\n    elif x > 0:\n        return 'pos'\n    return 'small'\n"
+	v2 := "def classify(x):\n\tif x > 100:\n\t\treturn 'huge'\n\treturn 'normal'\n"
+	repo, commit := gitRepo(t, map[string]string{
+		"project.crud": `{"version": 3, "name": "tpl", "layout": {}, "commands": []}`,
+		"app.py":       v1,
+	})
+	gitTag(t, repo, "v1")
+	writeFile(t, repo, "app.py", v2)
+	commit()
+	gitTag(t, repo, "v2")
+
+	runOK(t, "template", "pull", repo, "tpl", "--ref", "v1")
+	work := t.TempDir()
+	t.Chdir(work)
+	runOK(t, "template", "use", "tpl", "proj")
+	root := filepath.Join(work, "proj")
+	t.Chdir(root)
+	writeFile(t, root, "app.py", proj)
+
+	runUpdate(t, "v2", "--force")
+	got := readFile(t, root, "app.py")
+	if !strings.Contains(got, "\telif x > 0:\n") || strings.Contains(got, "    elif") {
+		t.Errorf("elif não foi convertido para tab:\n%q", got)
+	}
+}
+
