@@ -259,7 +259,7 @@ func boilerplate(base, theirs tree) map[string]bool {
 	files := map[string]map[string]bool{} // a linha -> os arquivos com ela
 	for _, side := range []tree{base, theirs} {
 		for rel, f := range side {
-			if f == nil || isBinary(f.Content) {
+			if f == nil || isBinary(f.Content) || strings.HasPrefix(rel, manifest.CommandsDir+"/") {
 				continue
 			}
 			for _, line := range lines(string(f.Content)) {
@@ -461,10 +461,9 @@ func mergeText(base, ours, theirs []byte, created bool) (textMerge, error) {
 }
 
 // addedTogether diz se os dois lados acrescentaram linhas no mesmo ponto de
-// base, ou em pontos separados só por linhas em branco, fora de um marker do
-// crudding: podem ser a mesma coisa duas vezes (ex.: uma rota /health), e o git
-// junta sem conflito quando as linhas em branco o deixam alinhar cada lado num
-// ponto.
+// base, ou em pontos separados só por linhas em branco: podem ser a mesma coisa
+// duas vezes (ex.: uma rota /health), e o git junta sem conflito quando as
+// linhas em branco o deixam alinhar cada lado num ponto.
 func addedTogether(base, ours, theirs []byte) bool {
 	original := lines(string(base))
 	mine, their := lines(string(ours)), lines(string(theirs))
@@ -488,9 +487,6 @@ func addedTogether(base, ours, theirs []byte) bool {
 				lo, hi = b.end, a.start
 			} else if a.end > b.start {
 				continue // mexem nas mesmas linhas: é o resolve que decide
-			}
-			if hi < len(original) && strings.Contains(original[hi], "crudding:") {
-				continue
 			}
 			if blank(lo, hi) {
 				return true
@@ -584,8 +580,6 @@ const (
 func (h hunk) resolve(next string) (string, outcome) {
 	switch {
 	case h.base == "" && (h.ours == "" || h.theirs == ""):
-		return h.theirs + h.ours, resolved
-	case h.base == "" && strings.Contains(next, "crudding:"):
 		return h.theirs + h.ours, resolved
 	case h.base == "":
 		return h.theirs + h.ours, joined

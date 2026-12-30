@@ -48,7 +48,7 @@ padrão. Um projeto que segue uma branch vai para o topo dela.
 O que não veio do template continua como está:
   - linhas que você acrescentou ficam, mesmo ao lado de uma que o template mudou
     (ex.: seus pacotes logo abaixo de um que subiu de versão), entre linhas que ele
-    trocou ou no mesmo ponto em que ele acrescentou outras (ex.: rotas no mesmo marker);
+    trocou ou no mesmo ponto em que ele acrescentou outras (ex.: rotas e dependências);
   - arquivos .json (package.json) são juntados chave por chave;
   - um arquivo que o template renomeou leva junto o que você mudou nele;
   - arquivos que você criou não são tocados;

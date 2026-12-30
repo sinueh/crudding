@@ -304,8 +304,8 @@ func initUsage() string {
 já existe. Com lang e arch, o layout (onde cada comando grava seus arquivos) vem
 preenchido com o padrão da arquitetura; ajuste-o às pastas do projeto.
 
-Os comandos inserem código em linhas como "// crudding:routes" (Go) ou
-"# crudding:routes" (Python); ponha-as nos pontos certos dos seus arquivos.
+Os comandos ligam código novo através de templates com {{slot "..."}} (ex.: em
+.crudding/commands/) ou criando novos arquivos conforme o layout.
 
 Num projeto com project.crud da versão antiga, converte-o: o endpoint de exemplo
 (template_endpoint), que "add endpoint" copiava, vira um comando do projeto.
