@@ -48,7 +48,11 @@ func (r Run) Rows() []string {
 		detail(rel, keptKind)
 	}
 	for _, shared := range r.Shared {
-		detail(shared.Path, sharedKind+" "+shared.Mark)
+		if shared.Mark == "" {
+			detail(shared.Path, sharedKind)
+		} else {
+			detail(shared.Path, sharedKind+" "+shared.Mark)
+		}
 	}
 	for _, insert := range r.Inserts {
 		switch {
@@ -141,6 +145,8 @@ func (r *Run) addDetail(rel, detail string) bool {
 		r.Kept = append(r.Kept, rel)
 	case detail == mergedKind:
 		r.Merged = append(r.Merged, rel)
+	case detail == sharedKind:
+		r.Shared = append(r.Shared, Shared{Path: rel})
 	case len(words) == 2 && words[0] == sharedKind:
 		r.Shared = append(r.Shared, Shared{rel, words[1]})
 	case len(words) == 2 && words[0] == eachKind:

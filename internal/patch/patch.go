@@ -1,6 +1,6 @@
-// Package patch altera um projeto em disco: cria arquivos, insere linhas em
-// markers, reescreve e apaga, sempre validando antes de gravar e guardando num
-// Journal o que é preciso para desfazer.
+// Package patch altera um projeto em disco: cria arquivos, reescreve e apaga,
+// sempre validando antes de gravar e guardando num Journal o que é preciso para
+// desfazer.
 package patch
 
 import (
@@ -23,27 +23,18 @@ type File struct {
 	Exec    bool // executável
 }
 
-// Insert coloca Lines logo antes da linha que contém apenas Marker. As linhas
-// herdam a indentação do marker, que continua no arquivo.
-type Insert struct {
-	Path   string
-	Marker string
-	Lines  []string
-}
-
-// Rewrite reescreve um arquivo: Edit recebe o conteúdo atual (já com as
-// Inserts) e devolve o novo. Mode, se não for zero, troca as permissões.
+// Rewrite reescreve um arquivo: Edit recebe o conteúdo atual e devolve o novo.
+// Mode, se não for zero, troca as permissões.
 type Rewrite struct {
 	Path string
 	Edit func(content []byte) ([]byte, error)
 	Mode fs.FileMode
 }
 
-// Patch descreve as alterações de um comando. Inserts e Rewrites também valem
-// para os arquivos criados por Files.
+// Patch descreve as alterações de um comando. Rewrites também valem para os
+// arquivos criados por Files.
 type Patch struct {
 	Files    []File
-	Inserts  []Insert
 	Rewrites []Rewrite
 	// Deletes são arquivos a apagar (ausentes são ignorados), junto com as pastas
 	// que ficarem vazias.
@@ -117,7 +108,7 @@ func (j *Journal) Rollback() error {
 }
 
 // Apply valida o patch inteiro antes de gravar: nenhum arquivo novo pode
-// existir, todo marker aparece uma única vez e todas as reescritas funcionam.
+// existir e todas as reescritas funcionam.
 // O que for gravado fica no journal; num erro, quem chamou faz o Rollback.
 func Apply(root string, p Patch, journal *Journal) (Result, error) {
 	abs := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
@@ -160,11 +151,6 @@ func Apply(root string, p Patch, journal *Journal) (Result, error) {
 		}
 		target[rel] = changed
 		return nil
-	}
-	for _, insert := range p.Inserts {
-		if err := edit(insert.Path, func(content []byte) ([]byte, error) { return insertBefore(content, insert) }); err != nil {
-			return Result{}, err
-		}
 	}
 	for _, rewrite := range p.Rewrites {
 		if err := edit(rewrite.Path, rewrite.Edit); err != nil {
@@ -233,33 +219,6 @@ func removeIfEmpty(dir string) {
 	}
 	_ = os.RemoveAll(filepath.Join(dir, "__pycache__"))
 	_ = os.Remove(dir)
-}
-
-func insertBefore(content []byte, insert Insert) ([]byte, error) {
-	lines := strings.Split(string(content), "\n")
-	position := -1
-	for index, line := range lines {
-		if strings.TrimSpace(line) != insert.Marker {
-			continue
-		}
-		if position >= 0 {
-			return nil, fmt.Errorf("marker %q aparece mais de uma vez", insert.Marker)
-		}
-		position = index
-	}
-	if position < 0 {
-		return nil, fmt.Errorf("marker %q não encontrado; ponha essa linha onde o código deve entrar", insert.Marker)
-	}
-	marker := lines[position]
-	indent := marker[:len(marker)-len(strings.TrimLeft(marker, " \t"))]
-	added := make([]string, len(insert.Lines))
-	for index, line := range insert.Lines {
-		if line != "" {
-			line = indent + line
-		}
-		added[index] = line
-	}
-	return []byte(strings.Join(slices.Insert(lines, position, added...), "\n")), nil
 }
 
 // mkdirAll cria rel e seus ancestrais, registrando só o que não existia.
