@@ -84,7 +84,7 @@ To use crudding in a project it did not create, run `crudding init l:go f:gin a:
 
 ## Your own commands
 
-A command is a recipe, `<command>.crud`, plus a folder with its templates. The built-in ones are written exactly like this (see [`commands/`](commands)), so anything they do yours can do too:
+A command is a recipe, `<command>.crud`, plus a folder with its templates. The official commands are written in this exact same format (see [`commands/`](commands)) and live in self-contained per-language remote git repositories (`https://github.com/sinueh/crudding-go.git`, `crudding-python.git`, `crudding-node.git`), downloaded on demand into `~/.crudding/commands/` for the language you use. Anything they do, yours can do too:
 
 ```json
 {
@@ -103,9 +103,9 @@ Commands are looked up in this order:
 
 1. `.crudding/commands/` in the project, versioned with it;
 2. `~/.crudding/commands/<pack>/`, available to all your projects;
-3. the ones built into crudding.
+3. `~/.crudding/commands/crudding-<lang>/` (self-contained per-language official pack, with `stack.json` and all recipes at its root), pulled on demand.
 
-So a recipe with the same name replaces the built-in one, even inside `crud`. To change how services are generated in a project, copy that piece and edit it:
+Stacks (`stack.json` at a single-language pack root, or `<lang>/stack.json`) are loaded dynamically in the same priority order, so a command pack can also add new languages or override existing stacks. A recipe with the same name replaces lower-priority ones, even inside `crud`. To change how services are generated in a project, copy that piece and edit it:
 
 ```sh
 crudding commands copy service      # → .crudding/commands/service.crud and service/
@@ -123,7 +123,10 @@ Share commands through git:
 ```sh
 crudding commands pull https://github.com/acme/crudding-commands.git acme   # [--ref tag] [--path folder]
 crudding commands update acme
+crudding commands update                                                    # updates official packs (installed or current project's language)
 ```
+
+To customize the official repositories or use a local directory (for development or offline use), set `CRUDDING_COMMANDS_REPO_BASE` (prefix such as `https://github.com/myorg/crudding`, or `off` to disable auto-pull), `CRUDDING_COMMANDS_REPOS` (JSON map of language/pack to URL or `{"url","ref","path"}`), `CRUDDING_COMMANDS_REF`, or `CRUDDING_DEFAULT_COMMANDS_DIR`.
 
 Recipes cannot write outside the project, but they do generate code you will run: only pull from sources you trust. Full reference: [commands.md](.agents/skills/crudding/references/commands.md).
 
@@ -186,8 +189,8 @@ What changed:
 
 ```text
 cmd/crudding/        entry point
-cmd/genall/          generates every stack, to validate the built-in commands
-commands/            the built-in commands, embedded into the binary
+cmd/genall/          generates every stack, to validate the commands catalog
+commands/            official commands catalog (source for the remote repository and local tests)
 internal/cli/        command line
 internal/command/    the engine: catalog, recipes, add, remove, new
 internal/template/   project templates

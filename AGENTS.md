@@ -15,7 +15,7 @@ O guia de **uso** da CLI fica na skill [`.agents/skills/crudding/SKILL.md`](.age
 - se todo projeto escreveria igual, é boilerplate: gere, e de um jeito que ninguém precise corrigir depois;
 - se depende do domínio (fechar um carrinho, calcular um total), é regra de negócio: não gere.
 
-Há **um motor só**, `internal/command`: ele executa receitas (`<comando>.crud` mais uma pasta de templates). Todo código gerado sai de uma receita. As que vêm no binário ficam em `commands/` e usam exatamente o mesmo formato das que o usuário escreve em `.crudding/commands/`.
+Há **um motor só**, `internal/command`: ele executa receitas (`<comando>.crud` mais uma pasta de templates). Todo código gerado sai de uma receita. O catálogo oficial fica dividido em repositórios git remotos autocontidos por linguagem (`crudding-go`, `crudding-python`, `crudding-node`, com `stack.json` e todas as receitas direto na raiz), baixados sob demanda em `~/.crudding/commands/` conforme a linguagem usada — e usa exatamente o mesmo formato das receitas em `.crudding/commands/`. A pasta `commands/` permanece neste repositório (sem `go:embed`) como fonte para testes locais (via `CRUDDING_DEFAULT_COMMANDS_DIR`) e extração para os repositórios remotos.
 
 Daí a regra principal: **não escreva código Go para gerar uma funcionalidade**. Escreva ou altere uma receita. Se a receita não consegue expressar algo, estenda o formato de um jeito que sirva a qualquer comando. O motor não conhece nomes como `auth`, `db` ou `crud`; a exceção é o `base`, que o `new` executa primeiro.
 
@@ -26,7 +26,7 @@ Cada comando faz uma coisa. O que é grande se compõe com `use`: `crud` só exe
 ## 2. Estrutura
 
 ```text
-commands/                    # catálogo embutido (crudding.Commands)
+commands/                    # catálogo oficial (fonte do repo remoto e testes locais; não embutido no binário)
 ├── *.crud, <comando>/       # valem para várias linguagens: compose, migration, auth-migration, crud
 ├── _partials/*.tmpl         # {{define}} comuns
 └── go/ python/ node/
@@ -82,7 +82,7 @@ internal/test/               # testes
 
 ### Catálogo
 
-`OpenCatalog(root)` junta as origens nesta prioridade: `.crudding/commands/` do projeto, pacotes em `~/.crudding/commands/<pacote>/` (ou `CRUDDING_COMMANDS_DIR`) e `commands/` embutido. Em cada uma, `<linguagem>/<comando>.crud` vale antes de `<comando>.crud`. Uma receita do projeto substitui a embutida de mesmo nome inclusive quando outra a executa por `use`. As pastas em disco são lidas por um `os.Root`.
+`OpenCatalog(root)` / `OpenCatalogFor(root, lang)` juntam as origens nesta prioridade: `.crudding/commands/` do projeto, pacotes do usuário em `~/.crudding/commands/<pacote>/` (ou `CRUDDING_COMMANDS_DIR`, exceto os oficiais) e o(s) pacote(s) oficial(is) autocontido(s) por linguagem (`~/.crudding/commands/crudding-<lang>/`, com `stack.json` e receitas na raiz). O download é sob demanda por linguagem (usar Go baixa só `crudding-go`, sem baixar Python nem Node); configurável por `CRUDDING_COMMANDS_REPO_BASE` (padrão `https://github.com/sinueh/crudding`, ou `off`), `CRUDDING_COMMANDS_REPOS` (mapa JSON por linguagem/pacote), `CRUDDING_COMMANDS_REF` ou pasta local `CRUDDING_DEFAULT_COMMANDS_DIR`. Pacotes com `stack.json` na raiz têm escopo restrito àquela linguagem (`source.language`); pacotes multi-linguagem resolvem `<linguagem>/<comando>.crud` antes de `<comando>.crud`. Uma receita de prioridade maior substitui a de mesmo nome inclusive quando outra a executa por `use`. Os arquivos `stack.json` (raiz ou `*/stack.json`) são carregados dinamicamente na mesma ordem de prioridade (`Catalog.Stacks()`), permitindo que pacotes remotos definam ou sobrescrevam stacks. Pacotes oficiais vindos do git (`.remotes.json`) são registrados em `packs` no `project.crud`, habilitando `crudding update --pack crudding-<lang>` / `--all`. As pastas em disco são lidas por um `os.Root`.
 
 ### `add`
 
@@ -144,16 +144,16 @@ Um template é só uma pasta copiada com o nome trocado, só em palavras inteira
 ## 4. Desenvolvimento
 
 ```sh
-go run ./cmd/crudding new n:x l:go f:gin a:flat -- crud product name:str
+CRUDDING_DEFAULT_COMMANDS_DIR=./commands go run ./cmd/crudding new n:x l:go f:gin a:flat -- crud product name:str
 go vet ./... && go test ./...
-make genall          # todas as stacks em ./generated
+make genall          # todas as stacks em ./generated (usa CRUDDING_DEFAULT_COMMANDS_DIR=./commands)
 make install
 ```
 
-Os testes de `internal/test/` não compilam os projetos gerados (precisariam de rede e de várias linguagens). Ao mexer em `commands/`, gere as stacks afetadas com o `genall` e compile ou teste cada uma, com e sem banco:
+Os testes de `internal/test/` não compilam os projetos gerados (precisariam de rede e de várias linguagens). `TestMain` aponta `CRUDDING_DEFAULT_COMMANDS_DIR` para `./commands` para manter os testes rápidos e offline. Ao mexer em `commands/`, gere as stacks afetadas com o `genall` e compile ou teste cada uma, com e sem banco:
 
 ```sh
-go run ./cmd/genall -out /tmp/x -lang go -- db postgres -- auth -- crud product name:str price:decimal
+CRUDDING_DEFAULT_COMMANDS_DIR=./commands go run ./cmd/genall -out /tmp/x -lang go -- db postgres -- auth -- crud product name:str price:decimal
 for p in /tmp/x/*/; do (cd $p && go mod tidy && go vet ./... && go test ./...); done
 ```
 
