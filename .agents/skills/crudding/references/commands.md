@@ -1,14 +1,14 @@
 # Escrever um comando (`<comando>.crud`)
 
-Um comando é uma receita JSON, `<comando>.crud`, mais a pasta `<comando>/` com os templates dela. Os embutidos usam este mesmo formato: `crudding commands copy <comando>` traz qualquer um para servir de exemplo ou ser adaptado. Se o comando só precisa copiar algo do projeto com outro nome, `crudding commands create` escreve a receita: ver [templates.md](templates.md).
+Um comando é uma receita JSON, `<comando>.crud`, mais a pasta `<comando>/` com os templates dela. Os comandos oficiais usam este mesmo formato: `crudding commands copy <comando>` traz qualquer um para servir de exemplo ou ser adaptado. Se o comando só precisa copiar algo do projeto com outro nome, `crudding commands create` escreve a receita: ver [templates.md](templates.md).
 
 A receita é procurada nesta ordem, e a primeira vale:
 
 1. `.crudding/commands/` do projeto;
 2. `~/.crudding/commands/<pacote>/` (os de `crudding commands pull`);
-3. as embutidas.
+3. `~/.crudding/commands/crudding-<lang>/` (pacote oficial autocontido da linguagem, com `stack.json` e todas as receitas na raiz), baixado sob demanda.
 
-Em cada lugar, uma receita em `<linguagem>/<comando>.crud` (`go/`, `python/`, `node/`) vale antes da que está na raiz. Nomes de comando usam letras minúsculas, números e hífens.
+Um pacote pode ser de linguagem única (com `stack.json` na raiz — todas as receitas e `_partials/` na raiz valem só para aquela linguagem) ou multi-linguagem (`<linguagem>/<comando>.crud` vale antes de `<comando>.crud` na raiz). Pacotes remotos também podem adicionar ou sobrescrever stacks (`stack.json`) usadas em `crudding new` e `crudding stacks`. Nomes de comando usam letras minúsculas, números e hífens.
 
 ## Exemplo
 
@@ -121,7 +121,9 @@ Um repositório git com as receitas na raiz, numa subpasta (`--path`) ou em `.cr
 
 ```sh
 crudding commands pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
-crudding commands update <nome>
+crudding commands update [nome]    # sem nome, atualiza os pacotes oficiais instalados (ou os da linguagem do projeto)
 ```
+
+Os repositórios padrão (`https://github.com/sinueh/crudding-go.git`, `crudding-python.git`, `crudding-node.git`) podem ser configurados por variáveis de ambiente: `CRUDDING_COMMANDS_REPO_BASE` (prefixo base, ou `off` para desabilitar o download automático), `CRUDDING_COMMANDS_REPOS` (JSON mapeando linguagem/pacote para URL ou `{"url","ref","path"}`), `CRUDDING_COMMANDS_REF` ou `CRUDDING_DEFAULT_COMMANDS_DIR` (pasta local no formato `commands/`, sem git, para desenvolvimento e uso offline).
 
 As receitas não gravam fora do projeto, mas geram código que será executado: só baixe de quem você confia.
