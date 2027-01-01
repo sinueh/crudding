@@ -27,8 +27,11 @@ func Upgrade(root string) (Result, error) {
 		Version: manifest.Version, Name: old.Name, Language: old.Language, Runtime: old.Runtime,
 		Framework: old.Framework, Architecture: old.Architecture, Ignore: old.Ignore,
 	}
-	if stack, ok := LookupStack(old.Language); ok {
-		m.Layout = stack.Layouts[old.Architecture]
+	if catalog, err := OpenCatalogFor(root, old.Language); err == nil {
+		if stack, ok := catalog.LookupStack(old.Language); ok {
+			m.Layout = stack.Layouts[old.Architecture]
+		}
+		catalog.Close()
 	}
 	for _, run := range old.Commands {
 		converted := manifest.Run{
