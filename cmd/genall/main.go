@@ -29,14 +29,19 @@ func main() {
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		log.Fatal(err)
 	}
-	catalog, err := command.OpenCatalog("")
+	var catalog *command.Catalog
+	if *language != "" {
+		catalog, err = command.OpenCatalogFor("", *language)
+	} else {
+		catalog, err = command.OpenCatalog("")
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer catalog.Close()
 
 	failed := false
-	for _, config := range command.Combinations() {
+	for _, config := range catalog.Combinations() {
 		if *language != "" && config.Language != *language {
 			continue
 		}
