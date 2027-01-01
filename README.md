@@ -84,7 +84,7 @@ To use crudding in a project it did not create, run `crudding init l:go f:gin a:
 
 ## Your own commands
 
-A command is a recipe, `<command>.crud`, plus a folder with its templates. The official commands are written in this exact same format (see [`commands/`](commands)) and live in self-contained per-language remote git repositories (`https://github.com/crudding/crudding-go.git`, `crudding-python.git`, `crudding-node.git`), downloaded on demand into `~/.crudding/commands/` for the language you use. Anything they do, yours can do too:
+A command is a recipe, `<command>.crud`, plus a folder with its templates. The official commands are written in this exact same format (see [`commands/`](commands)) and live in self-contained per-language remote git repositories (`https://github.com/crudding/crudding-web-go.git`, `crudding-web-python.git`, `crudding-web-node.git`), downloaded on demand into `~/.crudding/commands/` for the language you use. Anything they do, yours can do too:
 
 ```json
 {
