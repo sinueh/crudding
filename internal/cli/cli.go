@@ -230,7 +230,16 @@ func commandHelp(name string, stdout io.Writer) error {
 	defer catalog.Close()
 	printed := ""
 	var lastErr error
-	for _, stack := range command.Stacks() {
+	stacks := catalog.Stacks()
+	if len(stacks) == 0 {
+		recipe, err := catalog.Load("", name)
+		if err != nil {
+			return withHint(name, err)
+		}
+		fmt.Fprint(stdout, recipe.Usage())
+		return nil
+	}
+	for _, stack := range stacks {
 		recipe, err := catalog.Load(stack.Name, name)
 		if err != nil {
 			lastErr = err

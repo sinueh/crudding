@@ -22,7 +22,8 @@ projeto, os de todas as linguagens). Vêm de três lugares; os primeiros ganham:
 
   ` + manifest.CommandsDir + `/            do projeto, versionados com ele
   ~/.crudding/commands/<pacote>/  seus, para todos os projetos
-  binário                         os que acompanham o crudding
+  ~/.crudding/commands/crudding-<lang>/
+                                  pacote oficial da linguagem, baixado sob demanda
 
 uso:
   crudding commands                                  lista
@@ -31,7 +32,7 @@ uso:
                                                      cria um comando que faz cópias de um exemplo
   crudding commands pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
                                                      baixa um pacote de um repositório git
-  crudding commands update <pacote>                  atualiza um pacote baixado com pull
+  crudding commands update [pacote]                  atualiza um pacote (sem nome, atualiza os oficiais)
 
 create transforma em comando algo que já existe no projeto. <exemplo> é o nome dele
 em snake_case; a cópia troca esse nome em todas as formas (pedido_exemplo,
@@ -86,18 +87,28 @@ func listCommands(stdout io.Writer, asJSON bool) error {
 	if findErr == nil {
 		m, findErr = command.Load(root)
 	}
-	languages := []string{m.Language}
 	if findErr != nil {
-		root, languages = "", nil
-		for _, stack := range command.Stacks() {
-			languages = append(languages, stack.Name)
-		}
+		root = ""
 	}
 	catalog, err := command.OpenCatalog(root)
 	if err != nil {
 		return err
 	}
 	defer catalog.Close()
+
+	languages := []string{m.Language}
+	if findErr != nil {
+		languages = nil
+		for _, stack := range catalog.Stacks() {
+			languages = append(languages, stack.Name)
+		}
+		if len(languages) == 0 {
+			if catalog.DefaultErr() != nil {
+				return catalog.DefaultErr()
+			}
+			languages = []string{""}
+		}
+	}
 
 	listed := []listedCommand{}
 	for _, language := range languages {
@@ -137,7 +148,7 @@ func listCommands(stdout io.Writer, asJSON bool) error {
 			fmt.Fprintf(stdout, "%s:\n", language)
 		}
 		details := item.Summary
-		if item.Source != command.BuiltinLabel {
+		if !command.IsOfficialPack(item.Source) {
 			details += " [" + item.Source + "]"
 		}
 		if item.Error != "" {
@@ -322,8 +333,43 @@ func pullCommands(args []string, stdout io.Writer, asJSON bool) error {
 }
 
 func updateCommands(args []string, stdout io.Writer, asJSON bool) error {
-	if len(args) != 1 {
-		return errors.New("uso: crudding commands update <pacote>")
+	if len(args) > 1 {
+		return errors.New("uso: crudding commands update [pacote]")
+	}
+	if len(args) == 0 {
+		language := ""
+		if dir, err := os.Getwd(); err == nil {
+			if _, m, err := manifest.Find(dir); err == nil {
+				language = m.Language
+			}
+		}
+		packs, changed, err := command.UpdateOfficial(language)
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			items := make([]map[string]any, 0, len(packs))
+			for i, pack := range packs {
+				status := "atualizado"
+				if !changed[i] {
+					status = "já estava na versão mais nova"
+				}
+				items = append(items, map[string]any{
+					"name": pack.Name, "dir": pack.Dir, "commands": append([]string{}, pack.Commands...), "url": pack.Remote.URL, "commit": pack.Remote.Commit, "status": status,
+				})
+			}
+			return writeJSON(stdout, items)
+		}
+		for i, pack := range packs {
+			status := "atualizado"
+			if !changed[i] {
+				status = "já estava na versão mais nova"
+			}
+			if err := writePack(pack, status, stdout, false); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	pack, updated, err := command.Update(args[0])
 	if err != nil {

@@ -129,6 +129,15 @@ func runStacks(args []string, stdout io.Writer) error {
 	if len(args) > 0 {
 		return fmt.Errorf("argumentos inesperados: %s", strings.Join(args, " "))
 	}
+	catalog, err := command.OpenCatalog("")
+	if err != nil {
+		return err
+	}
+	defer catalog.Close()
+	stacks := catalog.Stacks()
+	if len(stacks) == 0 && catalog.DefaultErr() != nil {
+		return catalog.DefaultErr()
+	}
 	type stack struct {
 		Language      string   `json:"language"`
 		Runtimes      []string `json:"runtimes"`
@@ -136,8 +145,8 @@ func runStacks(args []string, stdout io.Writer) error {
 		Architectures []string `json:"architectures"`
 		ORMs          []string `json:"orms"`
 	}
-	var list []stack
-	for _, s := range command.Stacks() {
+	list := []stack{}
+	for _, s := range stacks {
 		list = append(list, stack{s.Name, s.Runtimes, s.Frameworks, s.Architectures(), s.ORMs})
 	}
 	if asJSON {

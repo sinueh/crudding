@@ -89,7 +89,7 @@ func parseStackArgs(args []string) (options newOptions, inspect []string, err er
 }
 
 // optionsFor lista os valores de uma chave, só da linguagem dada se houver uma.
-func optionsFor(key, language string) []string {
+func optionsFor(stacks []command.Stack, key, language string) []string {
 	var values []string
 	add := func(list ...string) {
 		for _, value := range list {
@@ -98,7 +98,7 @@ func optionsFor(key, language string) []string {
 			}
 		}
 	}
-	for _, stack := range command.Stacks() {
+	for _, stack := range stacks {
 		if language != "" && stack.Name != language {
 			continue
 		}
@@ -138,8 +138,22 @@ exemplos:
 
 opções:
 `)
+	var stacks []command.Stack
+	if catalog, err := command.OpenInstalledCatalog(""); err == nil {
+		stacks = catalog.Stacks()
+		catalog.Close()
+	}
 	for _, key := range []string{"lang", "framework", "arch", "db", "orm"} {
-		fmt.Fprintf(&b, "  %-10s %s\n", key, strings.Join(optionsFor(key, ""), ", "))
+		values := optionsFor(stacks, key, "")
+		if key == "lang" && len(values) == 0 {
+			values = command.KnownLanguages()
+		}
+		if key == "db" && len(values) == 0 {
+			values = databases
+		}
+		if len(values) > 0 {
+			fmt.Fprintf(&b, "  %-10s %s\n", key, strings.Join(values, ", "))
+		}
 	}
 	return b.String()
 }
@@ -157,14 +171,51 @@ func runNew(args []string, stdout io.Writer) error {
 		return err
 	}
 	if len(inspect) > 0 {
+		// Inspecionar só "lang" não exige baixar nenhum repositório.
+		if options.config.Language == "" && slices.Equal(inspect, []string{"lang"}) {
+			fmt.Fprintf(stdout, "lang:\n  %s\n", strings.Join(command.KnownLanguages(), "\n  "))
+			return nil
+		}
+		var catalog *command.Catalog
+		if options.config.Language != "" {
+			catalog, err = command.OpenCatalogFor("", options.config.Language)
+		} else {
+			catalog, err = command.OpenCatalog("")
+		}
+		if err != nil {
+			return err
+		}
+		defer catalog.Close()
+		stacks := catalog.Stacks()
+		if len(stacks) == 0 && catalog.DefaultErr() != nil {
+			return catalog.DefaultErr()
+		}
 		for _, key := range inspect {
-			fmt.Fprintf(stdout, "%s:\n  %s\n", key, strings.Join(optionsFor(key, options.config.Language), "\n  "))
+			fmt.Fprintf(stdout, "%s:\n  %s\n", key, strings.Join(optionsFor(stacks, key, options.config.Language), "\n  "))
 		}
 		return nil
 	}
-	var missing []string
 	config := options.config
-	stack, known := command.LookupStack(config.Language)
+	if config.Language == "" {
+		var missing []string
+		for key, value := range map[string]string{"name": config.Name, "lang": config.Language, "framework": config.Framework, "arch": config.Architecture} {
+			if value == "" {
+				missing = append(missing, key)
+			}
+		}
+		slices.Sort(missing)
+		return fmt.Errorf("argumentos obrigatórios ausentes: %s (veja: crudding new --help)", strings.Join(missing, ", "))
+	}
+	catalog, err := command.OpenCatalogFor("", config.Language)
+	if err != nil {
+		return err
+	}
+	defer catalog.Close()
+	if len(catalog.Stacks()) == 0 && catalog.DefaultErr() != nil {
+		return catalog.DefaultErr()
+	}
+	var missing []string
+	stack, known := catalog.LookupStack(config.Language)
 	for key, value := range map[string]string{"name": config.Name, "lang": config.Language, "framework": config.Framework, "arch": config.Architecture, "runtime": config.Runtime} {
 		if value == "" && (key != "runtime" || known && len(stack.Runtimes) > 1) {
 			missing = append(missing, key)
@@ -174,10 +225,10 @@ func runNew(args []string, stdout io.Writer) error {
 		slices.Sort(missing)
 		return fmt.Errorf("argumentos obrigatórios ausentes: %s (veja: crudding new --help)", strings.Join(missing, ", "))
 	}
-	return createProject(options, stdout, asJSON)
+	return createProject(catalog, options, stdout, asJSON)
 }
 
-func createProject(options newOptions, stdout io.Writer, asJSON bool) error {
+func createProject(catalog *command.Catalog, options newOptions, stdout io.Writer, asJSON bool) error {
 	steps, err := options.allSteps()
 	if err != nil {
 		return err
@@ -186,11 +237,6 @@ func createProject(options newOptions, stdout io.Writer, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	catalog, err := command.OpenCatalog("")
-	if err != nil {
-		return err
-	}
-	defer catalog.Close()
 	root := filepath.Join(dir, options.config.Name)
 	result, err := command.New(root, options.config, catalog, steps)
 	if err != nil {
@@ -238,11 +284,28 @@ func choose(title string, options []string) (string, error) {
 }
 
 func runInteractive(_ []string, stdout io.Writer) error {
+	langs := command.KnownLanguages()
+	if len(langs) == 0 {
+		return errors.New("nenhuma linguagem disponível; baixe um pacote de comandos com: crudding commands pull <url>")
+	}
 	var options newOptions
 	config := &options.config
 	var err error
-	if config.Language, err = choose("escolha a linguagem", optionsFor("lang", "")); err != nil {
+	if config.Language, err = choose("escolha a linguagem", langs); err != nil {
 		return err
+	}
+	// Baixa sob demanda apenas o repositório oficial da linguagem escolhida (+ core).
+	catalog, err := command.OpenCatalogFor("", config.Language)
+	if err != nil {
+		return err
+	}
+	defer catalog.Close()
+	stacks := catalog.Stacks()
+	if _, ok := catalog.LookupStack(config.Language); !ok {
+		if catalog.DefaultErr() != nil {
+			return catalog.DefaultErr()
+		}
+		return fmt.Errorf("linguagem não suportada: %q", config.Language)
 	}
 	for _, question := range []struct {
 		title, key string
@@ -252,14 +315,14 @@ func runInteractive(_ []string, stdout io.Writer) error {
 		{"escolha o framework", "framework", &config.Framework},
 		{"escolha a arquitetura", "arch", &config.Architecture},
 	} {
-		if *question.target, err = choose(question.title, optionsFor(question.key, config.Language)); err != nil {
+		if *question.target, err = choose(question.title, optionsFor(stacks, question.key, config.Language)); err != nil {
 			return err
 		}
 	}
 	if options.database, err = choose("escolha o banco de dados", append([]string{none}, databases...)); err != nil {
 		return err
 	}
-	if orms := optionsFor("orm", config.Language); len(orms) > 0 && options.database != none && options.database != "mongo" {
+	if orms := optionsFor(stacks, "orm", config.Language); len(orms) > 0 && options.database != none && options.database != "mongo" {
 		if options.orm, err = choose("escolha o ORM", append([]string{none}, orms...)); err != nil {
 			return err
 		}
@@ -272,5 +335,5 @@ func runInteractive(_ []string, stdout io.Writer) error {
 	if config.Name, err = project.ReadName(os.Stdin, stdout); err != nil {
 		return err
 	}
-	return createProject(options, stdout, false)
+	return createProject(catalog, options, stdout, false)
 }
