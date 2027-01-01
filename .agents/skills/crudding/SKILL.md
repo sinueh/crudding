@@ -151,9 +151,10 @@ crudding stacks
 ```sh
 crudding commands copy service    # copia a peça para .crudding/commands/, para editar
 crudding commands pull <url> [nome] [--ref <tag>] [--path <pasta>]
+crudding commands update [pacote] # sem nome, atualiza os pacotes oficiais
 ```
 
-A versão em `.crudding/commands/` vale no lugar da embutida, inclusive dentro do `crud`. Como escrever uma receita: [references/commands.md](references/commands.md).
+Os comandos oficiais vêm de repositórios remotos autocontidos por linguagem (`crudding-go`, `crudding-python`, `crudding-node`), baixados **sob demanda** para `~/.crudding/commands/` conforme a linguagem usada (configurável via `CRUDDING_COMMANDS_REPO_BASE`, `CRUDDING_COMMANDS_REPOS`, `CRUDDING_COMMANDS_REF` ou pasta local `CRUDDING_DEFAULT_COMMANDS_DIR`). A versão em `.crudding/commands/` do projeto e os pacotes do usuário têm prioridade sobre os oficiais, inclusive dentro do `crud`. Como escrever uma receita: [references/commands.md](references/commands.md).
 
 Para transformar em comando algo que já existe no projeto, sem escrever a receita: `crudding commands create <comando> <exemplo> <arquivos>... [--register <arquivo>]` (ver [references/templates.md](references/templates.md)).
 
