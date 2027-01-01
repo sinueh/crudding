@@ -255,7 +255,8 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	alignedBase, alignedTheirs := alignMigrations(root, baseTree, theirsTree)
+	migDir := migrationsDirFor(root, m)
+	alignedBase, alignedTheirs := alignMigrations(root, migDir, baseTree, theirsTree)
 	renamePaths(&baseManifest, alignedBase)
 	renamePaths(&theirsManifest, alignedTheirs)
 	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest)
@@ -263,11 +264,11 @@ func UpdateProject(root string, options UpdateOptions) (ProjectUpdate, error) {
 		return ProjectUpdate{}, err
 	}
 	changes.warnings = append(changes.warnings, outdated...)
-	keepMigrations(&changes)
-	renames := renumberMigrations(root, &changes)
+	keepMigrations(migDir, &changes)
+	renames := renumberMigrations(root, migDir, &changes)
 	merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, incompatible)
 	preserveSharedInserts(&changes, m, theirsManifest, merged)
-	if warn := warnDialectSwitch(root, m, merged); warn != "" {
+	if warn := warnDialectSwitch(root, migDir, m, merged); warn != "" {
 		warnings = append(warnings, warn)
 	}
 	merged.Template = &next
@@ -321,12 +322,11 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	}
 	if saved.Pack != "" {
 		recorded, ok := m.Packs[saved.Pack]
-		if !ok || recorded != saved.To {
-			now := "outra"
-			if ok {
-				now = recorded.Version()
-			}
-			return ProjectUpdate{}, fmt.Errorf("o último update guardado levou o pacote %s para %s, mas ele está em %s (o git trocou os arquivos?); para ir a outra versão: crudding update --pack %s <versão>", saved.Pack, saved.To.Version(), now, saved.Pack)
+		if !ok {
+			return ProjectUpdate{}, fmt.Errorf("o último update guardado foi do pacote %s (%s), mas esse pacote não está mais registrado no project.crud (os comandos dele foram removidos); não há como desfazê-lo por rollback", saved.Pack, saved.To.Version())
+		}
+		if recorded != saved.To {
+			return ProjectUpdate{}, fmt.Errorf("o último update guardado levou o pacote %s para %s, mas ele está em %s (o git trocou os arquivos?); para ir a outra versão: crudding update --pack %s <versão>", saved.Pack, saved.To.Version(), recorded.Version(), saved.Pack)
 		}
 	} else if m.Template == nil || *m.Template != saved.To {
 		now := "outra"
@@ -363,10 +363,21 @@ func RollbackProject(root string, dryRun, force bool) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
+	migDir := migrationsDirFor(root, m)
 	for _, item := range changes.changes {
-		if isMigration(item.Path) && item.After == nil && strings.HasSuffix(item.Path, ".up.sql") {
+		if !isMigrationIn(migDir, item.Path) || item.After != nil || strings.HasSuffix(item.Path, ".down.sql") {
+			continue
+		}
+		if strings.HasSuffix(item.Path, ".up.sql") {
 			down := strings.TrimSuffix(item.Path, ".up.sql") + ".down.sql"
 			changes.warnings = append(changes.warnings, fmt.Sprintf("%s: o rollback apaga esta migração, que o update trouxe; se o banco já a aplicou, desfaça-a antes com %s", item.Path, down))
+			continue
+		}
+		down := strings.TrimSuffix(item.Path, ".sql") + ".down.sql"
+		if _, hasDown := base[down]; hasDown {
+			changes.warnings = append(changes.warnings, fmt.Sprintf("%s: o rollback apaga esta migração, que o update trouxe; se o banco já a aplicou, desfaça-a antes com %s", item.Path, down))
+		} else {
+			changes.warnings = append(changes.warnings, fmt.Sprintf("%s: o rollback apaga esta migração, que o update trouxe; se o banco já a aplicou, desfaça-a antes no banco", item.Path))
 		}
 	}
 	restored := saved.Before // byte a byte, se nada mudou depois do update
@@ -808,7 +819,11 @@ func mergeProject(root string, base, theirs tree, baseManifest, ours, theirsMani
 		return merge{}, err
 	}
 	defer dir.Close()
-	return mergeTrees(dir, base, theirs, droppedFiles(baseManifest, ours, theirsManifest))
+	var extraLocks map[string]string
+	if stack, ok := command.StackFor(root, ours.Language); ok {
+		extraLocks = stack.Lockfiles
+	}
+	return mergeTrees(dir, base, theirs, droppedFiles(baseManifest, ours, theirsManifest), extraLocks)
 }
 
 // staleRenames são os caminhos que o registro de m ainda cita, mas que saíram do
@@ -866,11 +881,30 @@ func staleRenames(base, theirs tree, m manifest.Manifest) map[string]string {
 	return renamed
 }
 
+// parseMigrationNumber extrai prefixo ("", "V"), dígitos e o restante do nome
+// ("_create_genre.up.sql" ou "__create_genre.sql").
+func parseMigrationNumber(baseName string) (prefix string, n int, digits, rest string, ok bool) {
+	raw, after, found := strings.Cut(baseName, "_")
+	if !found {
+		return "", 0, "", "", false
+	}
+	if cut, hasV := strings.CutPrefix(raw, "V"); hasV {
+		prefix, raw = "V", cut
+	}
+	num, err := strconv.Atoi(raw)
+	if err != nil {
+		return "", 0, "", "", false
+	}
+	return prefix, num, raw, "_" + after, true
+}
+
 // migrationName é o nome de uma migração sem o número: "_create_genre.up.sql".
-func migrationName(rel string) (string, bool) {
-	digits, name, ok := strings.Cut(path.Base(rel), "_")
-	_, err := strconv.Atoi(digits)
-	return "_" + name, ok && err == nil && isMigration(rel)
+func migrationName(migDir, rel string) (string, bool) {
+	if !isMigrationIn(migDir, rel) {
+		return "", false
+	}
+	_, _, _, rest, ok := parseMigrationNumber(path.Base(rel))
+	return rest, ok
 }
 
 // alignMigrations dá às migrações das duas versões do template o caminho que elas
@@ -878,12 +912,12 @@ func migrationName(rel string) (string, bool) {
 // ou a versão nova do template pode ter deslocado o número de uma migração ao
 // remover outra anterior. Sem alinhar por lado, a migração deslocada pareceria
 // removida e recriada (duplicada). Devolve os caminhos trocados em base e theirs.
-func alignMigrations(root string, base, theirs tree) (map[string]string, map[string]string) {
-	entries, _ := os.ReadDir(filepath.Join(root, migrationsDir))
+func alignMigrations(root, migDir string, base, theirs tree) (map[string]string, map[string]string) {
+	entries, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(migDir)))
 	project := map[string][]string{} // o nome sem o número -> os caminhos
 	for _, entry := range entries {
-		rel := path.Join(migrationsDir, entry.Name())
-		if name, ok := migrationName(rel); ok && !entry.IsDir() {
+		rel := path.Join(migDir, entry.Name())
+		if name, ok := migrationName(migDir, rel); ok && !entry.IsDir() {
 			project[name] = append(project[name], rel)
 		}
 	}
@@ -894,7 +928,7 @@ func alignMigrations(root string, base, theirs tree) (map[string]string, map[str
 	alignSide := func(side tree) map[string]string {
 		aligned := map[string]string{}
 		for rel := range side {
-			name, ok := migrationName(rel)
+			name, ok := migrationName(migDir, rel)
 			if !ok || has(rel) || len(project[name]) != 1 {
 				continue
 			}
@@ -915,13 +949,13 @@ func alignMigrations(root string, base, theirs tree) (map[string]string, map[str
 	// ainda alinha theirs com base quando o mesmo nome só mudou de número.
 	baseByName := map[string][]string{}
 	for rel := range base {
-		if name, ok := migrationName(rel); ok {
+		if name, ok := migrationName(migDir, rel); ok {
 			baseByName[name] = append(baseByName[name], rel)
 		}
 	}
 	extraTheirs := map[string]string{}
 	for rel := range theirs {
-		name, ok := migrationName(rel)
+		name, ok := migrationName(migDir, rel)
 		if !ok || base[rel] != nil || len(baseByName[name]) != 1 {
 			continue
 		}
@@ -1037,13 +1071,22 @@ func restoreLines(before, after []byte, block []string, at int) []byte {
 	return []byte(out)
 }
 
-// migrationsDir é a pasta das migrações, como na receita migration.
-const migrationsDir = "migrations"
+// migrationsDir é a pasta padrão das migrações, como na receita migration.
+const migrationsDir = command.DefaultMigrationsDir
 
-// IsMigration diz se rel é um arquivo na pasta de migrações.
-func IsMigration(rel string) bool { return isMigration(rel) }
+// IsMigration diz se rel é um arquivo na pasta padrão de migrações.
+func IsMigration(rel string) bool { return isMigrationIn(migrationsDir, rel) }
 
-func isMigration(rel string) bool { return path.Dir(rel) == migrationsDir }
+func isMigrationIn(migDir, rel string) bool { return path.Dir(rel) == migDir }
+
+func migrationsDirFor(root string, m manifest.Manifest) string {
+	catalog, err := command.OpenInstalledCatalog(root)
+	if err != nil {
+		return command.MigrationsDirFor(nil, m)
+	}
+	defer catalog.Close()
+	return command.MigrationsDirFor(catalog, m)
+}
 
 // keepMigrations tira do update as mudanças nas migrações que o projeto já tem:
 // ela pode já ter sido aplicada, e trocá-la deixaria os bancos que a aplicaram
@@ -1053,11 +1096,11 @@ func isMigration(rel string) bool { return path.Dir(rel) == migrationsDir }
 // campos), continua sendo um conflito: o código do comando iria para o do
 // template, e a tabela não; mesmo com --force a migração fica a do projeto. As que
 // o template cria entram.
-func keepMigrations(result *merge) {
+func keepMigrations(migDir string, result *merge) {
 	kept := map[string]bool{}
 	renamedFrom := map[string]string{}
 	for old, rel := range result.renamed {
-		if isMigration(old) || isMigration(rel) {
+		if isMigrationIn(migDir, old) || isMigrationIn(migDir, rel) {
 			kept[old], kept[rel] = true, true // renomeada, seria aplicada de novo
 			renamedFrom[rel] = old
 		}
@@ -1067,10 +1110,13 @@ func keepMigrations(result *merge) {
 		if old, ok := renamedFrom[result.conflicts[index].Path]; ok {
 			result.conflicts[index].Path = old
 		}
+		if isMigrationIn(migDir, result.conflicts[index].Path) {
+			result.conflicts[index].Migration = true
+		}
 		conflicting[result.conflicts[index].Path] = true
 	}
 	result.changes = slices.DeleteFunc(result.changes, func(item change) bool {
-		if !isMigration(item.Path) || item.Before == nil && !kept[item.Path] {
+		if !isMigrationIn(migDir, item.Path) || item.Before == nil && !kept[item.Path] {
 			return false
 		}
 		kept[item.Path] = true
@@ -1107,12 +1153,7 @@ func keepMigrations(result *merge) {
 // projeto já tem, se alguma delas não vier depois: duas com o mesmo número, ou uma
 // nova antes da última aplicada, quebram a ferramenta de migração. Devolve os
 // caminhos trocados.
-func renumberMigrations(root string, result *merge) map[string]string {
-	number := func(name string) (int, string, bool) {
-		digits, _, ok := strings.Cut(name, "_")
-		n, err := strconv.Atoi(digits)
-		return n, digits, ok && err == nil
-	}
+func renumberMigrations(root, migDir string, result *merge) map[string]string {
 	// A outra metade (up ou down) de uma que o projeto tem fica com o número dela.
 	paired := func(rel string) bool {
 		other := strings.TrimSuffix(rel, ".up.sql") + ".down.sql"
@@ -1123,18 +1164,18 @@ func renumberMigrations(root string, result *merge) map[string]string {
 		return other != rel && err == nil
 	}
 	isNew := func(item change) bool {
-		return item.Before == nil && item.After != nil && path.Dir(item.Path) == migrationsDir && !paired(item.Path)
+		return item.Before == nil && item.After != nil && isMigrationIn(migDir, item.Path) && !paired(item.Path)
 	}
-	entries, _ := os.ReadDir(filepath.Join(root, migrationsDir))
+	entries, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(migDir)))
 	last := 0
 	for _, entry := range entries {
-		if n, _, ok := number(entry.Name()); ok {
+		if _, n, _, _, ok := parseMigrationNumber(entry.Name()); ok {
 			last = max(last, n)
 		}
 	}
 	var numbers []int
 	for _, item := range result.changes {
-		if n, _, ok := number(path.Base(item.Path)); ok && isNew(item) {
+		if _, n, _, _, ok := parseMigrationNumber(path.Base(item.Path)); ok && isNew(item) {
 			numbers = append(numbers, n)
 		}
 	}
@@ -1146,18 +1187,17 @@ func renumberMigrations(root string, result *merge) map[string]string {
 	renames := map[string]string{}
 	warned := map[int]bool{}
 	for index, item := range result.changes {
-		n, digits, ok := number(path.Base(item.Path))
+		prefix, n, digits, rest, ok := parseMigrationNumber(path.Base(item.Path))
 		if !ok || !isNew(item) {
 			continue
 		}
-		to := fmt.Sprintf("%0*d", len(digits), last+1+slices.Index(numbers, n))
-		name := to + strings.TrimPrefix(path.Base(item.Path), digits)
-		renames[item.Path] = path.Join(migrationsDir, name)
+		name := fmt.Sprintf("%s%0*d%s", prefix, len(digits), last+1+slices.Index(numbers, n), rest)
+		renames[item.Path] = path.Join(migDir, name)
 		result.changes[index].Path = renames[item.Path]
 		if !warned[n] {
 			warned[n] = true
 			migration, _, _ := strings.Cut(name, ".")
-			result.warnings = append(result.warnings, fmt.Sprintf("%s/%s: veio do template com o número %s, que não vem depois das migrações do projeto; foi renumerada", migrationsDir, migration, digits))
+			result.warnings = append(result.warnings, fmt.Sprintf("%s/%s: veio do template com o número %s%s, que não vem depois das migrações do projeto; foi renumerada", migDir, migration, prefix, digits))
 		}
 	}
 	slices.SortFunc(result.changes, func(a, b change) int { return strings.Compare(a.Path, b.Path) })
@@ -1221,7 +1261,7 @@ func rollbackBrokenRequires(m, merged manifest.Manifest) []brokenDep {
 
 // warnDialectSwitch avisa quando o update trocou o banco SQL do projeto (ex.:
 // mysql -> postgres), pois migrações já existentes continuam no dialeto antigo.
-func warnDialectSwitch(root string, before, after manifest.Manifest) string {
+func warnDialectSwitch(root, migDir string, before, after manifest.Manifest) string {
 	dbOf := func(m manifest.Manifest) string {
 		for _, run := range m.Commands {
 			if run.Command == "db" && run.Name != "" {
@@ -1234,7 +1274,7 @@ func warnDialectSwitch(root string, before, after manifest.Manifest) string {
 	if oldDB == "" || newDB == "" || oldDB == newDB {
 		return ""
 	}
-	entries, err := os.ReadDir(filepath.Join(root, migrationsDir))
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(migDir)))
 	if err != nil {
 		return ""
 	}
@@ -1244,7 +1284,7 @@ func warnDialectSwitch(root string, before, after manifest.Manifest) string {
 	if !hasSQL {
 		return ""
 	}
-	return fmt.Sprintf("o banco mudou de %s para %s, mas as migrações existentes em %s/ continuam no dialeto %s e não foram alteradas; ajuste-as à mão se necessário", oldDB, newDB, migrationsDir, oldDB)
+	return fmt.Sprintf("o banco mudou de %s para %s, mas as migrações existentes em %s/ continuam no dialeto %s e não foram alteradas; ajuste-as à mão se necessário", oldDB, newDB, migDir, oldDB)
 }
 
 // isManifest diz se rel guarda o manifesto, que é juntado à parte.

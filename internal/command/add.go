@@ -163,7 +163,7 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 	defer func() { s.running = s.running[:len(s.running)-1] }()
 
 	key := recipe.key(values)
-	values, err := recipe.complete(values, s.m)
+	values, err := recipe.complete(values, s.m, s.catalog)
 	if err == nil {
 		key = recipe.key(values)
 	}
@@ -279,7 +279,7 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 
 // scope são os dados da receita. No replay, o número da migração vira um padrão.
 func (s *session) scope(recipe Recipe, values map[string]string) (*scope, error) {
-	scope, err := newScope(s.root, s.m, recipe, values)
+	scope, err := newScope(s.root, s.m, s.catalog, recipe, values)
 	if err == nil && s.replay {
 		scope.data["Migration"] = migrationPattern
 	}
@@ -319,7 +319,7 @@ func (s *session) use(recipe Recipe, recipeValues map[string]string, scope *scop
 			}
 		}
 		key := other.key(values)
-		if completed, cerr := other.complete(values, s.m); cerr == nil {
+		if completed, cerr := other.complete(values, s.m, s.catalog); cerr == nil {
 			key = other.key(completed)
 		}
 		if s.m.Has(key) {
@@ -363,7 +363,7 @@ func (s *session) requires(recipe Recipe, scope *scope, values map[string]string
 		}
 	}
 	if arg, ok := recipe.argOf(TypeFields); ok {
-		list, err := parseFields(s.m, values[arg.Name])
+		list, err := parseFields(s.catalog, s.m, values[arg.Name])
 		if err != nil {
 			return nil, err
 		}

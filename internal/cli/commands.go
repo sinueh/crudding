@@ -47,6 +47,10 @@ Como escrever um comando: references/commands.md da skill (crudding skill).
 }
 
 func runCommands(args []string, stdout io.Writer) error {
+	if slices.ContainsFunc(args, isHelpFlag) {
+		fmt.Fprint(stdout, commandsUsage())
+		return nil
+	}
 	args, asJSON, err := splitJSONFlag(args)
 	if err != nil {
 		return err
@@ -85,9 +89,11 @@ func listCommands(stdout io.Writer, asJSON bool) error {
 	}
 	root, m, findErr := manifest.Find(dir)
 	if findErr == nil {
-		m, findErr = command.Load(root)
-	}
-	if findErr != nil {
+		m, err = command.Load(root)
+		if err != nil {
+			return err
+		}
+	} else {
 		root = ""
 	}
 	catalog, err := command.OpenCatalog(root)
@@ -98,10 +104,7 @@ func listCommands(stdout io.Writer, asJSON bool) error {
 
 	languages := []string{m.Language}
 	if findErr != nil {
-		languages = nil
-		for _, stack := range catalog.Stacks() {
-			languages = append(languages, stack.Name)
-		}
+		languages = catalog.Languages()
 		if len(languages) == 0 {
 			if catalog.DefaultErr() != nil {
 				return catalog.DefaultErr()
@@ -131,6 +134,14 @@ func listCommands(stdout io.Writer, asJSON bool) error {
 	}
 	if asJSON {
 		return writeJSON(stdout, listed)
+	}
+	if len(listed) == 0 {
+		if root != "" {
+			fmt.Fprintln(stdout, "nenhum comando disponível neste projeto (crie receitas em .crudding/commands/ ou baixe um pacote com: crudding commands pull <url>)")
+		} else {
+			fmt.Fprintln(stdout, "nenhum comando disponível")
+		}
+		return nil
 	}
 
 	width := 0

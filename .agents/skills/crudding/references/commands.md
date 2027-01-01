@@ -80,12 +80,60 @@ Todo texto da receita e os arquivos de `from` passam pelo `text/template` do Go.
 | :--- | :--- |
 | `{{.queue}}` | o argumento |
 | `{{.name}}` | snake_case; e `.name.Snake`, `.Kebab`, `.Pascal`, `.Camel` |
-| `{{.Project.X}}` | `Name`, `Slug`, `Language`, `Runtime`, `Framework`, `Architecture`, `Database`, `ORM`, `GoModule` (Go) e os `vars` dos comandos executados (o `base` publica `Run`, o comando que sobe o servidor) |
-| `{{.Layout.x}}` | caminho da entrada `x` do `layout`; e `.Dir`, `.Package` (Go), `.Module` (Python), `.Sibling "x"` (o arquivo `x` na mesma pasta, com a mesma extensão). `{{.Layout.Has "x"}}` diz se existe |
-| `{{.Migration}}` | número da próxima migração |
-| `{{.fields}}` | num argumento `fields`: `.List` (cada campo com `.Name`, `.Column`, `.Kind`, `.Type`, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL`, `.CreateTable`, `.DropTable`, `.ModelImports`, `.SamplePayload` |
+| `{{.Project.X}}` | `Name`, `Slug`, `Snake`, `Pascal`, `Camel`, `Language`, `Runtime`, `Framework`, `Architecture`, `Database`, `ORM`, `GoModule` (Go) e os `vars` dos comandos executados (o `base` publica `Run`, o comando que sobe o servidor) |
+| `{{.Layout.x}}` | caminho da entrada `x` do `layout`; e `.Dir`, `.Base` (`Product.java`), `.Stem` (`Product`), `.Package` (Go), `.Module` (Python), `.Sibling "x"` (o arquivo `x` na mesma pasta, com a mesma extensão). `{{.Layout.Has "x"}}` diz se existe |
+| `{{.Migration}}` | número da próxima migração (`000001`, `000002`...), contado pelos arquivos `NNNNNN_*.sql` ou `VNNNNNN__*.sql` na pasta `migrations_dir` do `stack.json` (ou `layout.migrations` no `project.crud`; padrão `migrations/`) |
+| `{{.fields}}` | num argumento `fields` (funciona em qualquer linguagem, com mapeamento opcional via `"fields"` no `stack.json`): `.List` (cada campo com `.Name` — que aplica `field_case` e `initialisms` do `stack.json` —, `.Snake`, `.Kebab`, `.Pascal`, `.Camel`, `.Column`, `.Kind`, `.Type`, `.RefTable`, `.Sample` e `.Update` em **JSON** — ex.: `"sample name"`, `true`, `false`, `9.99`; em Python converta `true`/`false` para `True`/`False` —, `.Decl`, `.InDecl`, `.PatchDecl`, `.OutDecl`, `.Nullable`, `.Required`, `.Min`, `.MaxLen`, `.Low`, `.High`, `.Digits`, `.Scale`, `.Step`, `.Unique`...), `.Owner`, `.Store` (`sql` ou `memory`), `.Dialect`, `.SQL` (com `.Select`, `.SelectOne`, `.Insert`, `.Update`, `.Delete` já formatados como **literal de string** com aspas/crases conforme `string_literal` — use `{{.fields.SQL.Insert}}` sem aspas extras), `.CreateTable`, `.DropTable`, `.SamplePayload`, `.UpdatePayload`, `.SampleValues`, `.UpdateValues`. **Atenção:** `.Store` só vira `"sql"` (preenchendo `.Dialect`, `.SQL`, `.CreateTable` e `.DropTable`) quando algum comando anterior publicou `"vars": { "Database": "postgres" }` ou `"mysql"`; sem isso, `.CreateTable` e `.DropTable` ficam vazios |
 
-Funções: `slot "nome"` (declara um ponto de encaixe preenchido por `slots` de outros comandos), `replace`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `exists "caminho"` (se um arquivo do projeto existe), `glob "migrations/*.sql"` (os arquivos do projeto que casam, em ordem), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+Funções: `slot "nome"` (declara um ponto de encaixe preenchido por `slots` de outros comandos), `snake`, `kebab`, `pascal`, `camel`, `upper`, `lower`, `replace`, `split`, `join`, `hasPrefix`, `hasSuffix`, `contains`, `trimPrefix`, `trimSuffix`, `trimSpace`, `default` (`default "Object" valor`), `json`, `quoted` (lista como `"a", "b"`), `dict`, `installed "db"` (nomes com que um comando já rodou), `exists "caminho"` (se um arquivo do projeto existe), `glob "migrations/*.sql"` (os arquivos do projeto que casam, em ordem), `include "partial" .`, `fail "mensagem"` (recusa a execução), em Go `imports` e `pkg`, e em Node `importPath .Layout.service .Layout.model` (o caminho do import, visto do primeiro arquivo). Arquivos `_partials/*.tmpl` ao lado das receitas guardam `{{define}}` comuns.
+
+### `stack.json` (linguagens e campos tipados declarativos)
+
+Para configurar tipos, `field_case` (`snake`, `camel`, `pascal`), `initialisms`, palavras reservadas (`keywords`, `reserved_fields`, `clashes`), placeholders SQL (`placeholder`), estilo de string literal (`string_literal`: `double`, `single`, `backtick`, `auto`) e `date_as_text` de qualquer linguagem sem alterar o binário, crie `.crudding/commands/stack.json` no projeto (ou `stack.json` na raiz de um pacote de linguagem única, ou `<lang>/stack.json` num pacote multi-linguagem).
+
+- A chave raiz que identifica a linguagem é **`"name"`** (não `"language"`). Campos desconhecidos ou JSON inválido são recusados com erro.
+- Campos opcionais no topo do `stack.json`: `"databases"` (bancos sugeridos no `new`), `"migrations_dir"` (pasta de migrações usada por `{{.Migration}}`, `update` e `rollback`, padrão `"migrations"`), `"lockfiles"` (mapa `"arquivo": "comando"`, ex.: `{"blood.lock": "blood lock"}`), `"ignore"` (pastas/padrões ignorados ao salvar/usar templates, ex.: `["target"]`) e `"reserved_names"` (nomes de template que disparam aviso ao renomear).
+- `initialisms` é um objeto `{"id": "ID", "url": "URL"}` (aplicado em `{{.Name}}`, não em `{{.Pascal}}`).
+- `placeholder` é um objeto por dialeto (`{"postgres": "$%d", "mysql": "?", "default": "?"}`).
+- Uma receita precisa ter pelo menos uma ação (`use`, `files`, `slots`, `append` ou `merge`; uma receita só com `vars` é recusada). Argumentos com `default` (não `required`) só são passados como `chave:valor` ou `--chave valor`. Receitas pensadas para funcionar também em projetos criados com `crudding init` (que não executam `base`) não devem declarar `"requires": ["base"]`.
+
+```json
+{
+  "name": "java",
+  "label": "Java",
+  "frameworks": ["spring"],
+  "runtimes": [],
+  "orms": [],
+  "layouts": {
+    "layered": {
+      "entity": "src/main/java/com/example/{{.Project.Snake}}/entity/{{.name.Pascal}}.java"
+    }
+  },
+  "fields": {
+    "types": {
+      "str": "String",
+      "text": "String",
+      "int": "Integer",
+      "float": "Double",
+      "decimal": "BigDecimal",
+      "bool": "Boolean",
+      "date": "LocalDate",
+      "datetime": "Instant",
+      "uuid": "UUID",
+      "ref": "Long"
+    },
+    "user_type": "UUID",
+    "field_case": "camel",
+    "initialisms": { "id": "ID", "url": "URL" },
+    "keywords": ["class", "package", "interface"],
+    "reserved_fields": ["serial_*"],
+    "clashes": ["object"],
+    "placeholder": { "default": "?" },
+    "string_literal": "double",
+    "date_as_text": false
+  }
+}
+```
 
 Arquivos `.go` gerados passam pelo gofmt.
 

@@ -11,6 +11,51 @@
     "fastify"
   ],
   "orms": [],
+  "databases": ["postgres", "mysql", "mongo"],
+  "migrations_dir": "migrations",
+  "lockfiles": {
+    "package-lock.json": "npm install",
+    "yarn.lock": "yarn install",
+    "pnpm-lock.yaml": "pnpm install",
+    "bun.lock": "bun install",
+    "bun.lockb": "bun install"
+  },
+  "ignore": ["node_modules"],
+  "fields": {
+    "types": {
+      "str": "string",
+      "text": "string",
+      "int": "number",
+      "float": "number",
+      "decimal": "number",
+      "bool": "boolean",
+      "date": "string",
+      "datetime": "Date",
+      "uuid": "string",
+      "ref": "number"
+    },
+    "user_type": "string",
+    "field_case": "snake",
+    "keywords": [
+      "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do",
+      "else", "enum", "export", "extends", "false", "finally", "for", "function", "if", "import", "in",
+      "instanceof", "new", "null", "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var",
+      "void", "while", "with"
+    ],
+    "reserved_fields": [
+      "constructor"
+    ],
+    "clashes": [
+      "auth", "health",
+      "array", "boolean", "date", "error", "map", "number", "object", "omit", "partial", "promise", "string"
+    ],
+    "placeholder": {
+      "postgres": "$%d",
+      "mysql": "?"
+    },
+    "string_literal": "auto",
+    "date_as_text": false
+  },
   "layouts": {
     "flat": {
       "main": "src/main.{{.Project.Runtime}}",

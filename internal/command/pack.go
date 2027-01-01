@@ -1,7 +1,6 @@
 package command
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -164,12 +163,8 @@ func installPack(source, target string) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("instalar o pacote: %w", err)
 			}
-			var stack Stack
-			if err := json.Unmarshal(content, &stack); err != nil {
+			if _, err := parseStack(content); err != nil {
 				return nil, fmt.Errorf("instalar o pacote: stack.json: %w", err)
-			}
-			if stack.Name != "" && !namePattern.MatchString(stack.Name) {
-				return nil, fmt.Errorf("instalar o pacote: stack.json: nome de linguagem inválido %q", stack.Name)
 			}
 		}
 	}
@@ -194,8 +189,7 @@ func installPack(source, target string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("instalar o pacote: %w", err)
 		}
-		var stack Stack
-		if err := json.Unmarshal(content, &stack); err != nil {
+		if _, err := parseStack(content); err != nil {
 			return nil, fmt.Errorf("instalar o pacote: %s/stack.json: %w", entry.Name(), err)
 		}
 		knownStacks[entry.Name()] = true
@@ -253,4 +247,21 @@ func packRecipe(rel string, knownStacks map[string]bool) (string, bool) {
 func isDir(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.IsDir()
+}
+
+func validateFieldsConfig(cfg *FieldsConfig) error {
+	if cfg == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.FieldCase)) {
+	case "", "snake", "camel", "pascal":
+	default:
+		return fmt.Errorf("fields.field_case inválido %q (use snake, camel ou pascal)", cfg.FieldCase)
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.StringLiteral)) {
+	case "", "double", "single", "backtick", "auto":
+		return nil
+	default:
+		return fmt.Errorf("fields.string_literal inválido %q (use double, single, backtick ou auto)", cfg.StringLiteral)
+	}
 }

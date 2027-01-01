@@ -62,7 +62,7 @@ BASE_URL = f"http://127.0.0.1:{_server.server_port}"
 os.environ.setdefault("JWT_SECRET", "segredo-usado-somente-nos-testes")
 {{- end}}
 BASE = "/{{.name}}/"
-PAYLOAD = {{.fields.SamplePayload}}
+PAYLOAD = {{include "py-dict" .fields.SampleValues}}
 
 
 def request(method: str, path: str, body: dict | None = None, token: str | None = None) -> tuple[int, object]:
@@ -160,7 +160,7 @@ def test_crud({{if include "protected" .}}token{{end}}):
     status, items = request("GET", BASE{{$t}})
     assert any(row["id"] == item_id for row in items)
 
-    status, updated = request("PATCH", item(item_id), {{.fields.UpdatePayload}}{{$t}})
+    status, updated = request("PATCH", item(item_id), {{include "py-dict" .fields.UpdateValues}}{{$t}})
     assert status == 200, updated
 
     status, _ = request("DELETE", item(item_id){{$t}})
@@ -175,7 +175,7 @@ def test_other_user_cannot_access(token):
     assert status == 201, created
     other = _token()
     assert request("GET", item(created["id"]), token=other)[0] == 404
-    assert request("PATCH", item(created["id"]), {{.fields.UpdatePayload}}, token=other)[0] == 404
+    assert request("PATCH", item(created["id"]), {{include "py-dict" .fields.UpdateValues}}, token=other)[0] == 404
     assert request("DELETE", item(created["id"]), token=other)[0] == 404
     assert all(row["id"] != created["id"] for row in request("GET", BASE, token=other)[1])
     assert request("DELETE", item(created["id"]), token=token)[0] == 204

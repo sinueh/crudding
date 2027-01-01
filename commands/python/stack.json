@@ -11,6 +11,51 @@
   "orms": [
     "sqlalchemy"
   ],
+  "databases": ["postgres", "mysql", "mongo"],
+  "migrations_dir": "migrations",
+  "lockfiles": {
+    "poetry.lock": "poetry lock",
+    "uv.lock": "uv lock",
+    "Pipfile.lock": "pipenv lock",
+    "pdm.lock": "pdm lock"
+  },
+  "ignore": [".venv", "venv", "__pycache__"],
+  "reserved_names": ["app"],
+  "fields": {
+    "types": {
+      "str": "str",
+      "text": "str",
+      "int": "int",
+      "float": "float",
+      "decimal": "Decimal",
+      "bool": "bool",
+      "date": "date",
+      "datetime": "datetime",
+      "uuid": "UUID",
+      "ref": "int"
+    },
+    "user_type": "str",
+    "field_case": "snake",
+    "keywords": [
+      "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else",
+      "except", "false", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "none",
+      "nonlocal", "not", "or", "pass", "raise", "return", "true", "try", "while", "with", "yield"
+    ],
+    "reserved_fields": [
+      "str", "int", "float", "bool",
+      "copy", "dict", "json", "schema", "schema_json", "construct", "validate", "fields",
+      "parse_obj", "parse_raw", "parse_file", "from_orm", "update_forward_refs", "metadata", "registry",
+      "model_*"
+    ],
+    "clashes": [
+      "main", "auth", "decimal", "field", "base_model"
+    ],
+    "placeholder": {
+      "default": "%s"
+    },
+    "string_literal": "single",
+    "date_as_text": false
+  },
   "layouts": {
     "flat": {
       "main": "src/main.py",

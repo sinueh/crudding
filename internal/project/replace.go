@@ -41,21 +41,43 @@ func NewWordReplacer(pairs [][2]string) *WordReplacer {
 }
 
 // Replace devolve text com as trocas feitas.
+// Pares em camelCase/PascalCase compostos (ex.: "JavaStarter", "javaStarter",
+// "App1") também casam em fronteiras de identificador composto
+// ("JavaStarterApplication", "getJavaStarter", "App1Application"). Pares em
+// PascalCase de uma palavra com pelo menos 3 caracteres (ex.: "Demo") também
+// casam no início de um identificador seguido de maiúscula ("DemoApplication",
+// "DemoApplicationTests"), sem alterar ocorrências no meio ("MyDemo").
 func (r *WordReplacer) Replace(text string) string {
 	var out strings.Builder
 	last := 0 // o que já foi copiado para out
 	for at := 0; at < len(text); {
-		if at > 0 && isWordByte(text[at-1]) {
-			at++
-			continue
-		}
+		prevIsWord := at > 0 && isWordByte(text[at-1])
 		found := -1
 		for index, pair := range r.pairs {
-			end := at + len(pair[0])
-			if strings.HasPrefix(text[at:], pair[0]) && (end == len(text) || !isWordByte(text[end]) || !isWordByte(pair[0][len(pair[0])-1])) {
-				found = index
-				break
+			src := pair[0]
+			if !strings.HasPrefix(text[at:], src) {
+				continue
 			}
+			compound := isCompoundCamel(src)
+			pascalPrefix := !compound && isPascalWord(src)
+			if prevIsWord {
+				// Só permite começar no meio de um identificador se for PascalCase
+				// composto precedido por letra minúscula (ex.: getJavaStarter).
+				if !compound || !isUpperASCII(src[0]) || !isLowerASCII(text[at-1]) {
+					continue
+				}
+			}
+			end := at + len(src)
+			if end < len(text) && isWordByte(text[end]) && isWordByte(src[len(src)-1]) {
+				// Permite terminar antes de maiúscula em camel/Pascal composto
+				// (JavaStarterApplication, App1Application) ou em prefixo
+				// PascalCase de uma palavra no início do identificador (DemoApplication).
+				if (!compound && !pascalPrefix) || !isUpperASCII(text[end]) {
+					continue
+				}
+			}
+			found = index
+			break
 		}
 		if found < 0 {
 			at++
@@ -71,6 +93,49 @@ func (r *WordReplacer) Replace(text string) string {
 	}
 	out.WriteString(text[last:])
 	return out.String()
+}
+
+func isUpperASCII(b byte) bool { return b >= 'A' && b <= 'Z' }
+func isLowerASCII(b byte) bool { return b >= 'a' && b <= 'z' }
+func isDigitASCII(b byte) bool { return b >= '0' && b <= '9' }
+
+// isCompoundCamel diz se s é um identificador camelCase ou PascalCase com mais
+// de uma palavra (só letras/dígitos ASCII e pelo menos uma transição
+// minúscula/dígito -> maiúscula ou letra -> dígito, ex.: "JavaStarter",
+// "javaStarter", "App1").
+func isCompoundCamel(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	hasBoundary := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !isLowerASCII(b) && !isUpperASCII(b) && !isDigitASCII(b) {
+			return false
+		}
+		if i > 0 {
+			prev := s[i-1]
+			if (isUpperASCII(b) && (isLowerASCII(prev) || isDigitASCII(prev))) ||
+				(isDigitASCII(b) && (isLowerASCII(prev) || isUpperASCII(prev))) {
+				hasBoundary = true
+			}
+		}
+	}
+	return hasBoundary
+}
+
+// isPascalWord diz se s é uma palavra simples em PascalCase com pelo menos 3
+// caracteres ASCII (maiúscula seguida só de minúsculas, ex.: "Demo").
+func isPascalWord(s string) bool {
+	if len(s) < 3 || !isUpperASCII(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isLowerASCII(s[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // isWordByte diz se b é parte de uma palavra: letra, número ou um byte de um

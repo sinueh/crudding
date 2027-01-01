@@ -167,7 +167,7 @@ func (s *session) collectRunSlotsAndTargets() (map[string][]slotContribution, []
 			continue
 		}
 		values := runValues(recipe, run)
-		if completed, err := recipe.complete(values, s.m); err == nil {
+		if completed, err := recipe.complete(values, s.m, s.catalog); err == nil {
 			values = completed
 		}
 		scope, err := s.scope(recipe, values)
@@ -269,7 +269,7 @@ func (s *session) collectRemovedExistingTargets(removing []string) {
 			continue
 		}
 		values := runValues(recipe, run)
-		if completed, err := recipe.complete(values, s.m); err == nil {
+		if completed, err := recipe.complete(values, s.m, s.catalog); err == nil {
 			values = completed
 		}
 		scope, err := s.scope(recipe, values)
@@ -330,7 +330,7 @@ func (s *session) syncSlots() error {
 		}
 	}
 	if !s.isRemove {
-		for name := range s.touchedSlots {
+		for _, name := range sortedKeys(s.touchedSlots) {
 			if len(contribs[name]) > 0 && !definedSlots[name] {
 				return fmt.Errorf("slot %q não encontrado em nenhum template ativo", name)
 			}

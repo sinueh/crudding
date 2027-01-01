@@ -49,6 +49,10 @@ func Upgrade(root string) (Result, error) {
 			appendNew(&s.result.Warnings, "o banco e o auth gerados pela versão antiga continuam no código, mas os comandos db, auth e crud não os reconhecem")
 		}
 		spec := old.TemplateEndpoint
+		if spec.Name != "" && len(spec.Files) == 0 {
+			appendNew(&s.result.Warnings, fmt.Sprintf("template_endpoint %q ignorado: faltou listar os arquivos em \"files\"", spec.Name))
+			return nil
+		}
 		if spec.Name == "" || len(spec.Files) == 0 {
 			return nil
 		}

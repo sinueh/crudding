@@ -18,3 +18,6 @@
 
 {{- /* Comando que inicia a aplicação. */ -}}
 {{- define "run"}}{{if eq .Project.Framework "fastapi"}}uvicorn {{.Layout.main.Module}}:app --reload{{else}}python -m {{.Layout.main.Module}}{{if eq .Project.Framework "django"}} runserver{{end}}{{end}}{{end -}}
+
+{{- /* Dicionário Python a partir de um mapa coluna -> valor JSON. */ -}}
+{{- define "py-dict"}}{ {{- $first := true}}{{range $k, $v := .}}{{if not $first}}, {{end}}{{$first = false}}{{printf "%q" $k}}: {{if eq $v "true"}}True{{else if eq $v "false"}}False{{else}}{{$v}}{{end}}{{end}}}{{end -}}

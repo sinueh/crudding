@@ -14,7 +14,7 @@ CLI que monta APIs em Go, Python e Node por peças: cada comando acrescenta só 
 
 ## Regras
 
-1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `outline`, `routes`, `next`, `warnings`); num erro, o código de saída é 1 e o objeto traz `error` (no update parado por conflitos, também os `conflicts`).
+1. **Sempre passe argumentos.** `crudding` sozinho abre um menu interativo. Com `--json`, o resultado sai como um único objeto (`executed`, `created`, `modified`, `removed`, `edit`, `outline`, `routes`, `next`, `warnings`; em `update --all --json`, um objeto `{"command":"update","updates":[...]}`); num erro, o código de saída é 1 e o objeto traz `error` (no update parado por conflitos, também os `conflicts`).
 2. **Rode dentro do projeto** (a CLI procura o `project.crud` no diretório atual e nos pais), exceto `new`, `init` e `template`.
 3. **Antes de escrever código repetitivo à mão, rode `crudding commands`**: ele lista as peças que servem para este projeto, incluindo as próprias dele.
 4. **Não edite à mão arquivos gerenciados por `{{slot "..."}}`** (`routes` em Go e Node, `main` em Python e Go/Node quando têm slots, `config`, `docker-compose.yml`, `.env.example`) se ainda for rodar `crudding add` ou `remove`: eles são re-renderizados a partir dos `.tmpl`. Para customizá-los sem perder nada, rode `crudding commands copy base` e edite o `.tmpl` em `.crudding/commands/base/`. Não edite `commands` no `project.crud` nem o `.crudding/lock.json`: é por eles que o `remove` e o `update` sabem o que cada comando fez. Os dois vão para o git.

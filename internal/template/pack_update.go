@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -150,7 +151,8 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 	if err != nil {
 		return ProjectUpdate{}, err
 	}
-	alignedBase, alignedTheirs := alignMigrations(root, baseTree, theirsTree)
+	migDir := migrationsDirFor(root, m)
+	alignedBase, alignedTheirs := alignMigrations(root, migDir, baseTree, theirsTree)
 	renamePaths(&baseManifest, alignedBase)
 	renamePaths(&theirsManifest, alignedTheirs)
 	changes, err := mergeProject(root, baseTree, theirsTree, baseManifest, m, theirsManifest)
@@ -158,8 +160,8 @@ func updatePack(root string, options UpdateOptions) (ProjectUpdate, error) {
 		return ProjectUpdate{}, err
 	}
 	changes.warnings = append(changes.warnings, outdated...)
-	keepMigrations(&changes)
-	renames := renumberMigrations(root, &changes)
+	keepMigrations(migDir, &changes)
+	renames := renumberMigrations(root, migDir, &changes)
 	merged, manifestConflicts, warnings := mergeManifest(baseManifest, m, theirsManifest, incompatible)
 	preserveSharedInserts(&changes, m, theirsManifest, merged)
 	changes.conflicts = append(changes.conflicts, packMergeOverwriteConflicts(baseTree, theirsTree, baseManifest, theirsManifest, changes.conflicts)...)
@@ -594,10 +596,11 @@ func preserveKeptMigrations(m *manifest.Manifest, ours manifest.Manifest) map[st
 			if slices.Contains(ownKept, rel) {
 				return true
 			}
-			if name, ok := migrationName(rel); ok {
+			if _, _, _, name, ok := parseMigrationNumber(path.Base(rel)); ok {
+				dir := path.Dir(rel)
 				return slices.ContainsFunc(ownKept, func(existing string) bool {
-					other, ok := migrationName(existing)
-					return ok && other == name
+					_, _, _, other, ok := parseMigrationNumber(path.Base(existing))
+					return ok && path.Dir(existing) == dir && other == name
 				})
 			}
 			return false

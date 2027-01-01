@@ -122,7 +122,9 @@ func New(destination string, config Config, catalog *Catalog, steps []Step) (res
 }
 
 // Init grava um project.crud num projeto que não tem, para usar comandos nele. A
-// stack é opcional: sem arquitetura, o layout fica vazio para ser preenchido.
+// stack é opcional: se a linguagem existir no catálogo com a arquitetura pedida,
+// o layout vem preenchido; para qualquer outra linguagem (ex.: java, rust), o
+// project.crud é criado com layout vazio para ser preenchido.
 func Init(root string, config Config) (manifest.Manifest, error) {
 	target := filepath.Join(root, manifest.FileName)
 	if _, err := os.Lstat(target); err == nil {
@@ -130,22 +132,20 @@ func Init(root string, config Config) (manifest.Manifest, error) {
 	}
 	var layout map[string]string
 	if config.Language != "" {
+		if !namePattern.MatchString(config.Language) {
+			return manifest.Manifest{}, fmt.Errorf("linguagem inválida %q: use letras minúsculas, números e hífens (ex.: go, java, rust)", config.Language)
+		}
 		catalog, err := OpenCatalogFor(root, config.Language)
 		if err != nil {
 			return manifest.Manifest{}, err
 		}
 		defer catalog.Close()
-		config.complete(catalog)
-		stack, ok := catalog.LookupStack(config.Language)
-		if !ok {
-			if catalog.DefaultErr() != nil {
-				return manifest.Manifest{}, fmt.Errorf("linguagem não suportada: %q (o pacote padrão também não pôde ser baixado: %v)", config.Language, catalog.DefaultErr())
-			}
-			return manifest.Manifest{}, fmt.Errorf("linguagem não suportada: %q", config.Language)
-		}
-		if config.Architecture != "" {
-			if layout, ok = stack.Layouts[config.Architecture]; !ok {
-				return manifest.Manifest{}, fmt.Errorf("arquitetura não suportada: %q (opções: %s)", config.Architecture, strings.Join(stack.Architectures(), ", "))
+		if stack, ok := catalog.LookupStack(config.Language); ok {
+			config.complete(catalog)
+			if config.Architecture != "" {
+				if layout, ok = stack.Layouts[config.Architecture]; !ok {
+					return manifest.Manifest{}, fmt.Errorf("arquitetura não suportada: %q (opções: %s)", config.Architecture, strings.Join(stack.Architectures(), ", "))
+				}
 			}
 		}
 	}
