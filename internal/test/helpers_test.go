@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -21,13 +22,20 @@ var (
 	nodeLayered   = command.Config{Language: "node", Runtime: "ts", Framework: "express", Architecture: "layered"}
 )
 
-// TestMain isola os testes dos pacotes de comandos e dos templates do usuário.
+// TestMain isola os testes dos pacotes de comandos e dos templates do usuário,
+// apontando o pacote padrão para a pasta commands/ local (sem acesso à rede).
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "crudding-packs-")
 	if err != nil {
 		panic(err)
 	}
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		panic("não foi possível localizar internal/test/helpers_test.go")
+	}
+	commandsDir := filepath.Join(filepath.Dir(file), "..", "..", "commands")
 	os.Setenv(command.UserDirEnv, filepath.Join(dir, "commands"))
+	os.Setenv(command.DefaultDirEnv, commandsDir)
 	os.Setenv(template.DirEnv, filepath.Join(dir, "templates"))
 	code := m.Run()
 	os.RemoveAll(dir)
