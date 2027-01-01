@@ -29,7 +29,7 @@ const (
 	BuiltinLabel = "crudding"
 	// DefaultRepoBaseURL é o prefixo dos repositórios git oficiais:
 	// <base>-go.git, <base>-python.git, <base>-node.git.
-	DefaultRepoBaseURL = "https://github.com/sinueh/crudding"
+	DefaultRepoBaseURL = "https://github.com/crudding/crudding"
 	// DefaultRepoBaseEnv troca o prefixo dos repositórios oficiais (use "off"
 	// para desabilitar o download automático).
 	DefaultRepoBaseEnv = "CRUDDING_COMMANDS_REPO_BASE"
