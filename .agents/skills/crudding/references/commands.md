@@ -124,6 +124,6 @@ crudding commands pull <url> [nome] [--ref <branch|tag>] [--path <subpasta>]
 crudding commands update [nome]    # sem nome, atualiza os pacotes oficiais instalados (ou os da linguagem do projeto)
 ```
 
-Os repositórios padrão (`https://github.com/sinueh/crudding-go.git`, `crudding-python.git`, `crudding-node.git`) podem ser configurados por variáveis de ambiente: `CRUDDING_COMMANDS_REPO_BASE` (prefixo base, ou `off` para desabilitar o download automático), `CRUDDING_COMMANDS_REPOS` (JSON mapeando linguagem/pacote para URL ou `{"url","ref","path"}`), `CRUDDING_COMMANDS_REF` ou `CRUDDING_DEFAULT_COMMANDS_DIR` (pasta local no formato `commands/`, sem git, para desenvolvimento e uso offline).
+Os repositórios padrão (`https://github.com/crudding/crudding-go.git`, `crudding-python.git`, `crudding-node.git`) podem ser configurados por variáveis de ambiente: `CRUDDING_COMMANDS_REPO_BASE` (prefixo base, ou `off` para desabilitar o download automático), `CRUDDING_COMMANDS_REPOS` (JSON mapeando linguagem/pacote para URL ou `{"url","ref","path"}`), `CRUDDING_COMMANDS_REF` ou `CRUDDING_DEFAULT_COMMANDS_DIR` (pasta local no formato `commands/`, sem git, para desenvolvimento e uso offline).
 
 As receitas não gravam fora do projeto, mas geram código que será executado: só baixe de quem você confia.
