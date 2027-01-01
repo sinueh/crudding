@@ -353,7 +353,7 @@ func generateNewWithPacks(root string, ours manifest.Manifest, packCmds map[stri
 	}
 	defer os.RemoveAll(tmp)
 	target := filepath.Join(tmp, "projeto")
-	catalog, err := command.OpenCatalogWithPacks("", packOverrides)
+	catalog, err := command.OpenCatalogForWithPacks("", ours.Language, packOverrides)
 	if err != nil {
 		return nil, manifest.Manifest{}, replayTried{}, replayFailures{}, err
 	}

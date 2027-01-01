@@ -1,4 +1,5 @@
 {
+  "name": "node",
   "label": "Node",
   "runtimes": [
     "ts"

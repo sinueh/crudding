@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,37 +11,83 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
-	"github.com/sinueh/crudding"
 	"github.com/sinueh/crudding/internal/manifest"
+	"github.com/sinueh/crudding/internal/remote"
 )
 
 const (
 	partialsDir = "_partials"
 	// UserDirEnv troca a pasta dos pacotes de comandos do usuário.
 	UserDirEnv = "CRUDDING_COMMANDS_DIR"
-	// BuiltinLabel é a origem dos comandos que vêm no binário.
+	// DefaultPackPrefix é o prefixo dos pacotes oficiais por linguagem
+	// (crudding-go, crudding-python, crudding-node...).
+	DefaultPackPrefix = "crudding-"
+	// BuiltinLabel é a origem usada quando DefaultDirEnv aponta para uma pasta
+	// local unificada (formato commands/).
 	BuiltinLabel = "crudding"
+	// DefaultRepoBaseURL é o prefixo dos repositórios git oficiais:
+	// <base>-go.git, <base>-python.git, <base>-node.git.
+	DefaultRepoBaseURL = "https://github.com/sinueh/crudding"
+	// DefaultRepoBaseEnv troca o prefixo dos repositórios oficiais (use "off"
+	// para desabilitar o download automático).
+	DefaultRepoBaseEnv = "CRUDDING_COMMANDS_REPO_BASE"
+	// DefaultReposEnv aceita um JSON mapeando linguagem ou nome de pacote
+	// ("go", "crudding-go", "rust"...) para URL ou {"url","ref","path"}.
+	DefaultReposEnv = "CRUDDING_COMMANDS_REPOS"
+	// DefaultRefEnv troca a branch ou tag usada ao baixar repositórios oficiais.
+	DefaultRefEnv = "CRUDDING_COMMANDS_REF"
+	// DefaultDirEnv aponta diretamente para uma pasta local no formato commands/
+	// (sem git clone), útil em desenvolvimento, testes e uso offline.
+	DefaultDirEnv = "CRUDDING_DEFAULT_COMMANDS_DIR"
 	// ProjectLabel é a origem dos comandos em .crudding/commands.
 	ProjectLabel = "projeto"
+)
+
+// allLanguages pede todas as linguagens oficiais ao abrir o catálogo.
+const allLanguages = "*"
+
+var (
+	defaultLanguages = []string{"go", "node", "python"}
+	defaultPackMu    sync.Mutex
 )
 
 // ErrUnknown marca os erros de comando que não existe em nenhuma origem.
 var ErrUnknown = errors.New("comando não encontrado")
 
-// source é uma pasta de comandos: <comando>.crud vale para qualquer projeto e
-// <linguagem>/<comando>.crud, para os da linguagem.
+// source é uma pasta de comandos. Quando language != "", a raiz inteira da pasta
+// pertence só àquela linguagem (ex.: crudding-go com stack.json e base.crud na
+// raiz); senão, <comando>.crud vale para qualquer linguagem e
+// <linguagem>/<comando>.crud, para a linguagem indicada.
 type source struct {
-	label string
-	files fs.FS
+	label    string
+	language string
+	files    fs.FS
 }
 
 // Catalog são as origens dos comandos, da maior para a menor prioridade: o
-// projeto, os pacotes do usuário e o binário. Um comando do projeto substitui o
-// de mesmo nome do binário, inclusive quando outro comando o usa.
+// projeto, os pacotes do usuário e o pacote oficial da linguagem
+// (crudding-<lang>, autocontido). Um comando de prioridade maior substitui o de
+// menor prioridade, inclusive quando outro comando o usa.
 type Catalog struct {
-	sources []source
-	close   []func() error
+	sources    []source
+	close      []func() error
+	stacks     []Stack
+	defaultErr error
+}
+
+// OfficialPackName devolve o nome do pacote oficial de language ("crudding-<lang>"),
+// ou "" se language estiver vazio.
+func OfficialPackName(language string) string {
+	language = strings.TrimSpace(language)
+	if language == "" {
+		return ""
+	}
+	if strings.HasPrefix(language, DefaultPackPrefix) {
+		return language
+	}
+	return DefaultPackPrefix + language
 }
 
 // UserDir é a pasta dos pacotes do usuário: ~/.crudding/commands/<pacote>/.
@@ -55,16 +102,203 @@ func UserDir() (string, error) {
 	return filepath.Join(home, ".crudding", "commands"), nil
 }
 
+func autoPullDisabled() bool {
+	v := strings.TrimSpace(os.Getenv(DefaultRepoBaseEnv))
+	return strings.EqualFold(v, "off") || strings.EqualFold(v, "none")
+}
+
+// officialRepos resolve o registro de pacotes oficiais (nome -> Remote) e a
+// lista ordenada de linguagens conhecidas a partir dos padrões e das env vars.
+func officialRepos() (map[string]remote.Remote, []string, error) {
+	repos := map[string]remote.Remote{}
+	langSet := map[string]bool{}
+	ref := strings.TrimSpace(os.Getenv(DefaultRefEnv))
+
+	if !autoPullDisabled() {
+		base := strings.TrimRight(strings.TrimSpace(os.Getenv(DefaultRepoBaseEnv)), "/")
+		if base == "" {
+			base = DefaultRepoBaseURL
+		}
+		for _, lang := range defaultLanguages {
+			repos[OfficialPackName(lang)] = remote.Remote{URL: buildOfficialRepoURL(base, lang), Ref: ref}
+			langSet[lang] = true
+		}
+	}
+
+	if raw := strings.TrimSpace(os.Getenv(DefaultReposEnv)); raw != "" {
+		var entries map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+			return nil, nil, fmt.Errorf("%s inválido: %w", DefaultReposEnv, err)
+		}
+		for key, payload := range entries {
+			packName, lang, err := parseOfficialRepoKey(key)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", DefaultReposEnv, err)
+			}
+			origin, err := parseOfficialRepoValue(payload, ref)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s[%q]: %w", DefaultReposEnv, key, err)
+			}
+			if origin.URL == "" {
+				delete(repos, packName)
+				if lang != "" {
+					delete(langSet, lang)
+				}
+				continue
+			}
+			repos[packName] = origin
+			if lang != "" {
+				langSet[lang] = true
+			}
+		}
+	}
+
+	langs := sortedKeys(langSet)
+	return repos, langs, nil
+}
+
+func buildOfficialRepoURL(base, suffix string) string {
+	base = strings.TrimSuffix(base, ".git")
+	candidate := base + "-" + suffix
+	// Para repositórios locais (caminho ou file://), aceita a pasta sem ".git"
+	// quando ela existe assim no disco.
+	if local, ok := strings.CutPrefix(candidate, "file://"); ok {
+		if isDir(local) && !isDir(local+".git") {
+			return candidate
+		}
+	} else if !strings.Contains(base, "://") && !strings.Contains(base, "@") {
+		if isDir(candidate) && !isDir(candidate+".git") {
+			return candidate
+		}
+	}
+	return candidate + ".git"
+}
+
+func parseOfficialRepoKey(key string) (packName, lang string, err error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", "", errors.New("chave vazia")
+	}
+	lang = strings.TrimPrefix(key, DefaultPackPrefix)
+	if !namePattern.MatchString(lang) {
+		return "", "", fmt.Errorf("linguagem/pacote inválido %q", key)
+	}
+	return DefaultPackPrefix + lang, lang, nil
+}
+
+func parseOfficialRepoValue(payload json.RawMessage, defaultRef string) (remote.Remote, error) {
+	var url string
+	if err := json.Unmarshal(payload, &url); err == nil {
+		return remote.Remote{URL: strings.TrimSpace(url), Ref: defaultRef}, nil
+	}
+	var spec struct {
+		URL  string `json:"url"`
+		Ref  string `json:"ref"`
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(payload, &spec); err != nil {
+		return remote.Remote{}, fmt.Errorf("esperada URL string ou objeto {url, ref, path}: %w", err)
+	}
+	ref := strings.TrimSpace(spec.Ref)
+	if ref == "" {
+		ref = defaultRef
+	}
+	return remote.Remote{URL: strings.TrimSpace(spec.URL), Ref: ref, Path: strings.TrimSpace(spec.Path)}, nil
+}
+
+// IsOfficialPack diz se label é o pacote local padrão ou um dos pacotes oficiais
+// por linguagem (crudding-go, crudding-python, crudding-node, etc.).
+func IsOfficialPack(label string) bool {
+	if label == BuiltinLabel {
+		return true
+	}
+	repos, _, err := officialRepos()
+	if err == nil {
+		if _, ok := repos[label]; ok {
+			return true
+		}
+	}
+	if lang, ok := strings.CutPrefix(label, DefaultPackPrefix); ok && slices.Contains(defaultLanguages, lang) {
+		return true
+	}
+	return false
+}
+
+// KnownLanguages lista as linguagens conhecidas (oficiais registradas e stacks
+// já presentes em disco) sem disparar nenhum download.
+func KnownLanguages() []string {
+	seen := map[string]bool{}
+	if _, langs, err := officialRepos(); err == nil {
+		for _, lang := range langs {
+			seen[lang] = true
+		}
+	}
+	for lang := range diskStacks() {
+		seen[lang] = true
+	}
+	return sortedKeys(seen)
+}
+
+func ensureOfficialPack(userDir, name string, origin remote.Remote) (string, error) {
+	target := filepath.Join(userDir, name)
+	if isDir(target) {
+		return target, nil
+	}
+	defaultPackMu.Lock()
+	defer defaultPackMu.Unlock()
+	if isDir(target) {
+		return target, nil
+	}
+	if _, err := Pull(origin, name); err != nil {
+		return "", fmt.Errorf("baixar pacote oficial %s (%s): %w (configure %s, %s ou %s)", name, origin.Public(), err, DefaultRepoBaseEnv, DefaultReposEnv, DefaultDirEnv)
+	}
+	return target, nil
+}
+
 // OpenCatalog abre as origens para o projeto em root ("" fora de um projeto).
-// As pastas em disco são lidas por um os.Root, então symlinks não saem delas.
+// Dentro de um projeto, baixa sob demanda apenas o pacote oficial da linguagem
+// do projeto. Fora de um projeto, carrega todas as linguagens oficiais.
 func OpenCatalog(root string) (*Catalog, error) {
 	return OpenCatalogWithPacks(root, nil)
+}
+
+// OpenCatalogFor abre o catálogo sob demanda para a linguagem indicada ("" não
+// baixa nenhum pacote oficial; "*" carrega todas as linguagens oficiais).
+func OpenCatalogFor(root, language string) (*Catalog, error) {
+	return OpenCatalogForWithPacks(root, language, nil)
+}
+
+// OpenInstalledCatalog abre o projeto e todos os pacotes já presentes em disco
+// (incluindo DefaultDirEnv), sem disparar nenhum download remoto.
+func OpenInstalledCatalog(root string) (*Catalog, error) {
+	return openCatalog(root, "", nil, false)
 }
 
 // OpenCatalogWithPacks é o OpenCatalog substituindo (ou acrescentando) as pastas
 // dos pacotes citados em overrides (nome -> pasta, ou pasta com .crudding/commands).
 func OpenCatalogWithPacks(root string, overrides map[string]string) (*Catalog, error) {
+	language := allLanguages
+	if root != "" {
+		if m, err := manifest.Read(root); err == nil {
+			language = m.Language
+		}
+	}
+	return OpenCatalogForWithPacks(root, language, overrides)
+}
+
+// OpenCatalogForWithPacks é o OpenCatalogWithPacks restrito à linguagem indicada
+// (evitando baixar pacotes oficiais de outras linguagens).
+func OpenCatalogForWithPacks(root, language string, overrides map[string]string) (*Catalog, error) {
+	return openCatalog(root, language, overrides, true)
+}
+
+func openCatalog(root, language string, overrides map[string]string, allowAutoPull bool) (_ *Catalog, err error) {
 	catalog := &Catalog{}
+	defer func() {
+		if err != nil {
+			catalog.Close()
+		}
+	}()
 	add := func(label, dir string) error {
 		opened, err := os.OpenRoot(dir)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -73,7 +307,9 @@ func OpenCatalogWithPacks(root string, overrides map[string]string) (*Catalog, e
 		if err != nil {
 			return fmt.Errorf("abrir %s: %w", dir, err)
 		}
-		catalog.sources = append(catalog.sources, source{label: label, files: opened.FS()})
+		src := source{label: label, files: opened.FS()}
+		src.language = detectSourceLanguage(src.files, label)
+		catalog.sources = append(catalog.sources, src)
 		catalog.close = append(catalog.close, opened.Close)
 		return nil
 	}
@@ -83,46 +319,193 @@ func OpenCatalogWithPacks(root string, overrides map[string]string) (*Catalog, e
 		}
 		return dir
 	}
+
 	if root != "" {
 		if err := add(ProjectLabel, filepath.Join(root, filepath.FromSlash(manifest.CommandsDir))); err != nil {
 			return nil, err
 		}
 	}
+
 	userDir, err := UserDir()
 	if err != nil {
 		return nil, err
 	}
+	repos, langs, err := officialRepos()
+	if err != nil {
+		return nil, err
+	}
+	isOfficial := func(name string) bool {
+		if name == BuiltinLabel {
+			return true
+		}
+		if _, ok := repos[name]; ok {
+			return true
+		}
+		if lang, ok := strings.CutPrefix(name, DefaultPackPrefix); ok && slices.Contains(defaultLanguages, lang) {
+			return true
+		}
+		return false
+	}
+
 	packs, err := os.ReadDir(userDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("ler %s: %w", userDir, err)
 	}
+
+	// 1. Pacotes do usuário (sempre acima dos pacotes oficiais).
 	seen := map[string]bool{}
+	var installedOfficialLangs []string
 	for _, pack := range packs {
-		if pack.IsDir() && !strings.HasPrefix(pack.Name(), ".") {
-			dir := filepath.Join(userDir, pack.Name())
-			if override, ok := overrides[pack.Name()]; ok {
-				dir = packDir(override)
-			}
-			if err := add(pack.Name(), dir); err != nil {
-				return nil, err
-			}
-			seen[pack.Name()] = true
+		name := pack.Name()
+		if !pack.IsDir() || strings.HasPrefix(name, ".") {
+			continue
 		}
+		if isOfficial(name) {
+			if name != BuiltinLabel {
+				installedOfficialLangs = append(installedOfficialLangs, name)
+			}
+			continue
+		}
+		dir := filepath.Join(userDir, name)
+		if override, ok := overrides[name]; ok {
+			dir = packDir(override)
+		}
+		if err := add(name, dir); err != nil {
+			return nil, err
+		}
+		seen[name] = true
 	}
 	for _, name := range sortedKeys(overrides) {
-		if !seen[name] {
-			if err := add(name, packDir(overrides[name])); err != nil {
+		if isOfficial(name) || seen[name] {
+			continue
+		}
+		if err := add(name, packDir(overrides[name])); err != nil {
+			return nil, err
+		}
+	}
+
+	// 2. Pacotes oficiais: pasta local unificada (DefaultDirEnv) ou pacotes
+	// remotos autocontidos por linguagem (crudding-<lang>).
+	hasOfficialOverride := false
+	for name := range overrides {
+		if isOfficial(name) {
+			hasOfficialOverride = true
+			break
+		}
+	}
+	if override, ok := overrides[BuiltinLabel]; ok {
+		if err := add(BuiltinLabel, packDir(override)); err != nil {
+			return nil, err
+		}
+	} else if dir := strings.TrimSpace(os.Getenv(DefaultDirEnv)); dir != "" && !hasOfficialOverride {
+		if !isDir(dir) {
+			return nil, fmt.Errorf("%s=%q não é uma pasta existente", DefaultDirEnv, dir)
+		}
+		if err := add(BuiltinLabel, packDir(dir)); err != nil {
+			return nil, err
+		}
+	} else {
+		var wantedLangPacks []string
+		addWanted := func(name string) {
+			if name != "" && !slices.Contains(wantedLangPacks, name) {
+				wantedLangPacks = append(wantedLangPacks, name)
+			}
+		}
+		switch {
+		case !allowAutoPull:
+			for _, name := range installedOfficialLangs {
+				addWanted(name)
+			}
+		case language == allLanguages:
+			for _, lang := range langs {
+				addWanted(OfficialPackName(lang))
+			}
+			for _, name := range installedOfficialLangs {
+				addWanted(name)
+			}
+		case language != "":
+			addWanted(OfficialPackName(language))
+		}
+		for _, name := range sortedKeys(overrides) {
+			if isOfficial(name) && name != BuiltinLabel {
+				addWanted(name)
+			}
+		}
+		slices.Sort(wantedLangPacks)
+
+		var pullErrs []error
+		loadOfficial := func(packName string) error {
+			if override, ok := overrides[packName]; ok {
+				return add(packName, packDir(override))
+			}
+			localDir := filepath.Join(userDir, packName)
+			if isDir(localDir) {
+				return add(packName, packDir(localDir))
+			}
+			if !allowAutoPull {
+				return nil
+			}
+			origin, ok := repos[packName]
+			if !ok {
+				return nil
+			}
+			pulledDir, pullErr := ensureOfficialPack(userDir, packName, origin)
+			if pullErr != nil {
+				pullErrs = append(pullErrs, pullErr)
+				return nil
+			}
+			return add(packName, packDir(pulledDir))
+		}
+
+		for _, packName := range wantedLangPacks {
+			if err := loadOfficial(packName); err != nil {
 				return nil, err
 			}
 		}
+		if len(pullErrs) > 0 {
+			joined := errors.Join(pullErrs...)
+			if len(catalog.sources) == 0 {
+				return nil, joined
+			}
+			catalog.defaultErr = joined
+		}
 	}
-	builtin, err := fs.Sub(crudding.Commands, "commands")
-	if err != nil {
-		return nil, err
-	}
-	catalog.sources = append(catalog.sources, source{label: BuiltinLabel, files: builtin})
+
+	catalog.stacks = loadStacksFrom(catalog.sources)
 	return catalog, nil
 }
+
+// detectSourceLanguage identifica se a fonte é um pacote de linguagem única
+// (possui stack.json na raiz). Nesse caso, os comandos na raiz da fonte valem
+// apenas para essa linguagem.
+func detectSourceLanguage(files fs.FS, label string) string {
+	content, err := fs.ReadFile(files, "stack.json")
+	if err != nil {
+		return ""
+	}
+	var stack Stack
+	if err := json.Unmarshal(content, &stack); err != nil {
+		return ""
+	}
+	return resolveRootStackName(stack, label)
+}
+
+func resolveRootStackName(stack Stack, label string) string {
+	if name := strings.TrimSpace(stack.Name); namePattern.MatchString(name) {
+		return name
+	}
+	if lang, ok := strings.CutPrefix(label, DefaultPackPrefix); ok && namePattern.MatchString(lang) {
+		return lang
+	}
+	if lower := strings.ToLower(strings.TrimSpace(stack.Label)); namePattern.MatchString(lower) {
+		return lower
+	}
+	return ""
+}
+
+// DefaultErr devolve o erro de download de pacotes oficiais quando o catálogo
+// pôde abrir com outras fontes locais (projeto ou outros pacotes).
+func (c *Catalog) DefaultErr() error { return c.defaultErr }
 
 func (c *Catalog) Close() {
 	for _, closeSource := range c.close {
@@ -130,14 +513,26 @@ func (c *Catalog) Close() {
 	}
 }
 
+// sourceDirs devolve as subpastas de src aplicáveis à linguagem pedida, ou nil
+// quando src é de outra linguagem específica.
+func sourceDirs(src source, language string) []string {
+	if src.language != "" {
+		if language != src.language {
+			return nil
+		}
+		return []string{"."}
+	}
+	return languageDirs(language)
+}
+
 // find devolve a origem e o caminho (sem extensão) da receita name compatível
 // com language. Uma receita de prioridade maior com "languages" incompatível é
-// pulada para não sombrear outra fonte (ex.: builtin) da linguagem do projeto.
+// pulada para não sombrear outra fonte (ex.: oficial) da linguagem do projeto.
 func (c *Catalog) find(language, name string) (source, string, bool) {
 	var fallbackSrc source
 	var fallbackBase string
 	for _, src := range c.sources {
-		for _, dir := range languageDirs(language) {
+		for _, dir := range sourceDirs(src, language) {
 			base := path.Join(dir, name)
 			if info, err := fs.Stat(src.files, base+Ext); err != nil || info.IsDir() {
 				continue
@@ -168,8 +563,8 @@ func languageDirs(language string) []string {
 	return []string{language, "."}
 }
 
-// SourceOf devolve o nome da origem de name (ProjectLabel, BuiltinLabel ou o
-// nome do pacote), se existir.
+// SourceOf devolve o nome da origem de name (ProjectLabel, nome do pacote
+// oficial ou nome do pacote do usuário), se existir.
 func (c *Catalog) SourceOf(language, name string) (string, bool) {
 	src, _, ok := c.find(language, name)
 	return src.label, ok
@@ -201,7 +596,8 @@ func (c *Catalog) Load(language, name string) (Recipe, error) {
 		return Recipe{}, err
 	}
 	for _, other := range slices.Backward(c.sources) {
-		for _, dir := range slices.Backward(languageDirs(language)) {
+		dirs := sourceDirs(other, language)
+		for _, dir := range slices.Backward(dirs) {
 			partials := path.Join(dir, partialsDir)
 			if matches, _ := fs.Glob(other.files, path.Join(partials, "*.tmpl")); len(matches) > 0 {
 				sub, err := fs.Sub(other.files, partials)
@@ -218,13 +614,16 @@ func (c *Catalog) Load(language, name string) (Recipe, error) {
 // unknown explica por que name não existe: só em outra linguagem ou em nenhuma.
 func (c *Catalog) unknown(language, name string) error {
 	var others []string
-	for _, stack := range Stacks() {
+	for _, stack := range c.Stacks() {
 		if _, _, ok := c.find(stack.Name, name); ok {
 			others = append(others, stack.Name)
 		}
 	}
 	if len(others) > 0 && language != "" {
 		return errOtherLanguage{name, language, others}
+	}
+	if c.defaultErr != nil {
+		return fmt.Errorf("%w: %s (o pacote padrão também não pôde ser baixado: %v)", ErrUnknown, name, c.defaultErr)
 	}
 	return fmt.Errorf("%w: %s; veja os disponíveis com: crudding commands", ErrUnknown, name)
 }
@@ -251,7 +650,7 @@ type Entry struct {
 func (c *Catalog) List(language string) ([]Entry, error) {
 	found := map[string]bool{}
 	for _, src := range c.sources {
-		for _, dir := range languageDirs(language) {
+		for _, dir := range sourceDirs(src, language) {
 			files, err := fs.Glob(src.files, path.Join(dir, "*"+Ext))
 			if err != nil {
 				return nil, err
@@ -325,7 +724,7 @@ func (c *Catalog) Copy(root, language, name string) ([]string, error) {
 // Stack descreve uma linguagem suportada por "crudding new", lida do stack.json
 // dela: é a fonte das opções do menu, da validação e dos testes.
 type Stack struct {
-	Name       string   `json:"-"`
+	Name       string   `json:"name,omitempty"`
 	Label      string   `json:"label"`
 	Runtimes   []string `json:"runtimes"`
 	Frameworks []string `json:"frameworks"`
@@ -350,43 +749,69 @@ func (s Stack) Architectures() []string {
 	return names
 }
 
-var stacks = loadStacks()
-
-func loadStacks() []Stack {
-	files, err := fs.Glob(crudding.Commands, "commands/*/stack.json")
-	if err != nil {
-		panic(err)
-	}
+func loadStacksFrom(sources []source) []Stack {
+	seen := map[string]bool{}
 	var loaded []Stack
-	for _, file := range files {
-		content, err := crudding.Commands.ReadFile(file)
-		if err != nil {
-			panic(err)
-		}
-		stack := Stack{Name: path.Base(path.Dir(file))}
+	addStack := func(lang string, content []byte, label string) {
+		var stack Stack
 		if err := json.Unmarshal(content, &stack); err != nil {
-			panic(fmt.Sprintf("%s: %v", file, err)) // arquivo embutido: erro de quem compilou
+			return
 		}
+		if lang == "" {
+			lang = resolveRootStackName(stack, label)
+		} else if stack.Name != "" && namePattern.MatchString(stack.Name) {
+			lang = stack.Name
+		}
+		if lang == "" || !namePattern.MatchString(lang) || seen[lang] {
+			return
+		}
+		stack.Name = lang
+		if stack.Label == "" {
+			stack.Label = stack.Name
+		}
+		seen[lang] = true
 		loaded = append(loaded, stack)
 	}
+	for _, src := range sources {
+		if content, err := fs.ReadFile(src.files, "stack.json"); err == nil {
+			addStack(src.language, content, src.label)
+		}
+		files, err := fs.Glob(src.files, "*/stack.json")
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			lang := path.Dir(file)
+			if !namePattern.MatchString(lang) {
+				continue
+			}
+			content, err := fs.ReadFile(src.files, file)
+			if err != nil {
+				continue
+			}
+			addStack(lang, content, src.label)
+		}
+	}
+	slices.SortFunc(loaded, func(a, b Stack) int { return cmp.Compare(a.Name, b.Name) })
 	return loaded
 }
 
-// Stacks devolve as linguagens suportadas, em ordem alfabética.
-func Stacks() []Stack { return slices.Clone(stacks) }
+// Stacks devolve as linguagens carregadas neste catálogo, em ordem alfabética.
+func (c *Catalog) Stacks() []Stack { return slices.Clone(c.stacks) }
 
-func LookupStack(name string) (Stack, bool) {
-	index := slices.IndexFunc(stacks, func(stack Stack) bool { return stack.Name == name })
+// LookupStack procura a definição de stack da linguagem name neste catálogo.
+func (c *Catalog) LookupStack(name string) (Stack, bool) {
+	index := slices.IndexFunc(c.stacks, func(stack Stack) bool { return stack.Name == name })
 	if index < 0 {
 		return Stack{}, false
 	}
-	return stacks[index], true
+	return c.stacks[index], true
 }
 
-// Combinations são todas as stacks que "crudding new" aceita, sem nome.
-func Combinations() []Config {
+// Combinations são todas as stacks que "crudding new" aceita neste catálogo.
+func (c *Catalog) Combinations() []Config {
 	var all []Config
-	for _, stack := range stacks {
+	for _, stack := range c.stacks {
 		runtimes := stack.Runtimes
 		if len(runtimes) == 0 {
 			runtimes = []string{""}
@@ -400,4 +825,90 @@ func Combinations() []Config {
 		}
 	}
 	return all
+}
+
+// Stacks devolve as linguagens disponíveis no catálogo global, em ordem alfabética.
+func Stacks() []Stack {
+	catalog, err := OpenCatalog("")
+	if err != nil {
+		return nil
+	}
+	defer catalog.Close()
+	return catalog.Stacks()
+}
+
+// LookupStack procura a stack de name (carregando sob demanda apenas essa linguagem).
+func LookupStack(name string) (Stack, bool) {
+	catalog, err := OpenCatalogFor("", name)
+	if err != nil {
+		return Stack{}, false
+	}
+	defer catalog.Close()
+	return catalog.LookupStack(name)
+}
+
+// Combinations são todas as stacks que "crudding new" aceita, sem nome.
+func Combinations() []Config {
+	catalog, err := OpenCatalog("")
+	if err != nil {
+		return nil
+	}
+	defer catalog.Close()
+	return catalog.Combinations()
+}
+
+// diskStacks encontra as linguagens cujos stack.json já existem em disco (em
+// DefaultDirEnv ou em pacotes já instalados em UserDir), sem acessar a rede.
+func diskStacks() map[string]bool {
+	found := map[string]bool{}
+	scanDir := func(label, dir string) {
+		if content, err := os.ReadFile(filepath.Join(dir, "stack.json")); err == nil {
+			var stack Stack
+			if json.Unmarshal(content, &stack) == nil {
+				if lang := resolveRootStackName(stack, label); lang != "" {
+					found[lang] = true
+				}
+			}
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || !namePattern.MatchString(entry.Name()) {
+				continue
+			}
+			if info, err := os.Lstat(filepath.Join(dir, entry.Name(), "stack.json")); err == nil && info.Mode().IsRegular() {
+				found[entry.Name()] = true
+			}
+		}
+	}
+	if dir := strings.TrimSpace(os.Getenv(DefaultDirEnv)); dir != "" {
+		scanDir(BuiltinLabel, dir)
+	}
+	if userDir, err := UserDir(); err == nil {
+		if packs, err := os.ReadDir(userDir); err == nil {
+			for _, pack := range packs {
+				if !pack.IsDir() || strings.HasPrefix(pack.Name(), ".") {
+					continue
+				}
+				dir := filepath.Join(userDir, pack.Name())
+				if inner := filepath.Join(dir, filepath.FromSlash(manifest.CommandsDir)); isDir(inner) {
+					dir = inner
+				}
+				scanDir(pack.Name(), dir)
+			}
+		}
+	}
+	return found
+}
+
+// installedStacks lista as linguagens já presentes em disco (sem disparar
+// download automático), somadas às linguagens com suporte a campos tipados.
+func installedStacks() map[string]bool {
+	known := diskStacks()
+	for lang := range languages {
+		known[lang] = true
+	}
+	return known
 }
