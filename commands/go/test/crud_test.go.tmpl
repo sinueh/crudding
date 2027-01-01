@@ -32,12 +32,12 @@ func Test{{.name.Pascal}}CRUD(t *testing.T) {
 	var created struct {
 		ID uint `json:"id"`
 	}
-	if err := json.Unmarshal([]byte(api.expect(http.StatusCreated, http.MethodPost, base, {{$token}}, {{.fields.SamplePayload}})), &created); err != nil {
+	if err := json.Unmarshal([]byte(api.expect(http.StatusCreated, http.MethodPost, base, {{$token}}, `{{.fields.SamplePayload}}`)), &created); err != nil {
 		t.Fatal(err)
 	}
 	item := fmt.Sprintf("%s/%d", base, created.ID)
 {{- if .fields.HasUnique}}
-	api.expect(http.StatusConflict, http.MethodPost, base, {{$token}}, {{.fields.SamplePayload}}) // valor repetido
+	api.expect(http.StatusConflict, http.MethodPost, base, {{$token}}, `{{.fields.SamplePayload}}`) // valor repetido
 {{- end}}
 
 	api.expect(http.StatusOK, http.MethodGet, item, {{$token}}, "")
@@ -53,7 +53,7 @@ func Test{{.name.Pascal}}CRUD(t *testing.T) {
 	}
 
 {{- end}}
-	api.expect(http.StatusOK, http.MethodPatch, item, {{$token}}, {{.fields.UpdatePayload}})
+	api.expect(http.StatusOK, http.MethodPatch, item, {{$token}}, `{{.fields.UpdatePayload}}`)
 	api.expect(http.StatusNoContent, http.MethodDelete, item, {{$token}}, "")
 	api.expect(http.StatusNotFound, http.MethodGet, item, {{$token}}, "")
 }

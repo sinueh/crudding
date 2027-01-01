@@ -1,8 +1,17 @@
+{{- $hasDecimal := false}}{{$hasDatetime := false -}}
+{{- range .fields.List -}}
+{{- if eq .Kind "decimal"}}{{$hasDecimal = true}}{{end -}}
+{{- if eq .Kind "datetime"}}{{$hasDatetime = true}}{{end -}}
+{{- end -}}
 package {{.Layout.model.Package}}
 
 import (
-{{- range .fields.ModelImports}}
-	"{{.}}"
+{{- if $hasDecimal}}
+	"encoding/json"
+{{- end}}
+	"errors"
+{{- if $hasDatetime}}
+	"time"
 {{- end}}
 )
 
@@ -14,6 +23,6 @@ var (
 type {{.name.Pascal}} struct {
 	ID uint `json:"id"`
 {{- range .fields.List}}
-	{{.Decl}}
+	{{.Name}} {{if .Nullable}}*{{end}}{{.Type}} `json:"{{.Column}}"`
 {{- end}}
 }

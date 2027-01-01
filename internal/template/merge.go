@@ -76,16 +76,23 @@ type merge struct {
 type Conflict struct {
 	Path string `json:"path"`
 	// Project e Template são o trecho em cada lado; vazios num binário.
-	Project  string `json:"project"`
-	Template string `json:"template"`
-	Binary   bool   `json:"binary,omitempty"`
+	Project   string `json:"project"`
+	Template  string `json:"template"`
+	Binary    bool   `json:"binary,omitempty"`
+	Migration bool   `json:"-"`
 }
 
 // mergeTrees leva ao projeto em root as mudanças de base para theirs, arquivo por
 // arquivo, sem gravar nada. O que só o projeto mudou fica como está; nos conflitos
 // vale theirs, e quem chama decide se aceita. dropped são os arquivos de comandos
-// que o projeto removeu: se não estão lá, não voltam.
-func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, error) {
+// que o projeto removeu: se não estão lá, não voltam. extraLockfiles soma ou
+// sobrescreve os lockfiles configurados na stack do projeto.
+func mergeTrees(root *os.Root, base, theirs tree, dropped []string, extraLockfiles map[string]string) (merge, error) {
+	locks := lockfiles
+	if len(extraLockfiles) > 0 {
+		locks = maps.Clone(lockfiles)
+		maps.Copy(locks, extraLockfiles)
+	}
 	var result merge
 	warn := func(format string, args ...any) {
 		result.warnings = append(result.warnings, fmt.Sprintf(format, args...))
@@ -165,9 +172,9 @@ func mergeTrees(root *os.Root, base, theirs tree, dropped []string) (merge, erro
 			case bytes.Equal(ours.Content, before.Content), bytes.Equal(ours.Content, after.Content):
 			case bytes.Equal(before.Content, after.Content):
 				merged.Content = ours.Content
-			case lockfiles[path.Base(rel)] != "":
+			case locks[path.Base(rel)] != "":
 				merged.Content = ours.Content
-				warn("%s: mudou no projeto e no template; ficou o do projeto. Gere-o de novo: %s", rel, lockfiles[path.Base(rel)])
+				warn("%s: mudou no projeto e no template; ficou o do projeto. Gere-o de novo: %s", rel, locks[path.Base(rel)])
 			case isBinary(ours.Content) || isBinary(before.Content) || isBinary(after.Content):
 				result.conflicts = append(result.conflicts, Conflict{Path: rel, Binary: true})
 			case path.Ext(rel) == ".json" && mergeJSON(rel, before, ours, merged, &result):
@@ -377,20 +384,24 @@ const conflictMarker = 99
 // lockfiles são os arquivos gerados por ferramentas a partir das dependências, e
 // o comando que gera cada um. Não dá para juntar dois deles linha a linha.
 var lockfiles = map[string]string{
-	"go.sum":            "go mod tidy",
-	"package-lock.json": "npm install",
-	"yarn.lock":         "yarn install",
-	"pnpm-lock.yaml":    "pnpm install",
-	"bun.lock":          "bun install",
-	"bun.lockb":         "bun install",
-	"poetry.lock":       "poetry lock",
-	"uv.lock":           "uv lock",
-	"Pipfile.lock":      "pipenv lock",
-	"pdm.lock":          "pdm lock",
-	"composer.lock":     "composer update --lock",
-	"Cargo.lock":        "cargo generate-lockfile",
-	"Gemfile.lock":      "bundle lock",
-	"mix.lock":          "mix deps.get",
+	"go.sum":             "go mod tidy",
+	"package-lock.json":  "npm install",
+	"yarn.lock":          "yarn install",
+	"pnpm-lock.yaml":     "pnpm install",
+	"bun.lock":           "bun install",
+	"bun.lockb":          "bun install",
+	"poetry.lock":        "poetry lock",
+	"uv.lock":            "uv lock",
+	"Pipfile.lock":       "pipenv lock",
+	"pdm.lock":           "pdm lock",
+	"composer.lock":      "composer update --lock",
+	"Cargo.lock":         "cargo generate-lockfile",
+	"Gemfile.lock":       "bundle lock",
+	"mix.lock":           "mix deps.get",
+	"gradle.lockfile":    "./gradlew dependencies --write-locks",
+	"packages.lock.json": "dotnet restore",
+	"pubspec.lock":       "dart pub get",
+	"Package.resolved":   "swift package resolve",
 }
 
 // textMerge é o resultado do mergeText.

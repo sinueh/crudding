@@ -1,6 +1,7 @@
 package command
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -308,7 +309,9 @@ func openCatalog(root, language string, overrides map[string]string, allowAutoPu
 			return fmt.Errorf("abrir %s: %w", dir, err)
 		}
 		src := source{label: label, files: opened.FS()}
-		src.language = detectSourceLanguage(src.files, label)
+		if label != ProjectLabel {
+			src.language = detectSourceLanguage(src.files, label)
+		}
 		catalog.sources = append(catalog.sources, src)
 		catalog.close = append(catalog.close, opened.Close)
 		return nil
@@ -471,7 +474,11 @@ func openCatalog(root, language string, overrides map[string]string, allowAutoPu
 		}
 	}
 
-	catalog.stacks = loadStacksFrom(catalog.sources)
+	stacks, err := loadStacksFrom(catalog.sources)
+	if err != nil {
+		return nil, err
+	}
+	catalog.stacks = stacks
 	return catalog, nil
 }
 
@@ -537,14 +544,12 @@ func (c *Catalog) find(language, name string) (source, string, bool) {
 			if info, err := fs.Stat(src.files, base+Ext); err != nil || info.IsDir() {
 				continue
 			}
-			if language != "" {
-				if content, err := fs.ReadFile(src.files, base+Ext); err == nil {
-					if recipe, err := parseRecipe(name, content); err == nil && len(recipe.Languages) > 0 && !slices.Contains(recipe.Languages, language) {
-						if fallbackBase == "" {
-							fallbackSrc, fallbackBase = src, base
-						}
-						continue
+			if content, err := fs.ReadFile(src.files, base+Ext); err == nil {
+				if recipe, err := parseRecipe(name, content); err == nil && len(recipe.Languages) > 0 && !slices.Contains(recipe.Languages, language) {
+					if fallbackBase == "" {
+						fallbackSrc, fallbackBase = src, base
 					}
+					continue
 				}
 			}
 			return src, base, true
@@ -589,7 +594,7 @@ func (c *Catalog) Load(language, name string) (Recipe, error) {
 		return Recipe{}, fmt.Errorf("%s: %w", label, err)
 	}
 	recipe.source = src.label
-	if language != "" && len(recipe.Languages) > 0 && !slices.Contains(recipe.Languages, language) {
+	if len(recipe.Languages) > 0 && !slices.Contains(recipe.Languages, language) {
 		return Recipe{}, errOtherLanguage{name, language, recipe.Languages}
 	}
 	if recipe.templates, err = fs.Sub(src.files, base); err != nil {
@@ -619,7 +624,7 @@ func (c *Catalog) unknown(language, name string) error {
 			others = append(others, stack.Name)
 		}
 	}
-	if len(others) > 0 && language != "" {
+	if len(others) > 0 {
 		return errOtherLanguage{name, language, others}
 	}
 	if c.defaultErr != nil {
@@ -635,6 +640,9 @@ type errOtherLanguage struct {
 }
 
 func (e errOtherLanguage) Error() string {
+	if e.language == "" {
+		return fmt.Sprintf("o comando %q exige uma linguagem definida no project.crud (disponível para: %s)", e.name, strings.Join(e.others, ", "))
+	}
 	return fmt.Sprintf("o comando %q não existe para %s (só para: %s)", e.name, e.language, strings.Join(e.others, ", "))
 }
 
@@ -724,13 +732,74 @@ func (c *Catalog) Copy(root, language, name string) ([]string, error) {
 // Stack descreve uma linguagem suportada por "crudding new", lida do stack.json
 // dela: é a fonte das opções do menu, da validação e dos testes.
 type Stack struct {
-	Name       string   `json:"name,omitempty"`
-	Label      string   `json:"label"`
-	Runtimes   []string `json:"runtimes"`
-	Frameworks []string `json:"frameworks"`
-	ORMs       []string `json:"orms"`
+	Name          string            `json:"name,omitempty"`
+	Label         string            `json:"label"`
+	Runtimes      []string          `json:"runtimes"`
+	Frameworks    []string          `json:"frameworks"`
+	ORMs          []string          `json:"orms"`
+	Databases     []string          `json:"databases,omitempty"`
+	MigrationsDir string            `json:"migrations_dir,omitempty"`
+	Lockfiles     map[string]string `json:"lockfiles,omitempty"`
+	Ignore        []string          `json:"ignore,omitempty"`
+	ReservedNames []string          `json:"reserved_names,omitempty"`
 	// Layouts são as arquiteturas: onde cada comando grava seus arquivos.
 	Layouts map[string]map[string]string `json:"layouts"`
+	// Fields permite configurar campos tipados (tipos, case, palavras
+	// reservadas e placeholders SQL) declarativamente para qualquer linguagem.
+	Fields *FieldsConfig `json:"fields,omitempty"`
+}
+
+// DefaultMigrationsDir é a pasta padrão das migrações SQL.
+const DefaultMigrationsDir = "migrations"
+
+// MigrationsDirFor devolve a pasta de migrações do projeto: a chave "migrations"
+// do layout (quando definida), senão "migrations_dir" do stack.json, senão "migrations".
+func MigrationsDirFor(catalog *Catalog, m manifest.Manifest) string {
+	if raw := strings.TrimSpace(m.Layout["migrations"]); raw != "" {
+		dir := raw
+		if strings.Contains(dir, "{{") {
+			dir = path.Dir(dir)
+		}
+		dir = strings.TrimSuffix(path.Clean(filepath.ToSlash(dir)), "/")
+		if dir != "" && dir != "." && !strings.HasPrefix(dir, "/") && !strings.HasPrefix(dir, "..") {
+			return dir
+		}
+	}
+	if catalog != nil && m.Language != "" {
+		if stack, ok := catalog.LookupStack(m.Language); ok && stack.MigrationsDir != "" {
+			return stack.MigrationsDir
+		}
+	}
+	return DefaultMigrationsDir
+}
+
+// StackFor carrega a definição de stack de language instalada em root ou nos
+// pacotes locais, sem disparar downloads remotos.
+func StackFor(root, language string) (Stack, bool) {
+	if language == "" {
+		return Stack{}, false
+	}
+	catalog, err := OpenInstalledCatalog(root)
+	if err != nil {
+		return Stack{}, false
+	}
+	defer catalog.Close()
+	return catalog.LookupStack(language)
+}
+
+// FieldsConfig configura o suporte a argumentos do tipo "fields" em um
+// stack.json, dispensando código Go específico da linguagem no binário.
+type FieldsConfig struct {
+	Types          map[string]string `json:"types,omitempty"`
+	UserType       string            `json:"user_type,omitempty"`
+	FieldCase      string            `json:"field_case,omitempty"`
+	Initialisms    map[string]string `json:"initialisms,omitempty"`
+	Keywords       []string          `json:"keywords,omitempty"`
+	ReservedFields []string          `json:"reserved_fields,omitempty"`
+	Clashes        []string          `json:"clashes,omitempty"`
+	Placeholder    map[string]string `json:"placeholder,omitempty"`
+	StringLiteral  string            `json:"string_literal,omitempty"`
+	DateAsText     bool              `json:"date_as_text,omitempty"`
 }
 
 // Architectures lista as arquiteturas, da mais simples para a mais elaborada.
@@ -749,21 +818,50 @@ func (s Stack) Architectures() []string {
 	return names
 }
 
-func loadStacksFrom(sources []source) []Stack {
+func parseStack(content []byte) (Stack, error) {
+	var stack Stack
+	dec := json.NewDecoder(bytes.NewReader(content))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&stack); err != nil {
+		if strings.Contains(err.Error(), `unknown field "language"`) {
+			return Stack{}, fmt.Errorf("campo desconhecido \"language\"; use \"name\" para identificar a linguagem (ex.: \"name\": \"java\")")
+		}
+		return Stack{}, err
+	}
+	if stack.Name != "" && !namePattern.MatchString(stack.Name) {
+		return Stack{}, fmt.Errorf("nome de linguagem inválido %q (use letras minúsculas, números e hífens)", stack.Name)
+	}
+	if stack.MigrationsDir != "" {
+		cleaned := strings.TrimSuffix(path.Clean(filepath.ToSlash(strings.TrimSpace(stack.MigrationsDir))), "/")
+		if cleaned == "" || cleaned == "." || strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "..") {
+			return Stack{}, fmt.Errorf("migrations_dir inválido %q (informe um caminho relativo dentro do projeto)", stack.MigrationsDir)
+		}
+		stack.MigrationsDir = cleaned
+	}
+	if err := validateFieldsConfig(stack.Fields); err != nil {
+		return Stack{}, err
+	}
+	return stack, nil
+}
+
+func loadStacksFrom(sources []source) ([]Stack, error) {
 	seen := map[string]bool{}
 	var loaded []Stack
-	addStack := func(lang string, content []byte, label string) {
-		var stack Stack
-		if err := json.Unmarshal(content, &stack); err != nil {
-			return
+	addStack := func(file, lang string, content []byte, label string) error {
+		stack, err := parseStack(content)
+		if err != nil {
+			return fmt.Errorf("%s (%s): %w", file, label, err)
 		}
 		if lang == "" {
 			lang = resolveRootStackName(stack, label)
 		} else if stack.Name != "" && namePattern.MatchString(stack.Name) {
 			lang = stack.Name
 		}
-		if lang == "" || !namePattern.MatchString(lang) || seen[lang] {
-			return
+		if lang == "" || !namePattern.MatchString(lang) {
+			return fmt.Errorf("%s (%s): falta \"name\" (nome da linguagem, ex.: \"java\")", file, label)
+		}
+		if seen[lang] {
+			return nil
 		}
 		stack.Name = lang
 		if stack.Label == "" {
@@ -771,10 +869,13 @@ func loadStacksFrom(sources []source) []Stack {
 		}
 		seen[lang] = true
 		loaded = append(loaded, stack)
+		return nil
 	}
 	for _, src := range sources {
 		if content, err := fs.ReadFile(src.files, "stack.json"); err == nil {
-			addStack(src.language, content, src.label)
+			if err := addStack("stack.json", src.language, content, src.label); err != nil {
+				return nil, err
+			}
 		}
 		files, err := fs.Glob(src.files, "*/stack.json")
 		if err != nil {
@@ -789,15 +890,55 @@ func loadStacksFrom(sources []source) []Stack {
 			if err != nil {
 				continue
 			}
-			addStack(lang, content, src.label)
+			if err := addStack(file, lang, content, src.label); err != nil {
+				return nil, err
+			}
 		}
 	}
 	slices.SortFunc(loaded, func(a, b Stack) int { return cmp.Compare(a.Name, b.Name) })
-	return loaded
+	return loaded, nil
 }
 
 // Stacks devolve as linguagens carregadas neste catálogo, em ordem alfabética.
 func (c *Catalog) Stacks() []Stack { return slices.Clone(c.stacks) }
+
+// Languages devolve todas as linguagens presentes no catálogo (stacks, pacotes
+// de linguagem única, subpastas <lang>/*.crud e receitas com "languages").
+func (c *Catalog) Languages() []string {
+	seen := map[string]bool{}
+	for _, s := range c.stacks {
+		seen[s.Name] = true
+	}
+	for _, src := range c.sources {
+		if src.language != "" {
+			seen[src.language] = true
+		}
+		if files, err := fs.Glob(src.files, "*"+Ext); err == nil {
+			for _, file := range files {
+				content, err := fs.ReadFile(src.files, file)
+				if err != nil {
+					continue
+				}
+				name := strings.TrimSuffix(path.Base(file), Ext)
+				if recipe, err := parseRecipe(name, content); err == nil {
+					for _, lang := range recipe.Languages {
+						if namePattern.MatchString(lang) {
+							seen[lang] = true
+						}
+					}
+				}
+			}
+		}
+		if files, err := fs.Glob(src.files, "*/*"+Ext); err == nil {
+			for _, file := range files {
+				if dir := path.Dir(file); namePattern.MatchString(dir) {
+					seen[dir] = true
+				}
+			}
+		}
+	}
+	return sortedKeys(seen)
+}
 
 // LookupStack procura a definição de stack da linguagem name neste catálogo.
 func (c *Catalog) LookupStack(name string) (Stack, bool) {
@@ -904,10 +1045,10 @@ func diskStacks() map[string]bool {
 }
 
 // installedStacks lista as linguagens já presentes em disco (sem disparar
-// download automático), somadas às linguagens com suporte a campos tipados.
+// download automático), somadas às linguagens oficiais conhecidas.
 func installedStacks() map[string]bool {
 	known := diskStacks()
-	for lang := range languages {
+	for _, lang := range KnownLanguages() {
 		known[lang] = true
 	}
 	return known

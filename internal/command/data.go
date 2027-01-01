@@ -2,16 +2,19 @@ package command
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"text/template"
+	"unicode"
 
 	"github.com/sinueh/crudding/internal/manifest"
 	"github.com/sinueh/crudding/internal/project"
@@ -44,6 +47,8 @@ func (l List) String() string { return strings.Join(l, ",") }
 type Place struct {
 	Path    string // internal/models/product.go
 	Dir     string // internal/models
+	Base    string // product.go
+	Stem    string // product
 	Package string // pacote Go da pasta: models ("main" na raiz)
 	Module  string // módulo Python: src.app.models.product
 }
@@ -57,7 +62,14 @@ func (p Place) Sibling(name any) Place {
 }
 
 func newPlace(rel string) Place {
-	place := Place{Path: rel, Dir: path.Dir(rel), Package: "main"}
+	base := path.Base(rel)
+	place := Place{
+		Path:    rel,
+		Dir:     path.Dir(rel),
+		Base:    base,
+		Stem:    strings.TrimSuffix(base, path.Ext(base)),
+		Package: "main",
+	}
 	if place.Dir != "." {
 		place.Package = strings.ReplaceAll(path.Base(place.Dir), "-", "_")
 	}
@@ -81,10 +93,14 @@ type scope struct {
 // newScope monta os dados: os argumentos no nível de cima ({{.name.Pascal}}), o
 // projeto em .Project (com os vars dos outros comandos), .Layout e .Migration, o
 // número da próxima migração.
-func newScope(root string, m manifest.Manifest, recipe Recipe, values map[string]string) (*scope, error) {
+func newScope(root string, m manifest.Manifest, catalog *Catalog, recipe Recipe, values map[string]string) (*scope, error) {
+	slug := project.Slug(m.Name)
 	projectData := map[string]string{
 		"Name":         m.Name,
-		"Slug":         project.Slug(m.Name),
+		"Slug":         slug,
+		"Snake":        toSnake(slug),
+		"Pascal":       toPascal(slug),
+		"Camel":        toCamel(slug),
 		"Language":     m.Language,
 		"Runtime":      m.Runtime,
 		"Framework":    m.Framework,
@@ -100,7 +116,7 @@ func newScope(root string, m manifest.Manifest, recipe Recipe, values map[string
 			projectData["GoModule"] = "example.com/" + projectData["Slug"]
 		}
 	}
-	s := &scope{recipe: recipe, data: map[string]any{"Project": projectData, "Migration": nextMigration(root)}}
+	s := &scope{recipe: recipe, data: map[string]any{"Project": projectData, "Migration": nextMigration(root, MigrationsDirFor(catalog, m))}}
 	for _, arg := range recipe.Args {
 		value := values[arg.Name]
 		switch arg.Type {
@@ -121,7 +137,7 @@ func newScope(root string, m manifest.Manifest, recipe Recipe, values map[string
 				s.data[arg.Name] = FieldsValue{}
 				continue
 			}
-			fieldsValue, err := newFieldsValue(m, recipe.runName(values), value)
+			fieldsValue, err := newFieldsValue(catalog, m, recipe.runName(values), value)
 			if err != nil {
 				return nil, err
 			}
@@ -159,7 +175,49 @@ func newScope(root string, m manifest.Manifest, recipe Recipe, values map[string
 
 func templateFuncs(root string, m manifest.Manifest, layout Layout, module string) template.FuncMap {
 	return template.FuncMap{
-		"replace": strings.ReplaceAll,
+		"replace":    strings.ReplaceAll,
+		"split":      strings.Split,
+		"join":       strings.Join,
+		"hasPrefix":  strings.HasPrefix,
+		"hasSuffix":  strings.HasSuffix,
+		"contains":   strings.Contains,
+		"trimPrefix": strings.TrimPrefix,
+		"trimSuffix": strings.TrimSuffix,
+		"trimSpace":  strings.TrimSpace,
+		"upper":      func(v any) string { return strings.ToUpper(fmt.Sprint(v)) },
+		"lower":      func(v any) string { return strings.ToLower(fmt.Sprint(v)) },
+		"snake":      func(v any) string { return toSnake(fmt.Sprint(v)) },
+		"kebab":      func(v any) string { return toKebab(fmt.Sprint(v)) },
+		"pascal":     func(v any) string { return toPascal(fmt.Sprint(v)) },
+		"camel":      func(v any) string { return toCamel(fmt.Sprint(v)) },
+		// default devolve value quando não está vazio/zero, senão fallback.
+		"default": func(fallback, value any) any {
+			if value == nil {
+				return fallback
+			}
+			rv := reflect.ValueOf(value)
+			switch rv.Kind() {
+			case reflect.String, reflect.Slice, reflect.Map, reflect.Array:
+				if rv.Len() == 0 {
+					return fallback
+				}
+			default:
+				if rv.IsZero() {
+					return fallback
+				}
+			}
+			return value
+		},
+		// json serializa v em JSON compacto (sem escapar HTML).
+		"json": func(v any) (string, error) {
+			var b bytes.Buffer
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(v); err != nil {
+				return "", err
+			}
+			return strings.TrimSuffix(b.String(), "\n"), nil
+		},
 		// quoted imprime uma lista como "a", "b".
 		"quoted": func(list []string) string {
 			items := make([]string, len(list))
@@ -435,14 +493,74 @@ func (s *scope) value(label string, value any) (any, error) {
 }
 
 // nextMigration é o número seguinte ao da última migração do projeto ("000003").
-func nextMigration(root string) string {
-	entries, _ := os.ReadDir(filepath.Join(root, "migrations"))
+// Reconhece tanto "000001_nome.sql" quanto o prefixo Flyway "V000001__nome.sql".
+func nextMigration(root, migDir string) string {
+	entries, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(migDir)))
 	last := 0
 	for _, entry := range entries {
 		number, _, _ := strings.Cut(entry.Name(), "_")
+		number = strings.TrimPrefix(number, "V")
 		if n, err := strconv.Atoi(number); err == nil {
 			last = max(last, n)
 		}
 	}
 	return fmt.Sprintf("%06d", last+1)
+}
+
+// splitWords separa identificadores em palavras minúsculas, tratando
+// separadores (_, -, espaço, /, .) e fronteiras camelCase/PascalCase.
+func splitWords(text string) []string {
+	runes := []rune(text)
+	var words []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			words = append(words, strings.ToLower(string(cur)))
+			cur = cur[:0]
+		}
+	}
+	for i, r := range runes {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush()
+			continue
+		}
+		if len(cur) > 0 && unicode.IsUpper(r) {
+			prev := runes[i-1]
+			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+				flush()
+			}
+		}
+		cur = append(cur, r)
+	}
+	flush()
+	return words
+}
+
+func toSnake(text string) string { return strings.Join(splitWords(text), "_") }
+func toKebab(text string) string { return strings.Join(splitWords(text), "-") }
+
+func toPascal(text string) string {
+	var b strings.Builder
+	for _, word := range splitWords(text) {
+		runes := []rune(word)
+		runes[0] = unicode.ToUpper(runes[0])
+		b.WriteString(string(runes))
+	}
+	return b.String()
+}
+
+func toCamel(text string) string {
+	words := splitWords(text)
+	if len(words) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(words[0])
+	for _, word := range words[1:] {
+		runes := []rune(word)
+		runes[0] = unicode.ToUpper(runes[0])
+		b.WriteString(string(runes))
+	}
+	return b.String()
 }

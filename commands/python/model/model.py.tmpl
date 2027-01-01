@@ -1,5 +1,19 @@
+{{- $hasDate := false}}{{$hasDatetime := false}}{{$hasDecimal := false}}{{$hasUUID := false -}}
+{{- $shadowDate := false}}{{$shadowDatetime := false}}{{$needsField := false -}}
+{{- range .fields.List -}}
+{{- if eq .Kind "date"}}{{$hasDate = true}}{{end -}}
+{{- if eq .Kind "datetime"}}{{$hasDatetime = true}}{{end -}}
+{{- if eq .Kind "decimal"}}{{$hasDecimal = true}}{{end -}}
+{{- if eq .Kind "uuid"}}{{$hasUUID = true}}{{end -}}
+{{- if eq .Column "date"}}{{$shadowDate = true}}{{end -}}
+{{- if eq .Column "datetime"}}{{$shadowDatetime = true}}{{end -}}
+{{- if and (not .IsOwner) (ne (include "py-constraints" .) "")}}{{$needsField = true}}{{end -}}
+{{- end -}}
 from dataclasses import dataclass
-{{range .fields.ModelImports}}{{.}}
+{{if or $hasDate $hasDatetime}}from datetime import {{if $hasDate}}date{{if $shadowDate}} as _date{{end}}{{if $hasDatetime}}, {{end}}{{end}}{{if $hasDatetime}}datetime{{if $shadowDatetime}} as _datetime{{end}}{{end}}
+{{end}}{{if $hasDecimal}}from decimal import Decimal
+{{end}}from pydantic import BaseModel{{if $needsField}}, Field{{end}}{{if .fields.HasRequired}}, field_validator{{end}}
+{{if $hasUUID}}from uuid import UUID
 {{end}}
 
 class {{.name.Pascal}}ConflictError(Exception):
@@ -9,17 +23,17 @@ class {{.name.Pascal}}ConflictError(Exception):
 @dataclass
 class {{.name.Pascal}}:
 {{- range .fields.List}}{{if .Required}}
-    {{.Decl}}
+    {{include "py-out-decl" (dict "f" . "shadowDate" $shadowDate "shadowDatetime" $shadowDatetime)}}
 {{- end}}{{end}}
 {{- range .fields.List}}{{if .Nullable}}
-    {{.Decl}}
+    {{include "py-out-decl" (dict "f" . "shadowDate" $shadowDate "shadowDatetime" $shadowDatetime)}}
 {{- end}}{{end}}
     id: int | None = None
 
 
 class {{.name.Pascal}}In(BaseModel):
 {{- range .fields.List}}{{if not .IsOwner}}
-    {{.InDecl}}
+    {{include "py-field-decl" (dict "f" . "optional" .Nullable "shadowDate" $shadowDate "shadowDatetime" $shadowDatetime)}}
 {{- end}}{{end}}
 {{- if and .fields.Owner (eq (len .fields.List) 1)}}
     pass
@@ -28,7 +42,7 @@ class {{.name.Pascal}}In(BaseModel):
 
 class {{.name.Pascal}}Patch(BaseModel):
 {{- range .fields.List}}{{if not .IsOwner}}
-    {{.PatchDecl}}
+    {{include "py-field-decl" (dict "f" . "optional" true "shadowDate" $shadowDate "shadowDatetime" $shadowDatetime)}}
 {{- end}}{{end}}
 {{- if and .fields.Owner (eq (len .fields.List) 1)}}
     pass
@@ -47,5 +61,35 @@ class {{.name.Pascal}}Patch(BaseModel):
 class {{.name.Pascal}}Out(BaseModel):
     id: int
 {{- range .fields.List}}
-    {{.OutDecl}}
+    {{include "py-out-decl" (dict "f" . "shadowDate" $shadowDate "shadowDatetime" $shadowDatetime)}}
 {{- end}}
+{{define "py-type" -}}
+{{- if and (eq .f.Type "date") .shadowDate}}_date{{else if and (eq .f.Type "datetime") .shadowDatetime}}_datetime{{else}}{{.f.Type}}{{end -}}
+{{- end -}}
+
+{{- define "py-out-decl" -}}
+{{.f.Column}}: {{include "py-type" .}}{{if .f.Nullable}} | None = None{{end}}
+{{- end -}}
+
+{{- define "py-constraints" -}}
+{{- $sep := "" -}}
+{{- if .MaxLen}}{{$sep}}max_length={{.MaxLen}}{{$sep = ", "}}{{end -}}
+{{- if .Text}}{{$sep}}pattern=r"^[^\x00]*$"{{$sep = ", "}}{{end -}}
+{{- if .Digits}}{{$sep}}max_digits={{.Digits}}, decimal_places={{.Scale}}{{$sep = ", "}}
+{{- else if and .IsRef (not .IsUser)}}{{$sep}}gt=0, le={{.High}}{{$sep = ", "}}
+{{- else if and .High (not .Min)}}{{$sep}}ge={{.Low}}, le={{.High}}{{$sep = ", "}}
+{{- else if .High}}{{$sep}}le={{.High}}{{$sep = ", "}}{{end -}}
+{{- if and .Min .Digits}}{{$sep}}ge=Decimal("{{.Min}}"){{$sep = ", "}}
+{{- else if .Min}}{{$sep}}ge={{.Min}}{{$sep = ", "}}{{end -}}
+{{- if eq .Kind "float"}}{{$sep}}allow_inf_nan=False{{$sep = ", "}}{{end -}}
+{{- end -}}
+
+{{- define "py-field-decl" -}}
+{{- $type := include "py-type" . -}}
+{{- $constraints := include "py-constraints" .f -}}
+{{- if .optional -}}
+{{- if eq $constraints ""}}{{.f.Column}}: {{$type}} | None = None{{else}}{{.f.Column}}: {{$type}} | None = Field(default=None, {{$constraints}}){{end -}}
+{{- else -}}
+{{- if eq $constraints ""}}{{.f.Column}}: {{$type}}{{else}}{{.f.Column}}: {{$type}} = Field({{$constraints}}){{end -}}
+{{- end -}}
+{{- end -}}

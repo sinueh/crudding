@@ -1,10 +1,25 @@
+{{- $hasErrors := false}}{{$hasDecimal := false}}{{$hasStrings := false}}{{$hasTime := false -}}
+{{- range .fields.List -}}
+{{- if and (not .IsOwner) (or (not .Nullable) .Min (eq .Kind "str") (eq .Kind "text") (eq .Kind "int") (eq .Kind "decimal") (eq .Kind "date") (eq .Kind "uuid") (eq .Kind "ref"))}}{{$hasErrors = true}}{{end -}}
+{{- if eq .Kind "decimal"}}{{$hasDecimal = true}}{{$hasStrings = true}}{{end -}}
+{{- if or (eq .Kind "str") (eq .Kind "text") (eq .Kind "uuid")}}{{$hasStrings = true}}{{end -}}
+{{- if or (eq .Kind "date") (eq .Kind "datetime")}}{{$hasTime = true}}{{end -}}
+{{- end -}}
 package {{.Layout.types.Package}}
-
-{{- with .fields.TypesImports}}
+{{- if or $hasDecimal $hasErrors $hasStrings $hasTime}}
 
 import (
-{{- range .}}
-	"{{.}}"
+{{- if $hasDecimal}}
+	"encoding/json"
+{{- end}}
+{{- if $hasErrors}}
+	"errors"
+{{- end}}
+{{- if $hasStrings}}
+	"strings"
+{{- end}}
+{{- if $hasTime}}
+	"time"
 {{- end}}
 )
 {{- end}}
@@ -12,7 +27,7 @@ import (
 // Create{{.name.Pascal}}Request é o corpo do POST: campos obrigatórios não podem faltar.
 type Create{{.name.Pascal}}Request struct {
 {{- range .fields.List}}{{if not .IsOwner}}
-	{{.InDecl}}
+	{{.Name}} *{{.Type}} `json:"{{.Column}}"`
 {{- end}}{{end}}
 }
 
@@ -29,7 +44,7 @@ func (r Create{{.name.Pascal}}Request) Validate() error {
 // Update{{.name.Pascal}}Request é o corpo do PATCH: só os campos enviados mudam.
 type Update{{.name.Pascal}}Request struct {
 {{- range .fields.List}}{{if not .IsOwner}}
-	{{.PatchDecl}}
+	{{.Name}} *{{.Type}} `json:"{{.Column}}"`
 {{- end}}{{end}}
 }
 
@@ -41,7 +56,7 @@ func (r Update{{.name.Pascal}}Request) Validate() error {
 type {{.name.Pascal}}Response struct {
 	ID uint `json:"id"`
 {{- range .fields.List}}
-	{{.OutDecl}}
+	{{.Name}} {{if .Nullable}}*{{end}}{{.Type}} `json:"{{.Column}}"`
 {{- end}}
 }
 

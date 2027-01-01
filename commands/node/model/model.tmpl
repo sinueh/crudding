@@ -8,14 +8,14 @@ export class {{$name}}ConflictError extends Error {}
 export interface {{$name}} {
   id: number;
 {{- range .fields.List}}
-  {{.Decl}};
+  {{.Column}}: {{.Type}}{{if .Nullable}} | null{{end}};
 {{- end}}
 }
 
 // Corpo de criação.
 export const {{$name}}Create = z.object({
 {{- range .fields.List}}{{if not .IsOwner}}
-  {{.InDecl}},
+  {{.Column}}: {{include "zod-schema" .}}{{if .Nullable}}.nullable().default(null){{end}},
 {{- end}}{{end}}{{if not $empty}}
 {{end}}});
 export type {{$name}}Create = z.output<typeof {{$name}}Create>;
@@ -23,7 +23,24 @@ export type {{$name}}Create = z.output<typeof {{$name}}Create>;
 // Corpo de alteração: só muda o que vier.
 export const {{$name}}Patch = z.object({
 {{- range .fields.List}}{{if not .IsOwner}}
-  {{.PatchDecl}},
+  {{.Column}}: {{include "zod-schema" .}}{{if .Nullable}}.nullable().optional(){{else}}.optional(){{end}},
 {{- end}}{{end}}{{if not $empty}}
 {{end}}});
 export type {{$name}}Patch = z.output<typeof {{$name}}Patch>;
+{{define "zod-schema" -}}
+{{- if .IsUser}}z.string().max(36)
+{{- else if eq .Kind "str"}}z.string().max(255)
+{{- else if eq .Kind "text"}}z.string()
+{{- else if eq .Kind "int"}}z.int32()
+{{- else if eq .Kind "float"}}z.number()
+{{- else if eq .Kind "decimal"}}z.number()
+{{- else if eq .Kind "bool"}}z.boolean()
+{{- else if eq .Kind "date"}}z.iso.date()
+{{- else if eq .Kind "datetime"}}z.iso.datetime({ offset: true }).transform((value) => new Date(value))
+{{- else if eq .Kind "uuid"}}z.uuid()
+{{- else if eq .Kind "ref"}}z.int().positive()
+{{- end -}}
+{{- if .Text}}.regex(/^[^\0]*$/, "não pode ter o caractere NUL"){{end -}}
+{{- if .Min}}.min({{.Min}}){{end -}}
+{{- if eq .Kind "decimal"}}{{if not .Min}}.min({{.Low}}){{end}}.max({{.High}}).multipleOf({{.Step}}){{end -}}
+{{- end -}}

@@ -135,6 +135,7 @@ func (s *session) createFromExample(example Example, others []string) error {
 	}
 
 	hasRegisteredLines := make([]bool, len(runs))
+	slotBase := 0
 	for _, target := range example.Register {
 		content, err := s.readRegular(target)
 		if err != nil {
@@ -166,10 +167,11 @@ func (s *session) createFromExample(example Example, others []string) error {
 		}
 		uniqueToRemove := map[string]bool{}
 		lines := strings.Split(string(content), "\n")
+		numbered := len(example.Register) > 1 || len(blocks) > 1 || slotBase > 0
 		for index, block := range slices.Backward(blocks) {
 			slotName := example.Command
-			if len(blocks) > 1 {
-				slotName += fmt.Sprintf("-%d", index+1)
+			if numbered {
+				slotName = fmt.Sprintf("%s-%d", example.Command, slotBase+index+1)
 			}
 			lines = slices.Insert(lines, block.at, block.indent+slotSentinel(slotName))
 			slot := exampleSlot{Unique: block.unique}
@@ -187,6 +189,7 @@ func (s *session) createFromExample(example Example, others []string) error {
 				}
 			}
 		}
+		slotBase += len(blocks)
 
 		filtered := make([]string, 0, len(lines))
 		for _, line := range lines {
@@ -404,7 +407,12 @@ func matchExampleForm(text string, at int, forms []exampleForm, camelTo string) 
 		if end < len(text) {
 			next := text[end]
 			if isIdentByte(next) && !isUpperASCII(next) {
-				continue
+				// Permite sufixo plural simples "s" (ex.: listSampleTasks, "/api/sample-items")
+				// quando o nome tem 3+ caracteres e o "s" termina a palavra ou precede maiúscula.
+				pluralOK := len(f.text) >= 3 && next == 's' && (end+1 == len(text) || !isIdentByte(text[end+1]) || isUpperASCII(text[end+1]))
+				if !pluralOK {
+					continue
+				}
 			}
 		}
 		rep := f.to

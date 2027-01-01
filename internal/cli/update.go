@@ -279,7 +279,7 @@ func conflictFailureMessage(name string, err error, conflicts []template.Conflic
 
 func allMigrationConflicts(conflicts []template.Conflict) bool {
 	for _, c := range conflicts {
-		if !template.IsMigration(c.Path) {
+		if !c.Migration && !template.IsMigration(c.Path) {
 			return false
 		}
 	}
@@ -288,7 +288,7 @@ func allMigrationConflicts(conflicts []template.Conflict) bool {
 
 func hasMigrationConflict(conflicts []template.Conflict) bool {
 	for _, c := range conflicts {
-		if template.IsMigration(c.Path) {
+		if c.Migration || template.IsMigration(c.Path) {
 			return true
 		}
 	}
@@ -408,7 +408,7 @@ func conflictEdits(name string, update template.ProjectUpdate, options template.
 	for _, conflict := range update.Conflicts {
 		edit := command.Edit{Path: conflict.Path, Reason: "conflito"}
 		if options.Force {
-			if name != "update rollback" && template.IsMigration(conflict.Path) {
+			if name != "update rollback" && (conflict.Migration || template.IsMigration(conflict.Path)) {
 				edit.Reason = "conflito em migração: ficou a do projeto; crie uma migração nova com o que mudou"
 			} else {
 				edit.Reason = fmt.Sprintf("conflito: ficou o lado %q; confira", otherSide(name))

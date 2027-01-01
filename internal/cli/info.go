@@ -129,7 +129,15 @@ func runStacks(args []string, stdout io.Writer) error {
 	if len(args) > 0 {
 		return fmt.Errorf("argumentos inesperados: %s", strings.Join(args, " "))
 	}
-	catalog, err := command.OpenCatalog("")
+	root := ""
+	if dir, err := os.Getwd(); err == nil {
+		if found, _, err := manifest.Find(dir); err == nil {
+			root = found
+		} else if info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(manifest.CommandsDir))); err == nil && info.IsDir() {
+			root = dir
+		}
+	}
+	catalog, err := command.OpenCatalog(root)
 	if err != nil {
 		return err
 	}
@@ -151,6 +159,10 @@ func runStacks(args []string, stdout io.Writer) error {
 	}
 	if asJSON {
 		return writeJSON(stdout, list)
+	}
+	if len(list) == 0 {
+		fmt.Fprintln(stdout, "nenhuma stack disponível")
+		return nil
 	}
 	for index, s := range list {
 		if index > 0 {

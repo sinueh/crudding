@@ -30,3 +30,6 @@ export class {{$.class}}{{.name.Pascal}} {
     this.#repository = repository;
   }
 {{- end}}{{end -}}
+
+{{- /* Objeto JS a partir de um mapa coluna -> valor JSON. */ -}}
+{{- define "js-object"}}{{if eq (len .) 0}}{}{{else}}{ {{$first := true}}{{range $k, $v := .}}{{if not $first}}, {{end}}{{$first = false}}{{$k}}: {{$v}}{{end}} }{{end}}{{end -}}

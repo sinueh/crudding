@@ -9,6 +9,62 @@
   ],
   "runtimes": [],
   "orms": [],
+  "databases": ["postgres", "mysql", "mongo"],
+  "migrations_dir": "migrations",
+  "lockfiles": {
+    "go.sum": "go mod tidy"
+  },
+  "reserved_names": ["api"],
+  "fields": {
+    "types": {
+      "str": "string",
+      "text": "string",
+      "int": "int",
+      "float": "float64",
+      "decimal": "json.Number",
+      "bool": "bool",
+      "date": "string",
+      "datetime": "time.Time",
+      "uuid": "string",
+      "ref": "uint"
+    },
+    "user_type": "string",
+    "field_case": "pascal",
+    "initialisms": {
+      "id": "ID",
+      "url": "URL",
+      "uri": "URI",
+      "uuid": "UUID",
+      "api": "API",
+      "http": "HTTP",
+      "json": "JSON",
+      "xml": "XML",
+      "sql": "SQL",
+      "ip": "IP",
+      "html": "HTML",
+      "css": "CSS",
+      "sku": "SKU"
+    },
+    "keywords": [
+      "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for",
+      "func", "go", "goto", "if", "import", "interface", "map", "package", "range", "return",
+      "select", "struct", "switch", "type", "var"
+    ],
+    "clashes": [
+      "main", "config", "api", "r", "app", "mux", "health", "http", "sql", "gin", "fiber", "chi",
+      "*_test",
+      "*_aix", "*_android", "*_darwin", "*_dragonfly", "*_freebsd", "*_illumos", "*_ios", "*_js", "*_linux", "*_netbsd", "*_openbsd",
+      "*_plan9", "*_solaris", "*_wasip1", "*_windows",
+      "*_386", "*_amd64", "*_arm", "*_arm64", "*_loong64", "*_mips", "*_mips64", "*_mips64le", "*_mipsle", "*_ppc64", "*_ppc64le",
+      "*_riscv64", "*_s390x", "*_wasm"
+    ],
+    "placeholder": {
+      "postgres": "$%d",
+      "mysql": "?"
+    },
+    "string_literal": "backtick",
+    "date_as_text": true
+  },
   "layouts": {
     "flat": {
       "main": "main.go",

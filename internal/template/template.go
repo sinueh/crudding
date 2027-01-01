@@ -258,6 +258,11 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 			ignored = append(ignored, text)
 		}
 	}
+	if lang, _ := config["language"].(string); lang != "" {
+		if stack, ok := command.StackFor(source, lang); ok {
+			ignored = append(ignored, stack.Ignore...)
+		}
+	}
 	ignore, err := newIgnoreMatcher(append(ignored, alwaysIgnored...))
 	if err != nil {
 		return result, err
@@ -371,7 +376,7 @@ func copyProject(source, target, name string, origin *manifest.Template, extraFr
 	if err != nil {
 		return result, err
 	}
-	if warn := warnReservedTemplateName(from, name, m); warn != "" {
+	if warn := warnReservedTemplateName(source, from, name, m); warn != "" {
 		result.Warnings = append(result.Warnings, warn)
 	}
 	m.Template = origin // não o de que source veio
@@ -547,7 +552,7 @@ func renameRuns(rename *project.WordReplacer, source, language string, runs []ma
 // warnReservedTemplateName avisa quando o nome do template colide com um
 // identificador comum da stack ou com um banco usado no projeto, caso em que a
 // troca de palavras inteiras pode alterar código gerado pelas receitas.
-func warnReservedTemplateName(from, to string, m manifest.Manifest) string {
+func warnReservedTemplateName(source, from, to string, m manifest.Manifest) string {
 	if from == "" || from == to || m.Language == "" {
 		return ""
 	}
@@ -557,11 +562,13 @@ func warnReservedTemplateName(from, to string, m manifest.Manifest) string {
 		return word != "" && (from == word || slug == word || snake == word)
 	}
 	reserved := false
-	switch m.Language {
-	case "go":
-		reserved = matches("api")
-	case "python":
-		reserved = matches("app")
+	if stack, ok := command.StackFor(source, m.Language); ok {
+		for _, word := range stack.ReservedNames {
+			if matches(word) {
+				reserved = true
+				break
+			}
+		}
 	}
 	if !reserved {
 		for _, run := range m.Commands {
@@ -820,12 +827,35 @@ func encodeRecipeJSON(recipe map[string]any, original []byte) []byte {
 
 // renamer troca o nome do template pelo do projeto. A forma exata ("Meu
 // Template") vira o nome digitado; slug (meu-template) e snake_case
-// (meu_template) viram as formas equivalentes. Num nome de uma palavra só as duas
-// coincidem e ganha o snake_case, que continua válido como pacote Python ou Go.
-// Só palavras inteiras mudam: um template "api" não mexe em "fastapi".
+// (meu_template) viram as formas equivalentes. Para nomes compostos (com mais de
+// uma palavra), também troca PascalCase (MeuTemplate), camelCase (meuTemplate) e
+// a forma sem separador (meutemplate, comum em pacotes Java/Kotlin). Para nomes
+// de uma palavra com pelo menos 3 caracteres (ex.: demo), também troca
+// PascalCase no início de identificadores (DemoApplication -> LojaApiApplication),
+// sem alterar ocorrências no meio (MyDemo). Num nome de uma palavra só,
+// snake_case e slug coincidem e ganha o snake_case, que continua válido como
+// pacote Python, Go ou Java. Só palavras inteiras (ou fronteiras
+// camelCase/PascalCase) mudam: um template "api" não mexe em "fastapi".
 func renamer(from, to string, extraFrom ...string) *project.WordReplacer {
 	toSlug := project.Slug(to)
 	snake := func(slug string) string { return strings.ReplaceAll(slug, "-", "_") }
+	flat := func(slug string) string { return strings.ReplaceAll(slug, "-", "") }
+	pascal := func(slug string) string {
+		var b strings.Builder
+		for _, part := range strings.Split(slug, "-") {
+			if part != "" {
+				b.WriteString(strings.ToUpper(part[:1]) + part[1:])
+			}
+		}
+		return b.String()
+	}
+	camel := func(slug string) string {
+		p := pascal(slug)
+		if p == "" {
+			return ""
+		}
+		return strings.ToLower(p[:1]) + p[1:]
+	}
 	var pairs [][2]string
 	add := func(source string) {
 		if source == "" {
@@ -833,6 +863,15 @@ func renamer(from, to string, extraFrom ...string) *project.WordReplacer {
 		}
 		fromSlug := project.Slug(source)
 		pairs = append(pairs, [2]string{snake(fromSlug), snake(toSlug)}, [2]string{fromSlug, toSlug}, [2]string{source, to})
+		if strings.Contains(fromSlug, "-") {
+			pairs = append(pairs,
+				[2]string{pascal(fromSlug), pascal(toSlug)},
+				[2]string{camel(fromSlug), camel(toSlug)},
+				[2]string{flat(fromSlug), flat(toSlug)},
+			)
+		} else if len(fromSlug) >= 3 {
+			pairs = append(pairs, [2]string{pascal(fromSlug), pascal(toSlug)})
+		}
 	}
 	add(from)
 	for _, extra := range extraFrom {

@@ -48,8 +48,8 @@ internal/command/            # o motor
 ├── recipe.go                # formato da receita e validação
 ├── args.go                  # argumentos, herança e ajuda gerada da receita
 ├── data.go                  # dados e funções dos templates, checkPath
-├── fields.go                # campos tipados -> views dos templates (interface language)
-├── lang_go.go, lang_python.go, lang_node.go
+├── fields.go                # campos tipados -> views dos templates (configurável por stack.json)
+├── gofmt.go                 # go.mod e gofmt para arquivos .go
 ├── merge.go                 # merge em JSON que preserva o arquivo e pode ser desfeito
 ├── catalog.go               # onde as receitas são procuradas, copy e as stacks
 ├── add.go                   # execução: receita -> patch -> registro
@@ -177,7 +177,7 @@ Em sandbox Flatpak, com o `go` só no host: `flatpak-spawn --host sh -c 'cd /cam
 - **Um comando**: `commands/[<linguagem>/]<comando>.crud` e a pasta de templates. Nenhum código Go. Atualize a tabela da skill e do README.
 - **Uma arquitetura**: uma entrada em `layouts` do `stack.json`. Se alguma peça precisa de um arquivo a mais nela, crie uma chave nova e um `files` com `when: {{.Layout.Has "x"}}`.
 - **Um framework**: o nome em `frameworks` do `stack.json` e os templates dele em `base`, `handler`, `auth` e `test`.
-- **Uma linguagem**: `commands/<linguagem>/` com `stack.json` e `base.crud`. Para ter campos tipados, implemente a interface `language` (`internal/command/fields.go`) e registre-a em `languages`.
+- **Uma linguagem**: `commands/<linguagem>/` (ou um pacote remoto) com `stack.json` e `base.crud`. Campos tipados (`type: "fields"`) funcionam para qualquer linguagem sem alterar o binário via `fieldProfile` (`internal/command/fields.go`) e a seção opcional `"fields"` no `stack.json` (`types`, `user_type`, `field_case`, `initialisms`, `keywords`, `reserved_fields`, `clashes`, `placeholder`, `string_literal`, `date_as_text`). `crudding init` também aceita qualquer linguagem livre.
 
 ### Node
 

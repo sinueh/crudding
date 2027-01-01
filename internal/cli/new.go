@@ -17,7 +17,36 @@ import (
 // none é a opção de não usar banco ou ORM.
 const none = "nenhum"
 
-var databases = []string{"postgres", "mysql", "mongo"}
+var defaultDatabases = []string{"postgres", "mysql", "mongo"}
+
+func databasesFor(catalog *command.Catalog, stacks []command.Stack, language string) []string {
+	var values []string
+	add := func(list ...string) {
+		for _, v := range list {
+			if v != "" && !slices.Contains(values, v) {
+				values = append(values, v)
+			}
+		}
+	}
+	for _, stack := range stacks {
+		if language != "" && stack.Name != language {
+			continue
+		}
+		if len(stack.Databases) > 0 {
+			add(stack.Databases...)
+			continue
+		}
+		if catalog != nil {
+			if recipe, err := catalog.Load(stack.Name, "db"); err == nil && len(recipe.Args) > 0 && len(recipe.Args[0].Choices) > 0 {
+				add(recipe.Args[0].Choices...)
+			}
+		}
+	}
+	if len(values) == 0 {
+		return defaultDatabases
+	}
+	return values
+}
 
 // newOptions são os argumentos de "crudding new" e "crudding init".
 type newOptions struct {
@@ -89,7 +118,7 @@ func parseStackArgs(args []string) (options newOptions, inspect []string, err er
 }
 
 // optionsFor lista os valores de uma chave, só da linguagem dada se houver uma.
-func optionsFor(stacks []command.Stack, key, language string) []string {
+func optionsFor(catalog *command.Catalog, stacks []command.Stack, key, language string) []string {
 	var values []string
 	add := func(list ...string) {
 		for _, value := range list {
@@ -97,6 +126,9 @@ func optionsFor(stacks []command.Stack, key, language string) []string {
 				values = append(values, value)
 			}
 		}
+	}
+	if key == "db" {
+		return databasesFor(catalog, stacks, language)
 	}
 	for _, stack := range stacks {
 		if language != "" && stack.Name != language {
@@ -111,8 +143,6 @@ func optionsFor(stacks []command.Stack, key, language string) []string {
 			add(stack.Frameworks...)
 		case "arch":
 			add(stack.Architectures()...)
-		case "db":
-			add(databases...)
 		case "orm":
 			add(stack.ORMs...)
 		}
@@ -139,17 +169,16 @@ exemplos:
 opções:
 `)
 	var stacks []command.Stack
+	var installed *command.Catalog
 	if catalog, err := command.OpenInstalledCatalog(""); err == nil {
+		installed = catalog
 		stacks = catalog.Stacks()
-		catalog.Close()
+		defer catalog.Close()
 	}
 	for _, key := range []string{"lang", "framework", "arch", "db", "orm"} {
-		values := optionsFor(stacks, key, "")
+		values := optionsFor(installed, stacks, key, "")
 		if key == "lang" && len(values) == 0 {
 			values = command.KnownLanguages()
-		}
-		if key == "db" && len(values) == 0 {
-			values = databases
 		}
 		if len(values) > 0 {
 			fmt.Fprintf(&b, "  %-10s %s\n", key, strings.Join(values, ", "))
@@ -191,7 +220,7 @@ func runNew(args []string, stdout io.Writer) error {
 			return catalog.DefaultErr()
 		}
 		for _, key := range inspect {
-			fmt.Fprintf(stdout, "%s:\n  %s\n", key, strings.Join(optionsFor(stacks, key, options.config.Language), "\n  "))
+			fmt.Fprintf(stdout, "%s:\n  %s\n", key, strings.Join(optionsFor(catalog, stacks, key, options.config.Language), "\n  "))
 		}
 		return nil
 	}
@@ -252,7 +281,7 @@ func writeProject(name, root string, result command.Result, stdout io.Writer, as
 	if err != nil {
 		return err
 	}
-	if run := m.Vars()["Run"]; run != "" {
+	if run := m.Vars()["Run"]; run != "" && !slices.Contains(result.Next, run) {
 		result.Next = append(result.Next, run)
 	}
 	if !asJSON {
@@ -315,14 +344,16 @@ func runInteractive(_ []string, stdout io.Writer) error {
 		{"escolha o framework", "framework", &config.Framework},
 		{"escolha a arquitetura", "arch", &config.Architecture},
 	} {
-		if *question.target, err = choose(question.title, optionsFor(stacks, question.key, config.Language)); err != nil {
+		if *question.target, err = choose(question.title, optionsFor(catalog, stacks, question.key, config.Language)); err != nil {
 			return err
 		}
 	}
-	if options.database, err = choose("escolha o banco de dados", append([]string{none}, databases...)); err != nil {
-		return err
+	if dbs := optionsFor(catalog, stacks, "db", config.Language); len(dbs) > 0 {
+		if options.database, err = choose("escolha o banco de dados", append([]string{none}, dbs...)); err != nil {
+			return err
+		}
 	}
-	if orms := optionsFor(stacks, "orm", config.Language); len(orms) > 0 && options.database != none && options.database != "mongo" {
+	if orms := optionsFor(catalog, stacks, "orm", config.Language); len(orms) > 0 && options.database != none && options.database != "mongo" {
 		if options.orm, err = choose("escolha o ORM", append([]string{none}, orms...)); err != nil {
 			return err
 		}

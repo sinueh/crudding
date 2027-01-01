@@ -107,7 +107,7 @@ func (r Recipe) parseArgs(tokens []string) (map[string]string, error) {
 }
 
 // complete aplica heranças e defaults e valida tipos, choices e obrigatórios.
-func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[string]string, error) {
+func (r Recipe) complete(values map[string]string, m manifest.Manifest, catalog *Catalog) (map[string]string, error) {
 	complete := map[string]string{}
 	for key := range values {
 		if !slices.ContainsFunc(r.Args, func(arg Arg) bool { return arg.Name == key }) {
@@ -152,13 +152,12 @@ func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[str
 			if _, hasFields := r.argOf(TypeFields); hasFields && slices.Contains(fields.Tables, value) {
 				return nil, fmt.Errorf("argumento %s: a tabela %q já é usada pelo auth ou pelas migrações (%s); use outro nome (ex.: member, account)", arg.Name, value, strings.Join(fields.Tables, ", "))
 			}
-			if lang, ok := languages[m.Language]; ok {
-				if slices.Contains(lang.keywords(), value) {
-					return nil, fmt.Errorf("argumento %s: %q é uma palavra reservada em %s", arg.Name, value, m.Language)
-				}
-				if _, hasFields := r.argOf(TypeFields); hasFields && lang.clashes(value) {
-					return nil, fmt.Errorf("argumento %s: um model chamado %q quebraria o código gerado em %s; use outro nome (ex.: %s_item)", arg.Name, value, m.Language, value)
-				}
+			profile := profileFor(catalog, m.Language)
+			if slices.Contains(profile.keywords(), value) {
+				return nil, fmt.Errorf("argumento %s: %q é uma palavra reservada em %s", arg.Name, value, m.Language)
+			}
+			if _, hasFields := r.argOf(TypeFields); hasFields && profile.clashes(value) {
+				return nil, fmt.Errorf("argumento %s: um model chamado %q quebraria o código gerado em %s; use outro nome (ex.: %s_item)", arg.Name, value, m.Language, value)
 			}
 		case TypeFlag:
 			switch value {
@@ -185,7 +184,7 @@ func (r Recipe) complete(values map[string]string, m manifest.Manifest) (map[str
 			}
 			value = strings.Join(items, ",")
 		case TypeFields:
-			list, err := parseFields(m, value)
+			list, err := parseFields(catalog, m, value)
 			if err != nil {
 				return nil, err
 			}
