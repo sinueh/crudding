@@ -122,7 +122,7 @@ func (s *session) commit(steps func() error) (Result, error) {
 func Add(root string, catalog *Catalog, steps []Step) (Result, error) {
 	m, err := load(root, catalog)
 	if err == nil {
-		err = checkRuntime(m)
+		err = checkRuntime(catalog, m)
 	}
 	if err != nil {
 		return Result{}, err
@@ -257,7 +257,7 @@ func (s *session) run(recipe Recipe, values map[string]string, line string) erro
 		return nil
 	}
 	s.markAddedRun(run.Key())
-	if recipe.source != "" && recipe.source != ProjectLabel && recipe.source != BuiltinLabel {
+	if recipe.source != "" && recipe.source != ProjectLabel {
 		if origin, ok := PackOrigin(recipe.source); ok {
 			if recorded, exists := s.m.Packs[recipe.source]; !exists {
 				if s.m.Packs == nil {

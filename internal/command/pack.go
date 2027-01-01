@@ -1,6 +1,7 @@
 package command
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -43,18 +44,85 @@ func Pull(origin remote.Remote, name string) (Pack, error) {
 	return Pack{Name: name, Dir: filepath.Join(store.Dir, name), Commands: names, Remote: origin}, nil
 }
 
-// Update baixa de novo um pacote; false se ele já estava em dia.
+// Update baixa de novo um pacote; false se ele já estava em dia. Se name for um
+// pacote oficial registrado (ex.: crudding-go) e ainda não estiver instalado,
+// baixa-o do remoto padrão.
 func Update(name string) (Pack, bool, error) {
 	var names []string
 	store, err := packs(&names)
 	if err != nil {
 		return Pack{}, false, err
 	}
+	if repos, _, repoErr := officialRepos(); repoErr == nil {
+		if origin, ok := repos[name]; ok {
+			remotes, err := store.Remotes()
+			if err != nil {
+				return Pack{}, false, err
+			}
+			if _, ok := remotes[name]; !ok && !isDir(filepath.Join(store.Dir, name)) {
+				pack, err := Pull(origin, name)
+				return pack, err == nil, err
+			}
+		}
+	}
 	origin, updated, err := store.Update(name)
 	if err != nil {
 		return Pack{}, false, err
 	}
 	return Pack{Name: name, Dir: filepath.Join(store.Dir, name), Commands: names, Remote: origin}, updated, nil
+}
+
+// UpdateOfficial atualiza os pacotes oficiais instalados (ou, quando language !=
+// "", o pacote oficial daquela linguagem). Se nenhum pacote oficial estiver
+// instalado ainda, baixa todos os registrados (ou só o da linguagem pedida).
+func UpdateOfficial(language string) ([]Pack, []bool, error) {
+	repos, langs, err := officialRepos()
+	if err != nil {
+		return nil, nil, err
+	}
+	remotes, err := PackRemotes()
+	if err != nil {
+		return nil, nil, err
+	}
+	var targets []string
+	addTarget := func(name string) {
+		if name == "" {
+			return
+		}
+		if _, ok := repos[name]; ok || remotes[name].URL != "" {
+			if !strings.Contains(" "+strings.Join(targets, " ")+" ", " "+name+" ") {
+				targets = append(targets, name)
+			}
+		}
+	}
+	if language != "" {
+		addTarget(OfficialPackName(language))
+	} else {
+		for _, name := range sortedKeys(remotes) {
+			if IsOfficialPack(name) {
+				addTarget(name)
+			}
+		}
+		if len(targets) == 0 {
+			for _, lang := range langs {
+				addTarget(OfficialPackName(lang))
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return nil, nil, fmt.Errorf("nenhum pacote oficial configurado (verifique %s / %s)", DefaultRepoBaseEnv, DefaultReposEnv)
+	}
+	var results []Pack
+	var changed []bool
+	for _, name := range targets {
+		pack, updated, err := Update(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		results = append(results, pack)
+		changed = append(changed, updated)
+	}
+	return results, changed, nil
 }
 
 // PackRemotes devolve as origens git dos pacotes instalados em UserDir.
@@ -82,13 +150,58 @@ func PackOrigin(name string) (manifest.Template, bool) {
 
 // installPack copia os comandos de source para target e devolve os nomes deles.
 // Se source é um projeto com .crudding/commands, usa essa pasta. Recusa symlinks
-// e pacotes com uma receita inválida.
+// e pacotes com uma receita ou stack.json inválido.
 func installPack(source, target string) ([]string, error) {
 	if inner := filepath.Join(source, filepath.FromSlash(manifest.CommandsDir)); isDir(inner) {
 		source = inner
 	}
+	if rootStackPath := filepath.Join(source, "stack.json"); true {
+		if info, err := os.Lstat(rootStackPath); err == nil {
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("instalar o pacote: stack.json não é um arquivo comum; links não são aceitos")
+			}
+			content, err := os.ReadFile(rootStackPath)
+			if err != nil {
+				return nil, fmt.Errorf("instalar o pacote: %w", err)
+			}
+			var stack Stack
+			if err := json.Unmarshal(content, &stack); err != nil {
+				return nil, fmt.Errorf("instalar o pacote: stack.json: %w", err)
+			}
+			if stack.Name != "" && !namePattern.MatchString(stack.Name) {
+				return nil, fmt.Errorf("instalar o pacote: stack.json: nome de linguagem inválido %q", stack.Name)
+			}
+		}
+	}
+	knownStacks := installedStacks()
+	topEntries, err := os.ReadDir(source)
+	if err != nil {
+		return nil, fmt.Errorf("instalar o pacote: %w", err)
+	}
+	for _, entry := range topEntries {
+		if !entry.IsDir() || !namePattern.MatchString(entry.Name()) {
+			continue
+		}
+		stackPath := filepath.Join(source, entry.Name(), "stack.json")
+		info, err := os.Lstat(stackPath)
+		if err != nil {
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("instalar o pacote: %s/stack.json não é um arquivo comum; links não são aceitos", entry.Name())
+		}
+		content, err := os.ReadFile(stackPath)
+		if err != nil {
+			return nil, fmt.Errorf("instalar o pacote: %w", err)
+		}
+		var stack Stack
+		if err := json.Unmarshal(content, &stack); err != nil {
+			return nil, fmt.Errorf("instalar o pacote: %s/stack.json: %w", entry.Name(), err)
+		}
+		knownStacks[entry.Name()] = true
+	}
 	var names []string
-	err := filepath.WalkDir(source, func(name string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(source, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -107,7 +220,7 @@ func installPack(source, target string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if command, ok := packRecipe(rel); ok {
+		if command, ok := packRecipe(rel, knownStacks); ok {
 			if _, err := parseRecipe(command, content); err != nil {
 				return fmt.Errorf("%s: %w", rel, err)
 			}
@@ -125,13 +238,16 @@ func installPack(source, target string) ([]string, error) {
 }
 
 // packRecipe diz se rel é uma receita: <comando>.crud ou <linguagem>/<comando>.crud.
-func packRecipe(rel string) (string, bool) {
+func packRecipe(rel string, knownStacks map[string]bool) (string, bool) {
 	dir, base := filepath.Split(rel)
 	name, ok := strings.CutSuffix(base, Ext)
-	if _, isLanguage := LookupStack(filepath.Clean(dir)); !ok || dir != "" && !isLanguage || base == manifest.FileName {
+	if !ok || base == manifest.FileName || !namePattern.MatchString(name) {
 		return "", false
 	}
-	return name, namePattern.MatchString(name)
+	if dir != "" && !knownStacks[filepath.Clean(dir)] {
+		return "", false
+	}
+	return name, true
 }
 
 func isDir(path string) bool {
