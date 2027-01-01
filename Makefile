@@ -27,7 +27,7 @@ run:
 	$(GO) run ./cmd/crudding $(ARGS)
 
 genall:
-	$(GO) run ./cmd/genall -out "$(OUT_DIR)"
+	CRUDDING_DEFAULT_COMMANDS_DIR=./commands $(GO) run ./cmd/genall -out "$(OUT_DIR)"
 
 clean:
 	rm -rf "$(BIN_DIR)"
